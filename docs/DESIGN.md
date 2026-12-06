@@ -194,6 +194,8 @@ MVP; **Host Hn** = impossible or unreasonable without host change *Hn* (§1.4), 
 
 ### 1.4 Host changes to propose upstream (OpenIDEA)
 
+Filed upstream on 2026-12-06 as l0ng-ai/openidea#8400–#8416 (H1–H17 in order); index in [`UPSTREAM.md`](UPSTREAM.md).
+
 | Id | Change | Unblocks |
 |---|---|---|
 | H1 | **Project-model provider extension point**: a plugin publishes modules (source/test/resource roots, excluded dirs, libraries with source jars, module deps, JDK/language level, Python paths, Go packages) consumed by root detection, jdtls/kotlin-lsp/pyright/gopls config hooks, run classpath, debugger `sourcePaths` and External Libraries. Alternatively a capability-gated writable `ProjectStructureSettings` with live reload. | A20–A27, C11 |

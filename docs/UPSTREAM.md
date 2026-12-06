@@ -1,0 +1,25 @@
+# Upstream requests (OpenIDEA host changes)
+
+Host changes from DESIGN.md §1.4, filed on 2026-12-06 as feature requests on
+[l0ng-ai/openidea](https://github.com/l0ng-ai/openidea) (one request per issue, per upstream CONTRIBUTING).
+Implementation PRs follow once maintainers label an issue `planned`.
+
+| Id | Issue | Title |
+|---|---|---|
+| H1 | [#8400](https://github.com/l0ng-ai/openidea/issues/8400) | Plugin API: let a plugin supply the project's Project Structure (roots, excluded folders, libraries, module JDK) and apply it without a reopen |
+| H2 | [#8401](https://github.com/l0ng-ai/openidea/issues/8401) | Plugin API: let [[contributes.documentIndexers]] match files by name (BUILD, Dockerfile, .bazelrc), not only by extension |
+| H3 | [#8402](https://github.com/l0ng-ai/openidea/issues/8402) | Plugin API: indentation and quote-pairing rules for plugin languages in languages/<id>.toml |
+| H4 | [#8403](https://github.com/l0ng-ai/openidea/issues/8403) | Plugin API: run.start with debug = true should prepare and attach like the Debug button |
+| H5 | [#8404](https://github.com/l0ng-ai/openidea/issues/8404) | Plugin API: let a plugin ask the IDE to re-list its dynamic run configurations |
+| H6 | [#8405](https://github.com/l0ng-ai/openidea/issues/8405) | Plugin API: a progress task that outlives the call that began it |
+| H7 | [#8406](https://github.com/l0ng-ai/openidea/issues/8406) | Plugin API: let the user approve an fs.read grant for a path the plugin finds at runtime (fs.read:ask) |
+| H8 | [#8407](https://github.com/l0ng-ai/openidea/issues/8407) | Plugin API: hash-pinned downloads for programs a plugin runs (`process:<program>`) |
+| H9 | [#8408](https://github.com/l0ng-ai/openidea/issues/8408) | Plugin API: references-provider for Find Usages on names a plugin can't index ahead of time |
+| H10 | [#8409](https://github.com/l0ng-ai/openidea/issues/8409) | Plugin API: notices with command actions above a file's text editor (editor banners) |
+| H11 | [#8410](https://github.com/l0ng-ai/openidea/issues/8410) | Plugin API: read a byte range of a file (fs.read-range) to follow files over 16 MiB |
+| H12 | [#8411](https://github.com/l0ng-ai/openidea/issues/8411) | Plugin API: let a plugin answer the built-in run gutter and Run Context for source files |
+| H13 | [#8412](https://github.com/l0ng-ai/openidea/issues/8412) | Plugin API: show a plugin-produced coverage report in the Coverage tool window |
+| H14 | [#8413](https://github.com/l0ng-ai/openidea/issues/8413) | Plugin API: debug adapters implemented inside the plugin for plugin languages |
+| H15 | [#8414](https://github.com/l0ng-ai/openidea/issues/8414) | Plugin API: `hidden = true` for `[[contributes.commands]]` (runnable, but not listed in Search Everywhere or Keymap) |
+| H16 | [#8415](https://github.com/l0ng-ai/openidea/issues/8415) | Plugin API: test tree and Rerun Failed for saved configurations of a plugin's runConfigTypes |
+| H17 | [#8416](https://github.com/l0ng-ai/openidea/issues/8416) | Plugin API: timers and child processes owned by a project, not by the calling window |
