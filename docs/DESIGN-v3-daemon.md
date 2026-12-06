@@ -2498,3 +2498,29 @@ trigger, **R** = rejected (reason given). The v3.0 text is kept outside the repo
 9. **Windows**: wait for H23 or ship with a per-user secret file (needs an extra `fs.read` grant).
 10. **Defaults with user-visible cost**: `disk_budget_gb = 10`, worktree seeding in M5, `largeRepoTargets = 100 000`
     applied to the analysis closure.
+
+
+### 16.6 Product owner decisions (2026-12-07) — normative, supersede conflicting text above
+
+1. **macOS signing**: no Apple Developer ID. Supported macOS install paths: `install.sh` and the Homebrew tap (plus
+   `cargo install`). No notarization steps anywhere.
+2. **No GitHub Actions.** Nothing under `.github/`. Every acceptance criterion of kind **CI** is run locally via
+   `scripts/check.sh` / `scripts/perf-daemon.sh` / `scripts/e2e-daemon.sh` on this machine (macOS aarch64); kind **Ref**
+   also runs on this machine (it is the reference machine). WP19 does not create `ci.yml`; WP28 replaces
+   `release-daemon.yml` with a local `scripts/release-daemon.sh` that builds the release artifacts locally:
+   `aarch64-apple-darwin` and `x86_64-apple-darwin` natively (rustup targets), Linux `x86_64`/`aarch64` (`-musl` or
+   `-gnu`) via `cargo-zigbuild` if it can be installed cheaply, otherwise Linux artifacts are documented as "build from
+   source" for now; outputs tarballs + `SHA256SUMS` (no attestations); uploaded with `gh release` only by the integrator.
+3. **Real monorepo** for re-baselining: WP19/WP31 pick a large open-source Bazel monorepo that builds with Bazel 8.x and
+   is cheap to fetch (for example bazelbuild/bazel itself); the synthetic R1M/R5M profiles remain the gating numbers.
+4. **Query output base**: `qob` is an opt-in setting; the default is `main` (shared with the user's builds) in all repos.
+   The status tooltip and docs explain the per-command tax and how to enable `qob`.
+5. `allowBazelShutdown = ask` (default as proposed).
+6. **Scope: everything at once.** There is no index-only release: M4 and M5 are merged into one release gate
+   (= WP19–WP28, WP29, WP31; T0–T3, builds, runs, UI over RPC, distribution). WP30 (Windows) stays deferred (waits for H23).
+7. Search ranking: keep the v2.1 ranking in both modes (as proposed).
+8. Onboarding: accepted ("install the daemon first", `Unpinned` re-selection flow, `install.sh --service`). H18–H26 are
+   filed upstream by the integrator (not by WP19).
+9. Windows: wait for H23.
+10. Defaults with visible cost: accepted as proposed (`disk_budget_gb = 10`, worktree seeding, `largeRepoTargets =
+    100 000` on the analysis closure).
