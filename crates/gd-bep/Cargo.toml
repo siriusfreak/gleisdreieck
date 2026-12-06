@@ -1,0 +1,18 @@
+[package]
+name = "gd-bep"
+description = "gleisdreieck: BEP JSON reader/model, build diagnostics, progress, console, JUnit XML, LCOV"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+quick-xml = { workspace = true }
+regex-lite = { workspace = true }

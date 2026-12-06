@@ -1,0 +1,17 @@
+[package]
+name = "gd-bazelrc"
+description = "gleisdreieck: .bazelrc and .bazelversion languages, Bazel flag database"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex-lite = { workspace = true }

@@ -1,0 +1,18 @@
+[package]
+name = "gd-bazel-cli"
+description = "gleisdreieck: Bazel argv builders, info/semantics/version, query/mod output parsers, exit codes"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex-lite = { workspace = true }

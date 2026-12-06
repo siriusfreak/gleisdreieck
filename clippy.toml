@@ -1,0 +1,6 @@
+# Workspace clippy configuration (docs/DESIGN.md §2.2). The panic lints of [workspace.lints.clippy] apply to
+# non-test code only; tests may unwrap, expect, panic and index.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

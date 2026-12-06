@@ -1,0 +1,18 @@
+[package]
+name = "gd-starlark-sema"
+description = "gleisdreieck: Starlark scopes, resolution, inspections, fixes, rename, index edges, injections"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-starlark-syntax = { workspace = true }
+gd-label = { workspace = true }
+gd-builtins = { workspace = true }
+regex-lite = { workspace = true }

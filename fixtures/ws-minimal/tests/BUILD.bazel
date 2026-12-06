@@ -1,0 +1,57 @@
+load("//:defs.bzl", "script_test")
+
+script_test(
+    name = "pass_test",
+    size = "small",
+    cases = [
+        "a",
+        "b",
+    ],
+    data = ["//lib:upper"],
+)
+
+script_test(
+    name = "fail_test",
+    size = "small",
+    cases = [
+        "a",
+        "b",
+    ],
+    fail_cases = ["b"],
+    tags = ["manual"],
+)
+
+script_test(
+    name = "sharded_test",
+    size = "small",
+    cases = [
+        "a",
+        "b",
+        "c",
+        "d",
+    ],
+    shard_count = 2,
+)
+
+# Fails on every other attempt (marker outside the sandbox, hence `local`); `flaky = True` makes Bazel retry it.
+script_test(
+    name = "flaky_test",
+    size = "small",
+    flaky = True,
+    flaky_marker = "/tmp/gd-ws-minimal-flaky.marker",
+    tags = ["local"],
+)
+
+script_test(
+    name = "noide_test",
+    size = "small",
+    tags = ["no-ide"],
+)
+
+test_suite(
+    name = "all_tests",
+    tests = [
+        ":pass_test",
+        ":sharded_test",
+    ],
+)

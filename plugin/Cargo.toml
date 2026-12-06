@@ -1,0 +1,37 @@
+[package]
+name = "gleisdreieck"
+description = "Bazel for OpenIDEA (port of JetBrains hirschgarten): the plugin crate (glue only, docs/DESIGN.md §3)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+openidea-plugin = { workspace = true }
+gd-core = { workspace = true }
+gd-starlark-syntax = { workspace = true }
+gd-label = { workspace = true }
+gd-builtins = { workspace = true }
+gd-starlark-sema = { workspace = true }
+gd-projectview = { workspace = true }
+gd-bazelrc = { workspace = true }
+gd-bazel-cli = { workspace = true }
+gd-bep = { workspace = true }
+gd-index = { workspace = true }
+gd-sync = { workspace = true }
+gd-model-writers = { workspace = true }
+gd-runtest = { workspace = true }
+gd-engine = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }
+gd-engine = { workspace = true, features = ["fake"] }

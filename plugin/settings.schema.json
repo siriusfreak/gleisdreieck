@@ -1,0 +1,90 @@
+{
+  "properties": {
+    "bazelProgram": {
+      "type": "string",
+      "title": "Bazel program",
+      "description": "Which granted process: capability to use (auto: bazel, else bazelisk).",
+      "enum": ["auto", "bazel", "bazelisk"],
+      "default": "auto"
+    },
+    "syncOnOpen": {
+      "type": "string",
+      "title": "Sync on open",
+      "description": "ifNeeded: full sync when there is no snapshot or execution_root changed; a quick sync always runs first.",
+      "enum": ["ifNeeded", "always", "never"],
+      "default": "ifNeeded"
+    },
+    "infoSource": {
+      "type": "string",
+      "title": "Aspect results source",
+      "description": "How aspect results are obtained (auto: outputBase if the output base is readable, else query).",
+      "enum": ["auto", "outputBase", "query"],
+      "default": "auto"
+    },
+    "buildOnSync": {
+      "type": "boolean",
+      "title": "Build on sync",
+      "description": "Add the intellij-build output group (= \"Build and Sync\") to every sync.",
+      "default": false
+    },
+    "autoSync": {
+      "type": "string",
+      "title": "Reaction to BUILD/.bzl/MODULE changes",
+      "description": "off, notify (\"sync needed\"), or partial (sync the changed packages).",
+      "enum": ["off", "notify", "partial"],
+      "default": "notify"
+    },
+    "writeEclipseFiles": {
+      "type": "boolean",
+      "title": "Write .project/.classpath",
+      "description": "Generate Eclipse .project/.classpath for the Java language server when Java/Kotlin targets exist.",
+      "default": true
+    },
+    "writePyrightConfig": {
+      "type": "boolean",
+      "title": "Write pyrightconfig.json",
+      "description": "Generate pyrightconfig.json when Python targets exist.",
+      "default": true
+    },
+    "testOutput": {
+      "type": "string",
+      "title": "Test output",
+      "description": "--test_output for test configurations.",
+      "enum": ["all", "errors", "streamed", "summary"],
+      "default": "all"
+    },
+    "extraBazelFlags": {
+      "type": "array",
+      "title": "Extra Bazel flags",
+      "description": "Appended to user-visible build/test/run commands.",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "javaDebugPort": {
+      "type": "integer",
+      "title": "Java debug port",
+      "description": "JDWP port for Debug.",
+      "default": 5005
+    },
+    "maxRunConfigurations": {
+      "type": "integer",
+      "title": "Maximum run configurations",
+      "description": "Per-target configurations exported (plus 3 ad-hoc).",
+      "minimum": 10,
+      "maximum": 990,
+      "default": 300
+    },
+    "projectViewFile": {
+      "type": "string",
+      "title": "Project view file",
+      "description": "Project-relative override of the project view path; empty for the default.",
+      "default": ""
+    },
+    "unsyncedFileNotes": {
+      "type": "boolean",
+      "title": "Mark unsynced files",
+      "description": "Project-tree note \"not in Bazel sync\" on unsynced source files.",
+      "default": true
+    }
+  }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "gd-sync"
+description = "gleisdreieck: aspect materialisation, rule sets, target info, graph, project model, snapshot"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-bazel-cli = { workspace = true }
+gd-projectview = { workspace = true }
+gd-bep = { workspace = true }
+gd-index = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex-lite = { workspace = true }

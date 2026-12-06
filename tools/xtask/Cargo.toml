@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+description = "gleisdreieck: developer tasks (gen-builtins, gen-flags, gen-pv-docs, check-third-party)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only; does not inherit the workspace clippy panic lints (docs/DESIGN.md §2.2).
+[lints.cargo]
+missing_lints_inheritance = "allow"
+unused_dependencies = "allow"
+
+[dependencies]
+serde_json = { workspace = true }
+regex-lite = { workspace = true }       # gen-flags: @Option extraction from KnownFlags.kt
+gd-builtins = { workspace = true }
+gd-bazelrc = { workspace = true }

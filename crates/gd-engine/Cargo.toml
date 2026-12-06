@@ -1,0 +1,31 @@
+[package]
+name = "gd-engine"
+description = "gleisdreieck: host-agnostic Bazel job orchestration over HostIo, caches, persistence"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-projectview = { workspace = true }
+gd-bazel-cli = { workspace = true }
+gd-bep = { workspace = true }
+gd-index = { workspace = true }
+gd-sync = { workspace = true }
+gd-model-writers = { workspace = true }
+gd-runtest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+# FakeIo replaying recorded transcripts (docs/DESIGN.md §6.7); dev-dependency of gd-engine and plugin tests.
+fake = []
+
+[dev-dependencies]
+gd-engine = { path = ".", features = ["fake"] }

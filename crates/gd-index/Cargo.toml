@@ -1,0 +1,20 @@
+[package]
+name = "gd-index"
+description = "gleisdreieck: compact Bazel target index"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-bazel-cli = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -1,0 +1,28 @@
+load("//:defs.bzl", "greeting")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["defs.bzl"])
+
+config_setting(
+    name = "is_opt",
+    values = {"compilation_mode": "opt"},
+)
+
+greeting(
+    name = "root_greeting",
+    message = select({
+        ":is_opt": "hello (opt)",
+        "//conditions:default": "hello",
+    }),
+)
+
+filegroup(
+    name = "all_docs",
+    srcs = glob(["*.md"], allow_empty = True) + [":root_greeting"],
+)
+
+alias(
+    name = "upper",
+    actual = "//lib:upper",
+)

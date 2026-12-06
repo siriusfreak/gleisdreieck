@@ -1,0 +1,21 @@
+[package]
+name = "gd-projectview"
+description = "gleisdreieck: .bazelproject parse/model/imports/checks/completion/docs"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-bazelrc = { workspace = true }
+serde = { workspace = true }
+regex-lite = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

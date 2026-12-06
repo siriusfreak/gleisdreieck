@@ -1,0 +1,30 @@
+load("//:defs.bzl", "greeting", "greeting_set")
+
+package(default_visibility = ["//visibility:public"])
+
+genrule(
+    name = "upper",
+    srcs = ["words.txt"],
+    outs = ["upper.txt"],
+    cmd = "tr '[:lower:]' '[:upper:]' < $(location words.txt) > $@",
+    tools = ["//tools:stamp"],
+)
+
+filegroup(
+    name = "words",
+    srcs = ["words.txt"],
+)
+
+greeting(
+    name = "lib_greeting",
+    message = "from lib",
+    deps = [":upper"],
+)
+
+greeting_set(
+    name = "greetings",
+    messages = [
+        "one",
+        "two",
+    ],
+)

@@ -1,0 +1,356 @@
+id = "gleisdreieck.bazel"
+name = "Bazel (gleisdreieck)"
+version = "0.1.0"
+description = "Bazel for OpenIDEA: project sync with the IntelliJ aspect, targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark/.bazelproject/.bazelrc/.bazelversion editing. A port of JetBrains' hirschgarten."
+authors = ["gleisdreieck contributors"]
+license = "Apache-2.0"
+categories = ["languages", "frameworks", "tools"]
+icon = "icons/bazel.svg"
+engines.openidea = "^1.21"
+wasm = "dist/plugin.wasm"
+activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", "on-language:bazelproject", "on-language:bazelrc"]
+
+[capabilities]
+required = ["project.read", "events", "storage"]
+optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.write",
+            "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls"]
+
+[capabilities.reasons]
+"process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
+"process:bazelisk" = "Same as bazel, when you use bazelisk as the launcher."
+"process:buildifier" = "Formats BUILD, .bzl and MODULE.bazel files with buildifier (Reformat Code, after selecting the plugin formatter)."
+"project.write" = "Writes the IntelliJ aspect into .bazelbsp/, the default project view, and Java/Python language-server files (.project, .classpath, pyrightconfig.json). Other files only when you click an action."
+"fs.read:~/.cache/bazel" = "Reads sync results, test reports and compiler messages from Bazel's default output directory on Linux."
+"fs.read:/private/var/tmp" = "Reads sync results, test reports and compiler messages from Bazel's default output directory on macOS."
+"run.output" = "Turns compiler errors printed by Bazel runs in the Run window into editor problems."
+"clipboard" = "Copies Bazel target labels."
+"editor.read" = "Finds the Bazel target under the caret for Copy Label, Jump to BUILD and Build/Target actions."
+"lsp:jdtls" = "Asks the Java language server to reload the generated .classpath after a sync."
+
+# ---------------- languages ----------------
+[[contributes.languages]]
+path = "languages/starlark.toml"
+[[contributes.languages]]
+path = "languages/bazelrc.toml"
+[[contributes.languages]]
+path = "languages/bazelproject.toml"
+[[contributes.languages]]
+path = "languages/bazelversion.toml"
+
+# Declare ONLY kinds that are exported (verify-starlark-plumbing §3.1).
+[[contributes.providers]]
+kinds = ["completion", "definition", "code-actions", "hover", "diagnostics", "semantic-tokens", "formatting",
+         "signature-help", "document-links", "document-highlights", "selection-ranges", "gutter-actions", "rename", "injections"]
+languages = ["starlark"]
+[[contributes.providers]]
+kinds = ["completion", "definition", "code-actions", "hover", "diagnostics", "document-links"]
+languages = ["bazelproject", "bazelrc"]
+[[contributes.providers]]
+kinds = ["diagnostics", "completion"]
+languages = ["bazelversion"]
+[[contributes.providers]]
+kinds = ["gutter-actions"]
+languages = ["java", "kotlin", "python", "go", "cpp", "c", "scala"]
+
+[[contributes.documentIndexers]]
+extensions = ["bzl", "bazel", "bzlmod", "star"]
+
+[[contributes.markerIcons]]
+id = "bazel-build"
+icon = "icons/build.svg"
+
+# ---------------- run / test ----------------
+[[contributes.runConfigurations]]
+files = ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod"]
+
+[[contributes.runConfigTypes]]
+id = "bazel"
+label = "Bazel"
+group = "Build Tools"
+icon = "icons/bazel.svg"
+web = "web/run-config.html"
+layout = "embedded"
+height = 420
+command = "bazel"
+args = []
+prepareCommand = "run.prepare"
+matchConfigPrefix = "bz-"
+defaults = { mode = "test", targets = "", bazelFlags = "", programArgs = "", testFilter = "", env = "", debugPort = "5005" }
+
+[[contributes.runAnything]]
+prefix = "bazel"
+title = "Bazel"
+
+# ---------------- views / search / status ----------------
+[[contributes.views]]
+id = "targets"
+title = "Bazel"
+icon = "icons/bazel.svg"
+location = "right"
+detail = true
+when = "workspaceContains:MODULE.bazel || workspaceContains:WORKSPACE || workspaceContains:WORKSPACE.bazel || workspaceContains:WORKSPACE.bzlmod"
+
+[[contributes.searchCategories]]
+id = "targets"
+title = "Bazel Targets"
+
+# ---------------- settings ----------------
+[contributes.settings]
+schema = "settings.schema.json"
+
+# ---------------- commands ----------------
+[[contributes.commands]]
+id = "sync"
+title = "Bazel: Sync Project"
+icon = "refresh"
+[[contributes.commands]]
+id = "sync-build"
+title = "Bazel: Build and Sync Project"
+[[contributes.commands]]
+id = "sync-quick"
+title = "Bazel: Refresh Target List (query)"
+[[contributes.commands]]
+id = "sync-path"
+title = "Bazel: Sync Selected Packages"
+[[contributes.commands]]
+id = "sync-cancel"
+title = "Bazel: Cancel Running Bazel Command"
+[[contributes.commands]]
+id = "build-target"
+title = "Bazel: Build Target…"
+[[contributes.commands]]
+id = "build-file"
+title = "Bazel: Build Targets of Current File"
+[[contributes.commands]]
+id = "build-path"
+title = "Bazel: Build Selected Packages"
+[[contributes.commands]]
+id = "build-all"
+title = "Bazel: Build Project View Targets"
+[[contributes.commands]]
+id = "test-target"
+title = "Bazel: Test Target…"
+[[contributes.commands]]
+id = "test-path"
+title = "Bazel: Run All Tests in Directory"
+[[contributes.commands]]
+id = "run-target"
+title = "Bazel: Run Target…"
+[[contributes.commands]]
+id = "target-actions"
+title = "Bazel: Target Actions…"
+[[contributes.commands]]
+id = "gutter"
+title = "Bazel: Target Actions at Gutter Line (internal)"
+[[contributes.commands]]
+id = "copy-label"
+title = "Bazel: Copy Target Label"
+[[contributes.commands]]
+id = "jump-to-build"
+title = "Bazel: Jump to BUILD File"
+[[contributes.commands]]
+id = "open-label"
+title = "Bazel: Open Label…"
+[[contributes.commands]]
+id = "open-project-view"
+title = "Bazel: Open Project View File"
+[[contributes.commands]]
+id = "load-project-view"
+title = "Bazel: Use This Project View"
+[[contributes.commands]]
+id = "pv-add-dir"
+title = "Bazel: Add to Project View Directories"
+[[contributes.commands]]
+id = "pv-exclude-dir"
+title = "Bazel: Exclude from Project View Directories"
+[[contributes.commands]]
+id = "new-package"
+title = "Bazel: New Bazel Package…"
+[[contributes.commands]]
+id = "save-run-config"
+title = "Bazel: Save as Run Configuration"
+[[contributes.commands]]
+id = "write-model"
+title = "Bazel: Regenerate Language Server Files"
+[[contributes.commands]]
+id = "apply-ide-settings"
+title = "Bazel: Apply Recommended IDE Settings…"
+[[contributes.commands]]
+id = "gitignore-add"
+title = "Bazel: Add Generated Files to .gitignore"
+[[contributes.commands]]
+id = "show-log"
+title = "Bazel: Show Log"
+[[contributes.commands]]
+id = "open-permissions"
+title = "Bazel: Grant Permissions…"
+[[contributes.commands]]
+id = "open-settings"
+title = "Bazel: Settings"
+[[contributes.commands]]
+id = "run.prepare"
+title = "Bazel: Prepare Launch (internal)"
+[[contributes.commands]]
+id = "status-menu"
+title = "Bazel: Status…"
+
+# ---------------- menus ----------------
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "sync"
+[[contributes.menus]]
+menu = "tools"
+command = "sync"
+[[contributes.menus]]
+menu = "tools"
+command = "sync-build"
+[[contributes.menus]]
+menu = "tools"
+command = "apply-ide-settings"
+[[contributes.menus]]
+menu = "tools"
+command = "write-model"
+[[contributes.menus]]
+menu = "tools"
+command = "show-log"
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-label"
+[[contributes.menus]]
+menu = "editor.context"
+command = "jump-to-build"
+[[contributes.menus]]
+menu = "editor.context"
+command = "target-actions"
+[[contributes.menus]]
+menu = "editorTab.context"
+command = "sync-path"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "sync-path"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "build-path"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "test-path"
+when = "resourceIsDir"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "pv-add-dir"
+when = "resourceIsDir"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "pv-exclude-dir"
+when = "resourceIsDir"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "new-package"
+when = "resourceIsDir"
+[[contributes.menus]]
+menu = "projectView.context"
+command = "load-project-view"
+when = "resourceFilename == .bazelproject || resourceExtname == .bazelproject"
+# target tree: keys "tt:<label>" test, "tb:<label>" binary, "tl:<label>" other, "p:<pkg>" package, "r:<repo>" repo
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "test-target"
+when = "viewItemKind == tt"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "run-target"
+when = "viewItemKind == tb"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "build-target"
+when = "viewItemKind == tt || viewItemKind == tb || viewItemKind == tl"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "copy-label"
+when = "viewItemKind == tt || viewItemKind == tb || viewItemKind == tl"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "jump-to-build"
+when = "viewItemKind == tt || viewItemKind == tb || viewItemKind == tl"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "save-run-config"
+when = "viewItemKind == tt || viewItemKind == tb"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "build-path"
+when = "viewItemKind == p"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "test-path"
+when = "viewItemKind == p"
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "targets"
+command = "sync-path"
+when = "viewItemKind == p"
+
+# ---------------- keymaps (hirschgarten: Ctrl+Alt+G then H / J; every stroke needs Ctrl/Alt/Meta,
+# OI/crates/ide-host/src/plugins/ui_points.rs:397-421 — one invalid binding rejects the whole package) ----------------
+[[contributes.keymaps]]
+command = "copy-label"
+key = "Ctrl+Alt+G Ctrl+Alt+H"
+mac = "Meta+Alt+G Meta+Alt+H"
+[[contributes.keymaps]]
+command = "jump-to-build"
+key = "Ctrl+Alt+G Ctrl+Alt+J"
+mac = "Meta+Alt+G Meta+Alt+J"
+
+# ---------------- templates, MCP, skills ----------------
+[[contributes.fileTemplates]]
+id = "build-bazel"
+name = "Bazel BUILD file"
+fileName = "BUILD.bazel"
+path = "templates/BUILD.bazel.txt"
+[[contributes.fileTemplates]]
+id = "module-bazel"
+name = "Bazel MODULE file"
+fileName = "MODULE.bazel"
+path = "templates/MODULE.bazel.txt"
+variables = [{ name = "MODULE_NAME", prompt = "Module name" }]
+[[contributes.fileTemplates]]
+id = "bazelproject"
+name = "Bazel project view"
+fileName = ".bazelproject"
+path = "templates/bazelproject.txt"
+
+[[contributes.mcpTools]]
+name = "bazel_targets"
+description = "List Bazel targets known to the IDE (from the last sync), filtered by a substring or package."
+inputSchema = "mcp/bazel_targets.schema.json"
+readOnly = true
+destructive = false
+[[contributes.mcpTools]]
+name = "bazel_target_info"
+description = "Show kind, tags, sources, test/main class and BUILD location of one Bazel target."
+inputSchema = "mcp/bazel_target_info.schema.json"
+readOnly = true
+destructive = false
+[[contributes.mcpTools]]
+name = "bazel_owners"
+description = "Find the Bazel targets that contain a source file, and the runnable/test targets depending on them."
+inputSchema = "mcp/bazel_owners.schema.json"
+readOnly = true
+destructive = false
+[[contributes.mcpTools]]
+name = "bazel_query"
+description = "Run `bazel query <expr> --output=label_kind` in the project (short timeout; warm server needed)."
+inputSchema = "mcp/bazel_query.schema.json"
+readOnly = true
+destructive = false
+
+[[contributes.skills]]
+path = "skills/bazel/SKILL.md"

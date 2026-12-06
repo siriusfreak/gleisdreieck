@@ -1,0 +1,14 @@
+[package]
+name = "gd-starlark-syntax"
+description = "gleisdreieck: Starlark lexer, indent lexer, error-tolerant parser, AST, highlights, outline, folding"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }

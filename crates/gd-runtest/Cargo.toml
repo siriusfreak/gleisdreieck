@@ -1,0 +1,21 @@
+[package]
+name = "gd-runtest"
+description = "gleisdreieck: source to target to test filter, run configs, argv, test output to test tree"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-index = { workspace = true }
+gd-bep = { workspace = true }
+gd-bazel-cli = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex-lite = { workspace = true }

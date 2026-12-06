@@ -1,0 +1,55 @@
+# /Users/sirius/repos/gleisdreieck/Cargo.toml — workspace manifest (docs/DESIGN.md §2.2, owned by WP0/the integrator)
+[workspace]
+resolver = "3"
+members = ["crates/*", "plugin", "tools/gd-cli", "tools/xtask"]
+exclude = ["vendor", "tools/manifest-check", "_ref"]   # vendor has its own [workspace]
+
+[workspace.lints.clippy]                  # every crate linked into the wasm: `[lints] workspace = true`
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"                             # WP0 stubs carry a crate-level allow (§5.1) that the owner removes
+indexing_slicing = "deny"
+string_slice = "deny"
+
+[workspace.lints.cargo]
+# WP0 declares every crate's final [dependencies] up front (Cargo.lock is final), so stubs do not use them yet.
+# The integrator flips this back to "warn" once the stubs are gone (docs/WP0-NOTES.md).
+unused_dependencies = "allow"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+openidea-plugin = { path = "vendor/openidea-plugin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex-lite = "0.1"          # small, wasm-friendly; use instead of `regex` in logic crates
+quick-xml = "0.41"          # JUnit XML (gd-bep)
+toml_edit = "0.25"          # settings.toml patching (gd-model-writers)
+toml = "0.9"                # manifest lint tests only (plugin dev-dependency)
+gd-core = { path = "crates/gd-core" }
+gd-starlark-syntax = { path = "crates/gd-starlark-syntax" }
+gd-label = { path = "crates/gd-label" }
+gd-builtins = { path = "crates/gd-builtins" }
+gd-starlark-sema = { path = "crates/gd-starlark-sema" }
+gd-projectview = { path = "crates/gd-projectview" }
+gd-bazelrc = { path = "crates/gd-bazelrc" }
+gd-bazel-cli = { path = "crates/gd-bazel-cli" }
+gd-bep = { path = "crates/gd-bep" }
+gd-index = { path = "crates/gd-index" }
+gd-sync = { path = "crates/gd-sync" }
+gd-model-writers = { path = "crates/gd-model-writers" }
+gd-runtest = { path = "crates/gd-runtest" }
+gd-engine = { path = "crates/gd-engine" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

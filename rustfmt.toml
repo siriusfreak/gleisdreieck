@@ -1,0 +1,3 @@
+# Workspace formatting (WP0/integrator). Long lines match the style of docs/DESIGN.md signatures.
+max_width = 120
+use_small_heuristics = "Max"

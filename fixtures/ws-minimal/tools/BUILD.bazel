@@ -1,0 +1,8 @@
+package(default_visibility = ["//visibility:public"])
+
+genrule(
+    name = "stamp",
+    outs = ["stamp.sh"],
+    cmd = "printf '#!/bin/sh\\necho stamp\\n' > $@",
+    executable = True,
+)

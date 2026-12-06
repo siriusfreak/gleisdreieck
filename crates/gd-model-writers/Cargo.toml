@@ -1,0 +1,21 @@
+[package]
+name = "gd-model-writers"
+description = "gleisdreieck: Eclipse .project/.classpath, pyrightconfig.json, settings.toml patch, .gitignore, compile_commands"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+gd-sync = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml_edit = { workspace = true }
+
+[dev-dependencies]
+quick-xml = { workspace = true }

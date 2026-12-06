@@ -1,0 +1,19 @@
+[package]
+name = "gd-label"
+description = "gleisdreieck: Bazel labels, repo mapping, package/label resolution, globs, target patterns"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gd-core = { workspace = true }
+serde = { workspace = true }
+regex-lite = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

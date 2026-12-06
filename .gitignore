@@ -1,0 +1,7 @@
+/_ref/
+/target/
+**/dist/
+.DS_Store
+
+# e2e helper rc files written by scripts/e2e.sh (docs/DESIGN.md §6.5)
+.e2e.bazelrc
