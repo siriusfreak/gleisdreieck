@@ -116,20 +116,47 @@ fn spawn_reader(mut r: impl Read + Send + 'static, pipe: Arc<Pipe>) {
 }
 
 /// Takes at most `max` bytes from the front of `data` as text, cut on a UTF-8 boundary. An incomplete trailing
-/// sequence stays in `data` until more bytes (or EOF) arrive; invalid bytes become U+FFFD.
+/// sequence stays in `data` until more bytes (or EOF) arrive, even when invalid bytes precede it; invalid bytes become
+/// U+FFFD.
 fn take_text(data: &mut Vec<u8>, max: usize, eof: bool) -> String {
     let n = data.len().min(max);
     let head = data.get(..n).unwrap_or_default();
-    let cut = match std::str::from_utf8(head) {
-        Ok(_) => n,
-        // An incomplete sequence at the end: wait for its remaining bytes unless nothing more can come.
-        Err(e) if e.error_len().is_none() && !(eof && n == data.len()) && e.valid_up_to() > 0 => e.valid_up_to(),
-        Err(e) if e.error_len().is_none() && !(eof && n == data.len()) && n == data.len() => 0,
-        Err(_) => n,
-    };
+    let cut = if eof && n == data.len() { n } else { n - incomplete_tail(head) };
     let text = String::from_utf8_lossy(data.get(..cut).unwrap_or_default()).into_owned();
     data.drain(..cut);
     text
+}
+
+/// Length of a UTF-8 sequence at the end of `b` that more bytes could still complete (0 when `b` ends on a boundary).
+pub(crate) fn incomplete_tail(b: &[u8]) -> usize {
+    for back in 1..=b.len().min(3) {
+        let Some(&c) = b.get(b.len() - back) else { break };
+        if c & 0xC0 == 0x80 {
+            continue; // continuation byte: its lead byte is further back
+        }
+        let need = match c {
+            0xF0.. => 4,
+            0xE0.. => 3,
+            0xC0.. => 2,
+            _ => 1,
+        };
+        return if need > back { back } else { 0 };
+    }
+    0
+}
+
+/// SIGKILL to the child's whole process group (it was spawned as a group leader; a bazelisk wrapper's Bazel client is
+/// in the group, the Bazel server is not, U-6), then to the child itself.
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("/bin/kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 /// A finished (or killed) process run, kept when recording.
@@ -510,6 +537,11 @@ fn match_segment(g: &[u8], s: &[u8]) -> bool {
 
 /// Files below `root` (symlinks not followed, `.git` skipped), relative with `/`, sorted, matching `glob`.
 fn walk_matches(root: &Path, glob: &str, limit: usize) -> Vec<String> {
+    walk_matches_bounded(root, glob, limit, MAX_WALK)
+}
+
+/// [`walk_matches`] visiting at most `max_walk` entries; the result never exceeds `limit` either way.
+fn walk_matches_bounded(root: &Path, glob: &str, limit: usize, max_walk: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     let mut visited = 0usize;
@@ -519,8 +551,9 @@ fn walk_matches(root: &Path, glob: &str, limit: usize) -> Vec<String> {
         entries.sort_by_key(|e| e.file_name());
         for e in entries.into_iter().rev() {
             visited += 1;
-            if visited > MAX_WALK {
+            if visited > max_walk {
                 out.sort();
+                out.truncate(limit);
                 return out;
             }
             let Ok(ft) = e.file_type() else { continue };
@@ -669,16 +702,7 @@ impl HostIo for StdHostIo {
         let p = self.procs.get_mut(&id).ok_or_else(|| IoError::NotFound(format!("process {id}")))?;
         if p.status.is_none() && matches!(p.child.try_wait(), Ok(None)) {
             p.killed = true;
-            // SIGKILL to the whole process group (bazelisk execs the client; the server is not in the group, U-6).
-            #[cfg(unix)]
-            {
-                let _ = Command::new("/bin/kill")
-                    .args(["-KILL", "--", &format!("-{}", p.child.id())])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-            let _ = p.child.kill();
+            kill_group(&mut p.child);
         }
         Ok(())
     }
@@ -686,9 +710,10 @@ impl HostIo for StdHostIo {
     fn release(&mut self, id: ProcId) {
         let Some(mut p) = self.procs.remove(&id) else { return };
         self.dropped = self.dropped.saturating_add(lock(&p.out.buf).dropped).saturating_add(lock(&p.err.buf).dropped);
-        if matches!(p.child.try_wait(), Ok(None)) {
-            // The host drops the handle; a native child must not outlive gd-cli unnoticed: kill and reap it.
-            let _ = p.child.kill();
+        if p.status.is_none() && matches!(p.child.try_wait(), Ok(None)) {
+            // The host drops the handle; a native child must not outlive gd-cli unnoticed: kill its whole group (a
+            // bazelisk wrapper's Bazel client included, as `kill` does) and reap it.
+            kill_group(&mut p.child);
         }
         let _ = p.child.wait();
     }
@@ -828,6 +853,10 @@ mod tests {
         assert_eq!(take_text(&mut d, 3, false), "é", "max inside a char → shorter cut");
         let mut d = vec![b'x', 0xff, b'y'];
         assert_eq!(take_text(&mut d, 10, false), "x\u{fffd}y");
+        let mut d = vec![0xff, b'a', 0xe2, 0x82];
+        assert_eq!(take_text(&mut d, 10, false), "\u{fffd}a", "invalid byte before an incomplete sequence");
+        d.push(0xac);
+        assert_eq!(take_text(&mut d, 10, false), "€");
         let mut d = vec![0xc3];
         assert_eq!(take_text(&mut d, 10, false), "", "lone lead byte waits");
         assert_eq!(take_text(&mut d, 10, true), "\u{fffd}", "…until EOF");
@@ -957,6 +986,18 @@ mod tests {
         assert!(failed);
         assert!(matches!(io.poll(id), Err(IoError::Failed(_))), "later polls fail too");
         io.release(id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn walk_bound_still_respects_the_limit() {
+        let root = tmp("walk");
+        for i in 0..6 {
+            std::fs::write(root.join(format!("f{i}.txt")), "x").unwrap();
+        }
+        // The walk stops early (5 entries visited) and must still cap the result at `limit`.
+        assert_eq!(walk_matches_bounded(&root, "*.txt", 2, 5), vec!["f1.txt", "f2.txt"]);
+        assert_eq!(walk_matches_bounded(&root, "*.txt", 10, 100).len(), 6);
         let _ = std::fs::remove_dir_all(&root);
     }
 

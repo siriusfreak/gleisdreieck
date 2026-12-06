@@ -23,8 +23,8 @@ use crate::driver::Driven;
 use crate::normalise::Normaliser;
 use crate::session::{self, Session, write_out};
 use gd_engine::persist::{Meta, names};
-use gd_engine::{Effect, Level};
-use std::collections::BTreeSet;
+use gd_engine::{DiagSet, Effect, Level};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -43,18 +43,54 @@ pub fn is_progress_status(text: &str) -> bool {
     phase || text.chars().any(|c| c.is_ascii_digit()) || text.contains('…') || text.ends_with("...")
 }
 
+/// Indexes of `Diagnostics` publications superseded by a later one of the same set within the same job (live
+/// publications during a build: their number depends on timing).
+fn superseded_diagnostics(effects: &[Effect]) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    let mut last: BTreeMap<DiagSet, usize> = BTreeMap::new();
+    for (i, e) in effects.iter().enumerate() {
+        match e {
+            Effect::Diagnostics { set, replace: true, .. } => {
+                if let Some(prev) = last.insert(*set, i) {
+                    out.insert(prev);
+                }
+            }
+            Effect::JobFinished { .. } => last.clear(),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A `Diagnostics` effect with files sorted by path and diagnostics by (line, column, message): actions finish in
+/// any order.
+fn sorted_diagnostics(e: &Effect) -> Effect {
+    let mut e = e.clone();
+    if let Effect::Diagnostics { files, .. } = &mut e {
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        for f in files.iter_mut() {
+            f.diags.sort_by(|a, b| (a.line, a.column, &a.message).cmp(&(b.line, b.column, &b.message)));
+        }
+    }
+    e
+}
+
 /// The stable e2e form of an effect sequence: engine log lines (`[gleisdreieck] …`) instead of whole `Output` texts
-/// (Bazel's own console depends on caches and timing), statuses without progress counters and without repeats, and
-/// the other effects unchanged. Everything passes through `n`.
+/// (Bazel's own console depends on caches and timing), statuses without progress counters and without repeats, only
+/// the last diagnostics publication per set and job (sorted), notification bodies and status tooltips cut to their
+/// first line, and the other effects unchanged. Everything passes through `n`.
 pub fn golden_effects(effects: &[Effect], n: &Normaliser) -> String {
     let mut out = String::new();
     let mut last_status: Option<String> = None;
+    let superseded = superseded_diagnostics(effects);
     let push = |e: &Effect, out: &mut String| {
         out.push_str(&n.apply(&serde_json::to_string(e).unwrap_or_default()));
         out.push('\n');
     };
-    for e in effects {
+    for (i, e) in effects.iter().enumerate() {
         match e {
+            Effect::Diagnostics { .. } if superseded.contains(&i) => {}
+            Effect::Diagnostics { .. } => push(&sorted_diagnostics(e), &mut out),
             Effect::Output { channel, text } => {
                 for line in text.lines().filter(|l| l.starts_with("[gleisdreieck]")) {
                     push(&Effect::Output { channel, text: format!("{line}\n") }, &mut out);
@@ -73,6 +109,14 @@ pub fn golden_effects(effects: &[Effect], n: &Normaliser) -> String {
                 let mut e = e.clone();
                 if let Effect::Status { tooltip, .. } = &mut e {
                     *tooltip = tooltip.lines().next().unwrap_or_default().to_string();
+                }
+                push(&e, &mut out);
+            }
+            Effect::Notify { body, .. } => {
+                // The body may quote the first error line, whose choice depends on which action failed first.
+                let mut e = e.clone();
+                if let Effect::Notify { body: b, .. } = &mut e {
+                    *b = body.lines().next().unwrap_or_default().to_string();
                 }
                 push(&e, &mut out);
             }
@@ -198,7 +242,7 @@ pub fn main(argv: &[String]) -> Result<ExitCode, String> {
     let out = a.value("out").ok_or_else(|| format!("--out is required\nusage: {USAGE}"))?;
     let out = Path::new(out);
     let mut settings = session::settings_from(&a)?;
-    settings.build_on_sync = a.has("build");
+    settings.build_on_sync |= a.has("build");
     let default_state = out.join("state");
     if a.value("state").is_none() {
         let _ = std::fs::remove_dir_all(&default_state);
@@ -214,7 +258,7 @@ pub fn main(argv: &[String]) -> Result<ExitCode, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gd_engine::{DiagSet, JobKind};
+    use gd_engine::JobKind;
 
     fn status(text: &str, tooltip: &str) -> Effect {
         Effect::Status { root: "/w".into(), text: text.into(), tooltip: tooltip.into() }
@@ -240,6 +284,37 @@ mod tests {
         assert!(lines[1].contains("[gleisdreieck] exit 0 (Success) after <T>\\n"));
         assert!(lines[2].contains("$WORKSPACE"));
         assert!(lines[3].contains("JobFinished"));
+    }
+
+    #[test]
+    fn only_the_last_publication_per_job_is_kept_sorted() {
+        use gd_engine::FileDiags;
+        use gd_engine::gd_bep::diagnostics::BuildDiag;
+        let d = |line: u32| BuildDiag {
+            path: "/w/a".into(),
+            line,
+            column: None,
+            severity: gd_engine::gd_core::Severity::Error,
+            message: format!("m{line}"),
+            label: None,
+        };
+        let pubn = |lines: &[u32]| Effect::Diagnostics {
+            root: "/w".into(),
+            set: DiagSet::Build,
+            files: vec![
+                FileDiags { path: "/w/b".into(), diags: vec![] },
+                FileDiags { path: "/w/a".into(), diags: lines.iter().map(|l| d(*l)).collect() },
+            ],
+            replace: true,
+        };
+        let done = Effect::JobFinished { root: "/w".into(), job: 1, kind: JobKind::Build, ok: false };
+        let effects = vec![pubn(&[3]), pubn(&[5, 1]), done.clone(), pubn(&[]), done];
+        let g = golden_effects(&effects, &Normaliser::new());
+        let lines: Vec<&str> = g.lines().collect();
+        assert_eq!(lines.len(), 4, "{g}");
+        assert!(lines[0].find("\"line\":1").unwrap() < lines[0].find("\"line\":5").unwrap(), "{}", lines[0]);
+        assert!(lines[0].find("/w/a").unwrap() < lines[0].find("/w/b").unwrap());
+        assert!(!lines[0].contains("\"line\":3"));
     }
 
     #[test]

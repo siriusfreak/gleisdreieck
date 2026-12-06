@@ -14,7 +14,8 @@ use std::process::ExitCode;
 /// Usage line.
 pub const USAGE: &str = "gd-cli build <ws> <patterns…> [--out <dir>] [--state <dir>] [--title <t>] [common flags]";
 
-/// The build diagnostics after the last replacing publication, as `path:line[:col]: severity: message` lines.
+/// The build diagnostics after the last replacing publication, as `path:line[:col]: severity: message` lines (files
+/// by path, diagnostics by line, column and message: actions finish in any order).
 pub fn diagnostic_lines(effects: &[Effect], n: &crate::normalise::Normaliser) -> Vec<String> {
     let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for e in effects {
@@ -23,9 +24,10 @@ pub fn diagnostic_lines(effects: &[Effect], n: &crate::normalise::Normaliser) ->
                 files.clear();
             }
             for f in fs {
-                let lines = f
-                    .diags
-                    .iter()
+                let mut diags: Vec<_> = f.diags.iter().collect();
+                diags.sort_by(|a, b| (a.line, a.column, &a.message).cmp(&(b.line, b.column, &b.message)));
+                let lines = diags
+                    .into_iter()
                     .map(|d| {
                         let col = d.column.map(|c| format!(":{c}")).unwrap_or_default();
                         let msg = d.message.lines().next().unwrap_or_default();

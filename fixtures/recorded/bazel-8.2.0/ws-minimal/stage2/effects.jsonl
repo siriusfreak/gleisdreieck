@@ -49,31 +49,26 @@
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"test //tests:all_tests"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel test //tests:all_tests --build_event_json_file=$DATA/bep-run-496499d8bf7aadb9.json --test_output=all --curses=no --color=yes '--remote_download_regex=.*/test\\.log' '--remote_download_regex=.*/test\\.xml' '--remote_download_regex=.*/test\\.lcov'\n"}}
-{"Status":{"root":"$WORKSPACE","text":"Bazel: Loading","tooltip":"test //tests:all_tests"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now"}}
 {"JobFinished":{"root":"$WORKSPACE","job":4,"kind":"Command","ok":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"test //tests:flaky_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel test //tests:flaky_test --build_event_json_file=$DATA/bep-run-867e6c662061c8eb.json --test_output=all --curses=no --color=yes '--remote_download_regex=.*/test\\.log' '--remote_download_regex=.*/test\\.xml' '--remote_download_regex=.*/test\\.lcov'\n"}}
-{"Status":{"root":"$WORKSPACE","text":"Bazel: Analyzing","tooltip":"test //tests:flaky_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now"}}
 {"JobFinished":{"root":"$WORKSPACE","job":5,"kind":"Command","ok":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"test //tests:pass_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel test //tests:pass_test --build_event_json_file=$DATA/bep-run-65d2556b1f498391.json --test_output=all --curses=no --color=yes '--remote_download_regex=.*/test\\.log' '--remote_download_regex=.*/test\\.xml' '--remote_download_regex=.*/test\\.lcov'\n"}}
-{"Status":{"root":"$WORKSPACE","text":"Bazel: Loading","tooltip":"test //tests:pass_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now"}}
 {"JobFinished":{"root":"$WORKSPACE","job":6,"kind":"Command","ok":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"test //tests:sharded_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel test //tests:sharded_test --build_event_json_file=$DATA/bep-run-1180ea3752903bd3.json --test_output=all --curses=no --color=yes '--remote_download_regex=.*/test\\.log' '--remote_download_regex=.*/test\\.xml' '--remote_download_regex=.*/test\\.lcov'\n"}}
-{"Status":{"root":"$WORKSPACE","text":"Bazel: Loading","tooltip":"test //tests:sharded_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now"}}
 {"JobFinished":{"root":"$WORKSPACE","job":7,"kind":"Command","ok":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"test //tests:skipped_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel test //tests:skipped_test --build_event_json_file=$DATA/bep-run-d6427600c24b5ff0.json --test_output=all --curses=no --color=yes '--remote_download_regex=.*/test\\.log' '--remote_download_regex=.*/test\\.xml' '--remote_download_regex=.*/test\\.lcov'\n"}}
-{"Status":{"root":"$WORKSPACE","text":"Bazel: Analyzing","tooltip":"test //tests:skipped_test"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 1 (BuildError) after <T>\n"}}
 {"Notify":{"root":"$WORKSPACE","level":"Error","title":"test //tests:skipped_test failed","body":"Bazel ended with exit 1 (BuildError); see the \"Bazel\" output.","actions":[{"label":"Show log","command":"show-log","arg":null}]}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now"}}

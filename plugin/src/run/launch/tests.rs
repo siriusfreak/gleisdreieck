@@ -174,8 +174,37 @@ fn live_runs_read_their_bep_for_test_xml_locations_and_exit_drops_them() {
         &ctx,
     );
     assert_eq!(p.test_xml.get(&config, "//java/com/x:FooTest", 1, 1), Some("/out/a2/test.xml"), "final read");
-    assert!(p.pending.get(&op).is_none());
+    assert!(!p.pending.get(&op).unwrap().live, "kept (for reruns) but no longer live");
     assert!(!poll_live(&mut p, ROOT));
+}
+
+#[test]
+fn ended_adhoc_runs_can_be_rerun_and_reruns_inherit_their_context() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    export_to_host(&mut p, &host);
+    p.exported.forget(ROOT);
+    let ctx = host.invocation();
+    let r = launch(&mut p, &ctx, Launch::new(ROOT, Mode::Test, vec!["//go/pkg:pkg_test".into()])).unwrap();
+    let Launched::Run { op, config } = r else { panic!() };
+    assert_eq!(config, ids::ADHOC_TEST);
+    let bep = p.pending.get(&op).unwrap().bep.clone();
+    let full = crate::run::full_config_id(&config);
+    let exited = serde_json::json!({"id": op, "config": full, "status": 3, "killed": false});
+    on_run_event(&mut p, "run-exited", &exited.to_string(), &ctx);
+    // Rerun of a failed case after the run ended (the IDE calls select_tests then).
+    let go = vec![vec!["//go/pkg:pkg_test".to_string(), "TestA".to_string()]];
+    let argv = crate::run::tests::select_tests(&mut p, &full, &go).expect("argv of the ended run");
+    assert!(argv.contains(&"--test_filter=^TestA$".to_string()), "{argv:?}");
+    // The rerun's run-started (an op the plugin did not launch) inherits root, argv and BEP file.
+    let started = serde_json::json!({"id": "run-99", "config": full, "debug": false});
+    on_run_event(&mut p, "run-started", &started.to_string(), &ctx);
+    let rerun = p.pending.get("run-99").unwrap();
+    assert_eq!(rerun.root, ROOT);
+    assert_eq!(rerun.labels, ["//go/pkg:pkg_test"]);
+    assert_eq!(rerun.mode, Some(Mode::Test));
+    assert_eq!(rerun.bep, bep);
+    assert!(crate::run::tests::select_tests(&mut p, &full, &go).is_some(), "a second rerun works too");
 }
 
 #[test]

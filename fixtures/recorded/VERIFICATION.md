@@ -398,3 +398,35 @@ Further observations for the consumers:
   printed twice: once by the worker and once in a `SEVERE: Compilation failure` block) and go (`file:line:col:` without
   severity) samples are in `ws-multilang/build-error.txt`; the C++ toolchain adds a libc++ availability `#warning` from the
   macOS SDK to every external C++ compile (`bep-build.json`, real-world noise).
+
+---
+
+## WP12b re-confirmations (gd-cli + engine against real Bazel, 2026-12-06)
+
+Driver: `tools/gd-cli` (`StdHostIo` + `gd_engine::Engine`, real sleeps between ticks; kill = SIGKILL to the client's
+process group, as the host does) and `scripts/e2e.sh` (scratch copies under `/tmp/gd-e2e/e2e/`, output root
+`/tmp/gd-e2e-bazel`). Bazel 8.2.0 unless stated; 6.x never used (gd-cli refuses a pinned version < 7). Stage-2
+recordings of the same sessions: `bazel-8.2.0/{ws-minimal,ws-multilang}/stage2/` (see their `MANIFEST.md`).
+
+| Id | Verdict | One-line result |
+|---|---|---|
+| U-6 | **PARTIAL (re-confirmed through the engine)** | `scripts/e2e.sh minimal` scenario `u6`: `gd-cli build //slow:sleepy` (genrule `sleep 20`, fresh input every run) cancelled after 6 s → job `ok=false`, status "Bazel: cancelled"; the next `gd-cli build //lib:all` (a new process, new engine) shows **"Bazel: waiting for another command"** while its `bazel info` waits (`Another command (pid=N) is running. Waiting for it to complete on the server (server_pid=M)...`), then succeeds; server pid unchanged; the next job took ≈ 25 s (the orphan ran to completion). No failure, no hang report. |
+| U-15 | **TRUE with the WP0.5 caveats; one new parser gap** | The exported per-target test configurations (§4.4.1 argv) run live as engine jobs and replayed through `gd-cli testparse` give per-case trees for all languages: gtest incl. `TYPED_TEST`/`TEST_P` (`Vals/AddParam` › `Positive/0`), Go with subtests and passing cases (`GO_TEST_WRAP_TESTV=1` from the config), JUnit4/Kotlin from test.xml (`fails on purpose`), unittest and pytest (incl. `[skipped: skipped on purpose]`, parametrised ids); test.xml located through the run's BEP. **New:** a **cached** sharded test prints its shard blocks as `==================== Test output for //tests:sharded_test:` **without** `(shard i of n)` (`ws-minimal/stage2/transcripts/11-test.json`), so `TestStreamParser` counts them as two attempts of shard 1 and reads shard 1's test.xml twice (shard 2's never) — WP10 follow-up. Also: the exported config of an incompatible test (`//tests:skipped_test`) fails with exit 1 (no `--skip_incompatible_explicit_targets` in run configs). |
+| U-19 | **TRUE (end to end)** | `scripts/e2e.sh --versions 7.5.0,9.3.3 minimal` (scenario `u19`): `gd-cli sync --info-source query` on 7.5.0 and 9.3.3 produces an `index.json` byte-identical to 8.2.0's (labels, kinds, `build_line`s, srcs, tags, deps); the first quick sync's `Skipping '//.bazelbsp/...'` + exit 3 is treated as expected on every version. |
+
+Other observations:
+- **Offline e2e** (`scripts/e2e.sh --offline minimal`: Bazel runs with `HTTP(S)_PROXY` on a closed port) passes once
+  the copy has the `MODULE.bazel.lock` Bazel wrote on the first online run: without a lockfile, module resolution
+  fetches registry `MODULE.bazel` files (`Failed to fetch registry file https://bcr.bazel.build/…: Connection
+  refused`, `bazel info` exit 2); with it, registry files come from the repository cache. Adding
+  `common --repository_disable_download` instead changes the options, re-evaluates module extensions and makes
+  `bazel mod graph` fail (exit 2) on rules_python's non-reproducible `pip_internal` extension (pypi metadata). The
+  engine treats that `mod graph` failure as non-fatal (the sync stays Complete). A Bazel server keeps the proxy
+  environment it was started with: e2e.sh restarts a copy's server when switching between online and offline runs.
+- **Stage-2 replay**: the stage-2 transcripts (engine-issued argv, real `materialize()`, 43 aspect files, rule sets
+  `[JAVA, PYTHON]` on ws-minimal) replay through `FakeIo` with the same e2e-form effects as the live session
+  (`tools/gd-cli` test `stage2_recordings_replay_through_the_engine`).
+- **Live build diagnostics** (ws-multilang `//broken:{java,kotlin,cpp,go}`): javac, kotlinc, clang and go errors on
+  the right lines, plus one BUILD-file diagnostic per failed action from the `ERROR: …BUILD:l:c: … failed` console
+  line (`fixtures/ws-multilang/expected/build/diagnostics.txt`); ws-minimal's genrule failure lands on
+  `broken/BUILD.bazel:5:8` (rule-call line, as the console reports it).

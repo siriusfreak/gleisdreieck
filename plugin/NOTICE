@@ -1,0 +1,45 @@
+gleisdreieck — Bazel for OpenIDEA
+Copyright 2026 gleisdreieck contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE). It includes software and data from the
+following projects. Copied files keep their license headers; modified copies say so in a header line (aspect files) or
+a module doc comment (Rust ports).
+
+1. intellij-aspect
+   Copyright 2026 JetBrains s.r.o. (portions Copyright 2025 The Bazel Authors)
+   Licensed under the Apache License, Version 2.0.
+   https://github.com/JetBrains/intellij-aspect, commit 7a2dc9bdd3f75f135b1a79695fb8685f2fdb6362
+   Files under third_party/intellij-aspect/ and the copies written into users' .bazelbsp/ directories.
+   Modified: common/ide_info.bzl (JSON output instead of text protobuf); load() lines are rewritten at
+   materialisation.
+
+2. proto_common helpers (intellij-aspect/common/third_party/proto_common.bzl)
+   Copyright 2024 Google Inc.
+   Licensed under the BSD 3-Clause License (protobuf); see
+   third_party/intellij-aspect/common/third_party/LICENSE.protobuf. The file header is kept verbatim.
+
+3. hirschgarten (JetBrains Bazel plugin)
+   Copyright JetBrains s.r.o. and contributors
+   Licensed under the Apache License, Version 2.0 (third_party/hirschgarten/LICENSE).
+   https://github.com/JetBrains/hirschgarten, commit 4ca16fd596039bd219c4b000f22984a6ba64b612
+   Included: the fixtures/ws-multilang workspace (adapted from integrationTests/testProjects/simpleMultiLanguageTest;
+   provenance in its PROVENANCE.md); derived data (crates/gd-builtins/data/* from bazelSignatures/**,
+   crates/gd-bazelrc/data/flags.json from KnownFlags.kt, project-view and inspection texts from *.properties /
+   *.html); test inputs under third_party/hirschgarten/**/testdata; and Rust ports of its algorithms (label parser,
+   indent lexer, parser recovery, glob, call validation, diagnostics parsers, test filters, ExecutableInfo parser,
+   intellij-aspect sdk/lib load transformers).
+
+4. Bazel
+   Copyright The Bazel Authors
+   Licensed under the Apache License, Version 2.0.
+   Rule and flag documentation inside the builtins and flag data; StarlarkGlob semantics (port of Bazel UnixGlob);
+   build_event_stream.proto field names.
+
+5. rules_go and rules_kotlin
+   Copyright The Bazel Authors
+   Licensed under the Apache License, Version 2.0.
+   Stardoc-derived signatures.
+
+6. OpenIDEA plugin SDK (vendor/openidea-plugin)
+   Licensed under the Apache License, Version 2.0.
+   https://github.com/l0ng-ai/openidea, tag v0.1.58-nightly.20261205 (sdk/rust/openidea-plugin).

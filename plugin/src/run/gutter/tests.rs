@@ -248,6 +248,7 @@ fn perf_gutters_on_a_large_test_file() {
         d.text.push_str(&" ".repeat(v as usize));
         let t = std::time::Instant::now();
         let n = actions(&mut p, &d).len();
+        println!("source: {:?}", t.elapsed());
         worst = worst.max(t.elapsed());
         assert_eq!(n, 3001);
         let mut b = doc(&abs("java/com/x/BUILD.bazel"), "starlark", &build);
@@ -255,6 +256,7 @@ fn perf_gutters_on_a_large_test_file() {
         b.text.push_str(&"\n".repeat(v as usize));
         let t = std::time::Instant::now();
         assert_eq!(actions(&mut p, &b).len(), 1500);
+        println!("build: {:?}", t.elapsed());
         worst = worst.max(t.elapsed());
     }
     println!("worst gutter call: {worst:?} (budget 10 ms native)");

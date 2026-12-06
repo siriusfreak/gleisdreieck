@@ -413,15 +413,33 @@ fn run_started(p: &mut Gleisdreieck, op: &str, config: &str) {
         p.test_xml.reset_config(&short, root.as_deref());
         p.test_xml.set_token(&short, op);
     }
-    if let Some((root, args)) = p.exported.args_of(None, &short).map(|(r, a)| (r.to_string(), a.to_vec())) {
-        let bep = super::data_dir().map(|d| persist::data_path(&d, &ids::bep_file_for(&short)));
-        let labels = args.get(1).map(|l| vec![l.clone()]).unwrap_or_default();
+    // Ad-hoc configurations are exported with empty args: a rerun (Rerun button, rerun of selected tests) repeats
+    // the newest launch of that config, so inherit its context (root, argv, BEP file).
+    let inherited = if short.starts_with("bz-adhoc-") {
+        p.pending.newest_of(&short).map(|r| (r.root.clone(), r.args.clone()))
+    } else {
+        None
+    };
+    let known = inherited.or_else(|| p.exported.args_of(None, &short).map(|(r, a)| (r.to_string(), a.to_vec())));
+    if let Some((root, args)) = known {
+        let bep = bep_of_args(&args)
+            .or_else(|| super::data_dir().map(|d| persist::data_path(&d, &ids::bep_file_for(&short))));
+        let labels = super::prepare::labels_of_args(&args);
         let mode = args.first().and_then(|c| Mode::parse(c));
         p.pending.insert(
             op,
             PendingRun { root, config: short, labels, mode, bep, args, live: true, ..PendingRun::default() },
         );
     }
+}
+
+/// The `--build_event_json_file=<path>` of an argv (before `--`).
+fn bep_of_args(args: &[String]) -> Option<String> {
+    args.iter()
+        .take_while(|a| a.as_str() != "--")
+        .find_map(|a| a.strip_prefix("--build_event_json_file="))
+        .filter(|b| !b.is_empty())
+        .map(str::to_string)
 }
 
 fn run_exited(p: &mut Gleisdreieck, ctx: &Invocation, op: &str, config: &str) {
@@ -441,8 +459,13 @@ fn run_exited(p: &mut Gleisdreieck, ctx: &Invocation, op: &str, config: &str) {
     };
     let Some(key) = key else { return };
     read_bep(p, &key, true);
-    let Some(run) = p.pending.runs.remove(&key) else { return };
-    publish_bep_diagnostics(p, ctx, &run);
+    // The finished run stays recorded (not live, BEP state dropped): `select_tests` reruns failed tests of an ad-hoc
+    // run after it ended and needs its argv; `MAX_PENDING` bounds the list.
+    let Some(run) = p.pending.runs.get_mut(&key) else { return };
+    let model = std::mem::take(&mut run.model);
+    run.reader = BepReader::default();
+    let root = run.root.clone();
+    publish_bep_diagnostics(p, ctx, &root, &model);
 }
 
 fn run_output(p: &mut Gleisdreieck, ctx: &Invocation, e: &openidea_plugin::RunOutputEvent) {
@@ -522,26 +545,26 @@ fn read_bep(p: &mut Gleisdreieck, op: &str, last: bool) {
 }
 
 /// Compiler diagnostics of the run's failed actions (stderr files need an `fs.read` grant) → `DiagSet::Build`.
-fn publish_bep_diagnostics(p: &mut Gleisdreieck, ctx: &Invocation, run: &PendingRun) {
-    if run.model.exit().is_none() {
+fn publish_bep_diagnostics(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, model: &BepModel) {
+    if model.exit().is_none() {
         return;
     }
-    let ws = super::workspace_root(p, &run.root);
+    let ws = super::workspace_root(p, root);
     let exec_root =
-        p.engine.project(&run.root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
+        p.engine.project(root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
     let er = exec_root.clone();
     let read = move |f: &gd_bep::BepFile| -> Option<String> {
         let path = gd_bep::file_path(f, &er)?;
         let st = host::fs::stat(&path).ok()?;
         (st.size <= 1 << 20).then(|| host::fs::read_file(&path).ok()).flatten()
     };
-    let diags = run.model.action_diagnostics(&read, &ws, &exec_root);
+    let diags = model.action_diagnostics(&read, &ws, &exec_root);
     // Failed actions whose stderr could not be read: keep the current problems rather than clearing them.
-    if diags.is_empty() && !run.model.failed_actions().is_empty() {
+    if diags.is_empty() && !model.failed_actions().is_empty() {
         return;
     }
-    let effect = diagnostics_effect(&run.root, diags);
-    crate::effects::apply(p, &run.root, vec![effect], ctx);
+    let effect = diagnostics_effect(root, diags);
+    crate::effects::apply(p, root, vec![effect], ctx);
 }
 
 /// `Effect::Diagnostics { set: Build, replace: true }` grouped by file.

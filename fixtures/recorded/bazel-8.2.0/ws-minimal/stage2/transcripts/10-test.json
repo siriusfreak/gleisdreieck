@@ -23,22 +23,17 @@
   ],
   "chunks": [
     {
-      "after_ms": 462,
-      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n",
-      "stdout": ""
+      "after_ms": 139,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:pass_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:pass_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:pass_test (0 packages loaded, 0 targets configured).\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:pass_test up-to-date:\n  bazel-bin/tests/pass_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.092s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 action cache hit, 1 internal.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 1 total action\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "\u001b[0m\u001b[32mPASSED: \u001b[0m//tests:pass_test (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.log)\n\u001b[0m\u001b[32mINFO: \u001b[0mFrom Testing //tests:pass_test\n==================== Test output for //tests:pass_test:\ncase a ... ok\ncase b ... ok\nran shard 0 of 1 (total cases: 2)\n================================================================================\n//tests:pass_test                                               \u001b[0m\u001b[32m(cached) PASSED\u001b[0m in 0.2s\n\nExecuted 0 out of 1 test: 1 test passes.\n"
     },
     {
-      "after_ms": 271,
-      "stderr": "\u001b[32mAnalyzing:\u001b[0m target //tests:pass_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:pass_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:pass_test (0 packages loaded, 0 targets configured).\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:pass_test up-to-date:\n  bazel-bin/tests/pass_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.635s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 action cache hit, 1 internal.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 1 total action\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
-      "stdout": "\u001b[0m\u001b[32mPASSED: \u001b[0m//tests:pass_test (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.log)\n\u001b[0m\u001b[32mINFO: \u001b[0mFrom Testing //tests:pass_test\n==================== Test output for //tests:pass_test:\ncase a ... ok\ncase b ... ok\nran shard 0 of 1 (total cases: 2)\n================================================================================\n//tests:pass_test                                               \u001b[0m\u001b[32m(cached) PASSED\u001b[0m in 0.3s\n\nExecuted 0 out of 1 test: 1 test passes.\n"
-    },
-    {
-      "after_ms": 4,
+      "after_ms": 2,
       "stderr": "",
       "stdout": ""
     }
   ],
-  "duration_ms": 737,
+  "duration_ms": 141,
   "exit": 0,
   "writes": [
     {

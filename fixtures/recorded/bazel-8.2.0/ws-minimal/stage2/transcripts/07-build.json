@@ -23,22 +23,17 @@
   ],
   "chunks": [
     {
-      "after_ms": 823,
-      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 17 targets (0 packages loaded, 0 targets configured)\nAnalyzing: 17 targets (0 packages loaded, 0 targets configured)\n[0 / 0] no actions running\nINFO: Analyzed 17 targets (0 packages loaded, 1 target configured).\n",
+      "after_ms": 228,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 17 targets (0 packages loaded, 0 targets configured)\nAnalyzing: 17 targets (0 packages loaded, 0 targets configured)\n[0 / 1] [Prepa] BazelWorkspaceStatusAction stable-status.txt\nINFO: Analyzed 17 targets (0 packages loaded, 1 target configured).\nINFO: Found 17 targets...\nINFO: Elapsed time: 0.181s, Critical Path: 0.07s\nINFO: 28 processes: 25 internal, 3 darwin-sandbox.\nINFO: Build completed successfully, 28 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
       "stdout": ""
     },
     {
-      "after_ms": 238,
-      "stderr": "INFO: Found 17 targets...\nINFO: Elapsed time: 0.971s, Critical Path: 0.14s\nINFO: 28 processes: 25 internal, 3 darwin-sandbox.\nINFO: Build completed successfully, 28 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
-      "stdout": ""
-    },
-    {
-      "after_ms": 3,
+      "after_ms": 2,
       "stderr": "",
       "stdout": ""
     }
   ],
-  "duration_ms": 1064,
+  "duration_ms": 230,
   "exit": 0,
   "writes": [
     {

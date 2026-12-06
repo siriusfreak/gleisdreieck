@@ -45,7 +45,8 @@ pub fn guard_version(version: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// Settings from `--info-source`, `--setting key=value` and the command's own switches.
+/// Settings from `--info-source` and `--setting key=value` (the §3.9 `settings.schema.json` keys; the short forms
+/// `program`, `writeEclipse`, `writePyright` and `fileNotes` are accepted too).
 pub fn settings_from(a: &Args) -> Result<Settings, String> {
     let mut s = Settings::default();
     if let Some(v) = a.value("info-source") {
@@ -67,8 +68,8 @@ pub fn settings_from(a: &Args) -> Result<Settings, String> {
             "infoSource" => s.info_source = v.to_string(),
             "buildOnSync" => s.build_on_sync = bool_of(v)?,
             "autoSync" => s.auto_sync = v.to_string(),
-            "writeEclipse" => s.write_eclipse = bool_of(v)?,
-            "writePyright" => s.write_pyright = bool_of(v)?,
+            "writeEclipseFiles" | "writeEclipse" => s.write_eclipse = bool_of(v)?,
+            "writePyrightConfig" | "writePyright" => s.write_pyright = bool_of(v)?,
             "testOutput" => s.test_output = v.to_string(),
             "extraBazelFlags" => s.extra_flags = v.split_whitespace().map(str::to_string).collect(),
             "javaDebugPort" => s.java_debug_port = v.parse().map_err(|_| format!("--setting {k}: not a port"))?,
@@ -76,7 +77,7 @@ pub fn settings_from(a: &Args) -> Result<Settings, String> {
                 s.max_run_configs = v.parse().map_err(|_| format!("--setting {k}: not a number"))?;
             }
             "projectViewFile" => s.project_view_file = v.to_string(),
-            "fileNotes" => s.file_notes = bool_of(v)?,
+            "unsyncedFileNotes" | "fileNotes" => s.file_notes = bool_of(v)?,
             _ => return Err(format!("--setting: unknown key {k}")),
         }
     }
@@ -275,6 +276,19 @@ mod tests {
         assert_eq!((s.info_source.as_str(), s.write_pyright, s.max_run_configs), ("query", false, 7));
         let bad: Vec<String> = ["--info-source", "aquery"].iter().map(|s| s.to_string()).collect();
         assert!(settings_from(&Args::parse(&bad, &spec).unwrap()).is_err());
+        let schema: Vec<String> = [
+            "--setting",
+            "writeEclipseFiles=false",
+            "--setting",
+            "writePyrightConfig=false",
+            "--setting",
+            "unsyncedFileNotes=false",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let s = settings_from(&Args::parse(&schema, &spec).unwrap()).unwrap();
+        assert_eq!((s.write_eclipse, s.write_pyright, s.file_notes), (false, false, false), "§3.9 key names");
         let bad: Vec<String> = ["--setting", "nope=1"].iter().map(|s| s.to_string()).collect();
         assert!(settings_from(&Args::parse(&bad, &spec).unwrap()).is_err());
     }

@@ -98,16 +98,27 @@ fn source_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction> {
     let Some(index) = super::index(p, &root) else { return Vec::new() };
     let lines = u32::try_from(doc.text.lines().count()).unwrap_or(u32::MAX).max(1);
     let mut out: Vec<GutterAction> = Vec::new();
+    let mut memo: std::collections::HashMap<MemoKey<'_>, (Vec<String>, bool)> = std::collections::HashMap::new();
     for e in entries.iter() {
-        if e.line >= lines || out.iter().any(|a| a.line == e.line) {
+        // Entries are sorted by line: one action per line.
+        if e.line >= lines || out.last().is_some_and(|a| a.line == e.line) {
             continue;
         }
-        let cands = detect::candidates(index, &e.kind, &rel);
-        if cands.is_empty() {
+        // Candidates depend only on the entry's class (JVM) and test/main-ness: computed once per key.
+        let key = (e.kind.is_test(), entry_class(&e.kind));
+        let (labels, all_tests) = match memo.get(&key) {
+            Some(v) => v.clone(),
+            None => {
+                let cands = detect::candidates(index, &e.kind, &rel);
+                let v = (cands.iter().map(|t| t.label.clone()).collect::<Vec<_>>(), cands.iter().all(|t| t.is_test));
+                memo.insert(key, v.clone());
+                v
+            }
+        };
+        if labels.is_empty() {
             continue;
         }
-        let labels: Vec<String> = cands.iter().map(|t| t.label.clone()).collect();
-        let mode = if e.kind.is_test() || cands.iter().all(|t| t.is_test) { Mode::Test } else { Mode::Run };
+        let mode = if e.kind.is_test() || all_tests { Mode::Test } else { Mode::Run };
         let f = filter::for_entry(lang, &e.kind, &rel);
         let name = e.kind.display_name();
         let which = match labels.as_slice() {
@@ -134,6 +145,17 @@ fn source_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction> {
         });
     }
     out
+}
+
+/// (test entry, JVM class) — what the candidates of an entry depend on.
+type MemoKey<'a> = (bool, Option<&'a str>);
+
+/// The class `detect::filter_candidates` matches an entry against (JVM test classes/methods), else `None`.
+fn entry_class(k: &EntryKind) -> Option<&str> {
+    match k {
+        EntryKind::TestClass { fqcn } | EntryKind::TestMethod { fqcn, .. } => Some(fqcn),
+        _ => None,
+    }
 }
 
 /// `{testFilter, testArgs, testEnv: [[k, v]]}`.

@@ -133,6 +133,10 @@ fn owners(p: &Gleisdreieck, root: &str, args: &Value) -> Result<String, Error> {
 /// `bazel_query {expression, output?: label|label_kind}` (blocking, ≈ 5 s budget).
 fn query(p: &Gleisdreieck, ctx: &Invocation, root: &str, args: &Value) -> Result<String, Error> {
     let expr = str_arg(args, "expression").ok_or_else(|| Error::Invalid("expression is required".into()))?;
+    // An argv word starting with '-' would be parsed by Bazel as an option, not as the query expression.
+    if expr.starts_with('-') {
+        return Err(Error::Invalid(format!("not a query expression: {expr}")));
+    }
     let output = str_arg(args, "output").unwrap_or("label_kind");
     if !matches!(output, "label" | "label_kind") {
         return Err(Error::Invalid(format!("output must be label or label_kind (got {output})")));

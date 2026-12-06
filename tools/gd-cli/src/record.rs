@@ -63,11 +63,7 @@ pub struct RecChunk {
 /// Moves the longest valid UTF-8 prefix of `carry` into a string; an incomplete trailing sequence stays in `carry`
 /// (unless `last`), invalid bytes become U+FFFD.
 fn utf8_take(carry: &mut Vec<u8>, last: bool) -> String {
-    let cut = match std::str::from_utf8(carry) {
-        Ok(_) => carry.len(),
-        Err(e) if e.error_len().is_none() && !last => e.valid_up_to(),
-        Err(_) => carry.len(),
-    };
+    let cut = if last { carry.len() } else { carry.len() - crate::hostio::incomplete_tail(carry) };
     let text = String::from_utf8_lossy(carry.get(..cut).unwrap_or_default()).into_owned();
     carry.drain(..cut);
     text

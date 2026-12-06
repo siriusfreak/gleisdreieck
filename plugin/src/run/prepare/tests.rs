@@ -3,9 +3,13 @@ use crate::run::testutil::{ALL_CAPS, ROOT, plugin};
 use gd_runtest::ids::{ConfigKind, config_id};
 use openidea_plugin::mock::MockHost;
 
+/// The host's `runConfigSnapshot`: `typeId` is always the declared type; `kind` is `"plugin"` for exported (dynamic)
+/// configurations and `plugin:<id>:bazel` for saved ones.
 fn snapshot(id: &str, type_id: &str, mode: &str, args: &[&str], params: Value) -> String {
+    let kind =
+        if crate::run::short_config_id(id).starts_with("bz-") { "plugin" } else { "plugin:gleisdreieck.bazel:bazel" };
     json!({
-        "id": id, "name": "x", "kind": "plugin", "typeId": type_id, "command": "bazel", "args": args,
+        "id": id, "name": "x", "kind": kind, "typeId": type_id, "command": "bazel", "args": args,
         "cwd": null, "env": {}, "params": params, "debugAdapter": null, "isTest": false, "allowParallel": false,
         "emulateTerminal": false, "stopCommand": null, "detected": false, "template": false,
         "projectRoot": ROOT, "mode": mode
@@ -27,8 +31,6 @@ fn dynamic_configs_are_unchanged_in_run_mode() {
     let mut p = plugin(ALL_CAPS);
     let id = crate::run::full_config_id(&config_id(ConfigKind::Test, "//java/com/x:FooTest"));
     let snap = snapshot(&id, "bazel", "run", &["test", "//java/com/x:FooTest", "--test_output=all"], json!({}));
-    // typeId of a dynamic config is the matched type; the id decides.
-    let snap = snap.replace("\"typeId\":\"bazel\"", "\"typeId\":\"\"");
     assert_eq!(prepare(&mut p, &host.invocation(), Some(&snap)).unwrap(), None);
 }
 
@@ -40,7 +42,7 @@ fn debug_of_a_jvm_test_config_patches_args_and_requests_java_debug() {
     let id = crate::run::full_config_id(&config_id(ConfigKind::Test, "//java/com/x:FooTest"));
     let args =
         ["test", "//java/com/x:FooTest", "--build_event_json_file=/d/b.json", "--test_output=all", "--curses=no"];
-    let snap = snapshot(&id, "", "debug", &args, json!({}));
+    let snap = snapshot(&id, "bazel", "debug", &args, json!({}));
     let r = reply(prepare(&mut p, &host.invocation(), Some(&snap)));
     let a = strs(&r["args"]);
     assert_eq!(
@@ -67,7 +69,8 @@ fn debug_of_a_jvm_binary_puts_the_wrapper_flag_after_the_separator() {
     let host = MockHost::install().with_capabilities(ALL_CAPS);
     let mut p = plugin(ALL_CAPS);
     let id = crate::run::full_config_id(&config_id(ConfigKind::Run, "//java/com/x:app"));
-    let snap = snapshot(&id, "", "debug", &["run", "//java/com/x:app", "--curses=no", "--", "--port=1"], json!({}));
+    let snap =
+        snapshot(&id, "bazel", "debug", &["run", "//java/com/x:app", "--curses=no", "--", "--port=1"], json!({}));
     let r = reply(prepare(&mut p, &host.invocation(), Some(&snap)));
     assert_eq!(
         strs(&r["args"]),
@@ -81,16 +84,16 @@ fn debug_of_other_languages_is_refused() {
     let host = MockHost::install().with_capabilities(ALL_CAPS);
     let mut p = plugin(ALL_CAPS);
     let id = crate::run::full_config_id(&config_id(ConfigKind::Test, "//go/pkg:pkg_test"));
-    let snap = snapshot(&id, "", "debug", &["test", "//go/pkg:pkg_test"], json!({}));
+    let snap = snapshot(&id, "bazel", "debug", &["test", "//go/pkg:pkg_test"], json!({}));
     let e = prepare(&mut p, &host.invocation(), Some(&snap)).unwrap_err();
     assert_eq!(e, Error::Failed("Debugging Go Bazel targets is not supported yet".into()));
-    let snap = snapshot(&id, "", "debug", &["test", "//py:test_mod"], json!({}));
+    let snap = snapshot(&id, "bazel", "debug", &["test", "//py:test_mod"], json!({}));
     let e = prepare(&mut p, &host.invocation(), Some(&snap)).unwrap_err();
     assert!(e.to_string().contains("Python"), "{e}");
-    let snap = snapshot(&id, "", "debug", &["test", "//unknown:t"], json!({}));
+    let snap = snapshot(&id, "bazel", "debug", &["test", "//unknown:t"], json!({}));
     let e = prepare(&mut p, &host.invocation(), Some(&snap)).unwrap_err();
     assert!(e.to_string().contains("sync"), "{e}");
-    let snap = snapshot(&id, "", "debug", &["build", "//java/com/x:lib"], json!({}));
+    let snap = snapshot(&id, "bazel", "debug", &["build", "//java/com/x:lib"], json!({}));
     assert!(prepare(&mut p, &host.invocation(), Some(&snap)).is_err());
 }
 

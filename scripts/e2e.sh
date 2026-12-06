@@ -21,8 +21,10 @@
 #
 # Usage: scripts/e2e.sh [options] [minimal|multilang|all]...        (default: minimal)
 #   --update          rewrite fixtures/<ws>/expected/ from this run (review the diff before committing)
-#   --offline         add `common --repository_disable_download` to .e2e.bazelrc (warm caches only; proves the run
-#                     needs no network)
+#   --offline         run Bazel with HTTP(S)_PROXY pointing at a closed local port (warm caches only; proves the run
+#                     needs no network without changing Bazel options — `--repository_disable_download` would itself
+#                     invalidate the cached module-extension results and make `mod graph` re-run rules_python's
+#                     non-reproducible pip extension)
 #   --versions V,…    also run the u19 scenario with these Bazel versions (≥ 7, e.g. 7.5.0,9.3.3)
 #   --only LIST       run only these scenarios (comma list of sync-outputBase,sync-query,build,runconfigs,testparse,
 #                     u6,u19)
@@ -85,6 +87,10 @@ fi
 [[ -x "$GD_CLI" ]] || die "gd-cli not built: $GD_CLI"
 [[ -x "$BAZEL" ]] || die "no Bazel at $BAZEL (set BAZEL)"
 export GD_BAZEL="$BAZEL"
+if ((OFFLINE)); then
+  export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 \
+    https_proxy=http://127.0.0.1:9 NO_PROXY='' no_proxy=''
+fi
 
 FAILURES=()
 PASSED=()
@@ -110,17 +116,21 @@ compare() {
   fi
 }
 
-# fresh_copy WS DEST [VERSION]: copy the fixture (no generated files), pin the version, write .e2e.bazelrc.
+# fresh_copy WS DEST [VERSION]: copy the fixture (no generated files), pin the version, write .e2e.bazelrc. The copy's
+# own MODULE.bazel.lock (written by Bazel on the first run) is kept: it holds the registry file hashes, so later runs
+# resolve modules from the repository cache without network (--offline).
 fresh_copy() {
   local ws="$1" dest="$2" ver="${3:-}"
   mkdir -p "$dest"
-  rsync -a --delete --delete-excluded --exclude '/bazel-*' --exclude '/.bazelbsp' --exclude '/.e2e.bazelrc' --exclude '/expected' \
-    --exclude '/MODULE.bazel.lock' --exclude '/pyrightconfig.json' --exclude '/.project' --exclude '/.classpath' \
-    "$ROOT/fixtures/$ws/" "$dest/"
+  local lock="$dest.MODULE.bazel.lock"
+  rm -f "$lock"; [[ -f "$dest/MODULE.bazel.lock" ]] && cp "$dest/MODULE.bazel.lock" "$lock"
+  rsync -a --delete --delete-excluded --exclude '/bazel-*' --exclude '/.bazelbsp' --exclude '/.e2e.bazelrc' \
+    --exclude '/expected' --exclude '/MODULE.bazel.lock' --exclude '/pyrightconfig.json' --exclude '/.project' \
+    --exclude '/.classpath' "$ROOT/fixtures/$ws/" "$dest/"
+  if [[ -f "$lock" ]]; then mv "$lock" "$dest/MODULE.bazel.lock"; fi
   [[ -n "$ver" ]] && printf '%s\n' "$ver" > "$dest/.bazelversion"
   {
     echo "startup --output_user_root=$OUR"
-    ((OFFLINE)) && echo "common --repository_disable_download"
   } > "$dest/.e2e.bazelrc"
   return 0
 }
@@ -130,6 +140,18 @@ pinned() {
   local v; v="$(tr -d '[:space:]' < "$1/.bazelversion")"
   [[ "${v%%.*}" =~ ^[0-9]+$ && "${v%%.*}" -ge 7 ]] || die "$1: Bazel '$v' is not supported (D11: never 6.x)"
   echo "$v"
+}
+
+# server_mode DIR: the Bazel server of a copy keeps the environment it was started with (the --offline proxy), so a
+# server started in the other mode is shut down first; the mode is remembered next to the copy.
+server_mode() {
+  local dir="$1" want="online" have=""
+  ((OFFLINE)) && want="offline"
+  [[ -f "$dir.server-mode" ]] && have="$(cat "$dir.server-mode")"
+  if [[ -f "$dir/.bazelversion" && "$have" != "$want" ]]; then
+    bz "$dir" shutdown > /dev/null 2>&1 || true
+  fi
+  echo "$want" > "$dir.server-mode"
 }
 
 bz() { # DIR ARGS…: plain Bazel in a copy (server pid checks, cleanup)
@@ -168,6 +190,7 @@ run_ws() {
     fi
   fi
   local s rc
+  server_mode "$copy"
   for s in outputBase query; do
     wanted "sync-$s" || continue
     fresh_copy "$ws" "$copy"
@@ -270,6 +293,7 @@ run_u19() {
   IFS=',' read -r -a vs <<< "$VERSIONS"
   for v in "${vs[@]}"; do
     local copy="$WORK/$ws-$v"
+    server_mode "$copy"
     fresh_copy "$ws" "$copy" "$v"
     export USE_BAZEL_VERSION; USE_BAZEL_VERSION="$(pinned "$copy")"
     log "$ws: U-19 quick-sync index with Bazel $v"

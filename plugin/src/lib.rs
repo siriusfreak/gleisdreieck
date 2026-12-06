@@ -13,6 +13,8 @@ pub mod effects;
 pub mod events;
 mod exports;
 pub mod hostio;
+#[cfg(test)]
+mod manifest_lint;
 pub mod run;
 pub mod state;
 pub mod ui;

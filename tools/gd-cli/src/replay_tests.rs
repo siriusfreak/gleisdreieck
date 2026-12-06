@@ -81,17 +81,27 @@ fn replay(stage2: &Path) -> (String, String, FakeIo) {
         effects.extend(t.effects);
         effects.extend(io.run_until_idle(&mut e, FAKE_WORKSPACE, &s, 100_000));
     }
-    let recorded = refilter(&crate::normalise::durations(&std::fs::read_to_string(stage2.join("effects.jsonl")).unwrap()));
+    let recorded =
+        refilter(&crate::normalise::durations(&std::fs::read_to_string(stage2.join("effects.jsonl")).unwrap()));
     (recorded, refilter(&golden_effects(&effects, &fake_normaliser())), io)
 }
 
 /// Applies the current status filter of [`golden_effects`] to an already written golden file (recordings made with
-/// an older filter stay comparable): progress statuses dropped, consecutive equal status texts collapsed.
+/// an older filter stay comparable): progress statuses dropped, consecutive equal status texts collapsed,
+/// notification bodies cut to their first line.
 fn refilter(jsonl: &str) -> String {
     let mut out = String::new();
     let mut last: Option<String> = None;
     for line in jsonl.lines() {
-        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(body) = v.pointer_mut("/Notify/body")
+            && let Some(first) = body.as_str().map(|b| b.lines().next().unwrap_or_default().to_string())
+        {
+            *body = serde_json::Value::from(first);
+            out.push_str(&serde_json::to_string(&v).unwrap());
+            out.push('\n');
+            continue;
+        }
         if let Some(text) = v.get("Status").and_then(|s| s.get("text")).and_then(|t| t.as_str()) {
             if crate::sync::is_progress_status(text) || last.as_deref() == Some(text) {
                 continue;

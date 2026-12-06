@@ -38,8 +38,11 @@ pub fn prepare(p: &mut Gleisdreieck, ctx: &Invocation, arg: Option<&str>) -> Res
     let id = snap.get("id").and_then(Value::as_str).unwrap_or("");
     let debug = snap.get("mode").and_then(Value::as_str) == Some("debug");
     let short = super::short_config_id(id);
-    let type_id = snap.get("typeId").and_then(Value::as_str).unwrap_or("");
-    let dynamic = short.starts_with(gd_runtest::ids::PREFIX) && type_id != "bazel";
+    // The host sends `typeId` = the declared type ("bazel") for saved **and** prefix-matched dynamic configurations
+    // (OI/src/features/plugins/views/runConfigForm.tsx:368); `kind` tells them apart: `"plugin"` for exported
+    // configurations, `plugin:<id>:bazel` for saved ones (whose short ids are `bazel:<uuid8>`, never `bz-…`).
+    let kind = snap.get("kind").and_then(Value::as_str).unwrap_or("");
+    let dynamic = kind == "plugin" || (kind.is_empty() && short.starts_with(gd_runtest::ids::PREFIX));
     if dynamic {
         if !debug {
             return Ok(None);

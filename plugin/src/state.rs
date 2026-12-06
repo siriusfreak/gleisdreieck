@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-#[allow(dead_code)] // WP0: fields are read by the 13a/13b/13c handlers; removed by 13c once they are
 #[derive(Default)]
 pub struct Gleisdreieck {
     /// Per-project sync/index/jobs.
@@ -37,7 +36,6 @@ pub struct Gleisdreieck {
     pub(crate) published: BTreeMap<(String, u8), Vec<String>>,
 }
 
-#[allow(dead_code)] // WP0: read by 13c; removed by 13c
 #[derive(Default)]
 pub struct ProjectUi {
     /// Read with settings.get in a call invoked from this root's window (project over global resolves from the
@@ -51,7 +49,8 @@ pub struct ProjectUi {
     pub(crate) status: Option<(String, String)>,
 }
 
-/// Granted capabilities (13c).
+/// Granted capabilities (13c): `Context::capabilities` at activate, exactly as the host lists them (value
+/// capabilities such as `process:bazel` or `fs.read:/private/var/tmp` included).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CapSet(pub(crate) BTreeSet<String>);
 
@@ -65,9 +64,26 @@ impl CapSet {
     }
 }
 
-/// Remaining warm-up steps (13c).
+/// Remaining warm-up steps (13c, §3.6) and the per-root Bazel detection the warm-up and adoption share.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Warmup {
+    /// Roots still to preload (engine meta + index, then the BUILD index), front first.
     pub(crate) roots: Vec<String>,
+    /// `builtins(select_version(..))` is loaded (`Gleisdreieck::builtins_version` set).
     pub(crate) builtins_done: bool,
+    /// The first warm-up step listed the open projects.
+    pub(crate) started: bool,
+    /// Every step is done; `gd.warm` is no longer re-armed.
+    pub(crate) done: bool,
+    /// Project root → whether it is a Bazel project (workspace marker, or BUILD/.bazelproject at the root, §4.1).
+    pub(crate) detected: BTreeMap<String, bool>,
+    /// When the pending `gd.warm` is due (ms since the epoch); `None` while none is pending.
+    pub(crate) due_ms: Option<u64>,
+}
+
+impl Warmup {
+    /// Whether the warm-up finished.
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
 }

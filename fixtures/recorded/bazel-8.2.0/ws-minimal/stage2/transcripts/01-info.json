@@ -23,27 +23,27 @@
   ],
   "chunks": [
     {
-      "after_ms": 279,
+      "after_ms": 66,
       "stderr": "Starting local Bazel server (8.2.0) and connecting to it...\n",
       "stdout": ""
     },
     {
-      "after_ms": 8651,
+      "after_ms": 934,
       "stderr": "",
       "stdout": "release: release 8.2.0\n"
     },
     {
-      "after_ms": 5296,
+      "after_ms": 3759,
       "stderr": "",
       "stdout": "execution_root: $EXEC_ROOT\noutput_base: $OUTPUT_BASE\nworkspace: $WORKSPACE\nbazel-bin: $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin\nbazel-testlogs: $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs\noutput_path: $EXEC_ROOT/bazel-out\nstarlark-semantics: StarlarkSemantics{internal_bazel_only_utf_8_byte_strings=true}\n"
     },
     {
-      "after_ms": 257,
+      "after_ms": 30,
       "stderr": "",
       "stdout": ""
     }
   ],
-  "duration_ms": 14483,
+  "duration_ms": 4789,
   "exit": 0,
   "writes": []
 }

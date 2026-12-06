@@ -109,6 +109,10 @@ fn query_failures_timeouts_and_missing_grants() {
     assert!(e.to_string().contains("bad expression"), "{e}");
     let e = call(&mut p, "bazel_query", r#"{"expression":"slow"}"#, &host.invocation()).unwrap_err();
     assert_eq!(e, Error::Failed(TIMEOUT.into()));
+    let runs = host.process_runs().len();
+    let e = call(&mut p, "bazel_query", r#"{"expression":"--output=build"}"#, &host.invocation()).unwrap_err();
+    assert!(matches!(e, Error::Invalid(_)), "{e}");
+    assert_eq!(host.process_runs().len(), runs, "option-like expressions never reach bazel");
     let mut q = plugin(&["project.read"]);
     assert!(matches!(call(&mut q, "bazel_query", r#"{"expression":"x"}"#, &host.invocation()), Err(Error::Denied(_))));
 }
