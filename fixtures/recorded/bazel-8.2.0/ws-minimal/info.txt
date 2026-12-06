@@ -1,0 +1,8 @@
+release: release 8.2.0
+execution_root: $EXEC_ROOT
+output_base: $OUTPUT_BASE
+workspace: $WORKSPACE
+bazel-bin: $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin
+bazel-testlogs: $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs
+output_path: $EXEC_ROOT/bazel-out
+starlark-semantics: StarlarkSemantics{internal_bazel_only_utf_8_byte_strings=true}

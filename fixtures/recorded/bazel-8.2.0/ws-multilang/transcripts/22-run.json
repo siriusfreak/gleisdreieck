@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-java-test.sh",
+    "--curses=no",
+    "--color=no",
+    "//java:test"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 153,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //java:test (0 packages loaded, 0 targets configured)\nAnalyzing: target //java:test (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //java:test (0 packages loaded, 21 targets configured).\nINFO: Found 1 target...\nTarget //java:test up-to-date:\n  bazel-bin/java/test\n  bazel-bin/java/test.jar\nINFO: Elapsed time: 0.128s, Critical Path: 0.00s\nINFO: 1 process: 11 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 6,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 159,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/java-test.sh"
+    }
+  ]
+}

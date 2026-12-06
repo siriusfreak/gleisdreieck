@@ -1,0 +1,259 @@
+Starting local Bazel server (8.2.0) and connecting to it...
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Loading: 0 packages loaded
+Analyzing: 3 targets (3 packages loaded, 0 targets configured)
+Analyzing: 3 targets (3 packages loaded, 0 targets configured)
+
+Analyzing: 3 targets (76 packages loaded, 1384 targets configured)
+
+Analyzing: 3 targets (79 packages loaded, 4489 targets configured)
+
+Analyzing: 3 targets (85 packages loaded, 4517 targets configured)
+
+Analyzing: 3 targets (90 packages loaded, 4572 targets configured)
+[10 / 29] Compiling googletest/src/gtest-death-test.cc; 0s darwin-sandbox ... (10 actions running)
+INFO: From Compiling googletest/src/gtest-matchers.cc:
+In file included from external/googletest+/googletest/src/gtest-matchers.cc:35:
+In file included from external/googletest+/googletest/include/gtest/gtest-matchers.h:42:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/atomic:593:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-typed-test.cc:
+In file included from external/googletest+/googletest/src/gtest-typed-test.cc:30:
+In file included from external/googletest+/googletest/include/gtest/gtest-typed-test.h:174:
+In file included from external/googletest+/googletest/include/gtest/internal/gtest-internal.h:42:
+In file included from external/googletest+/googletest/include/gtest/internal/gtest-port.h:291:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/version:293:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googlemock/src/gmock.cc:
+In file included from external/googletest+/googlemock/src/gmock.cc:30:
+In file included from external/googletest+/googlemock/include/gmock/gmock.h:56:
+In file included from external/googletest+/googlemock/include/gmock/gmock-actions.h:134:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/errno.h:28:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googlemock/src/gmock_main.cc:
+In file included from external/googletest+/googlemock/src/gmock_main.cc:30:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:39:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googlemock/src/gmock-internal-utils.cc:
+In file included from external/googletest+/googlemock/src/gmock-internal-utils.cc:36:
+In file included from external/googletest+/googlemock/include/gmock/internal/gmock-internal-utils.h:42:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-printers.cc:
+In file included from external/googletest+/googletest/src/gtest-printers.cc:43:
+In file included from external/googletest+/googletest/include/gtest/gtest-printers.h:107:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/functional:535:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googlemock/src/gmock-matchers.cc:
+In file included from external/googletest+/googlemock/src/gmock-matchers.cc:35:
+In file included from external/googletest+/googlemock/include/gmock/gmock-matchers.h:258:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/algorithm:1840:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-death-test.cc:
+In file included from external/googletest+/googletest/src/gtest-death-test.cc:33:
+In file included from external/googletest+/googletest/include/gtest/gtest-death-test.h:43:
+In file included from external/googletest+/googletest/include/gtest/internal/gtest-death-test-internal.h:42:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+Analyzing: 3 targets (90 packages loaded, 4572 targets configured)
+[21 / 33] Compiling googletest/src/gtest.cc; 1s darwin-sandbox ... (10 actions, 9 running)
+INFO: From Compiling cc/calc_test.cc:
+In file included from cc/calc_test.cc:1:
+In file included from external/googletest+/googletest/include/gtest/gtest.h:52:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstddef:39:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-assertion-result.cc:
+In file included from external/googletest+/googletest/src/gtest-assertion-result.cc:34:
+In file included from external/googletest+/googletest/include/gtest/gtest-assertion-result.h:41:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/memory:943:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-filepath.cc:
+In file included from external/googletest+/googletest/src/gtest-filepath.cc:30:
+In file included from external/googletest+/googletest/include/gtest/internal/gtest-filepath.h:45:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/string:594:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__algorithm/max.h:12:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__algorithm/comp.h:12:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googlemock/src/gmock-cardinalities.cc:
+In file included from external/googletest+/googlemock/src/gmock-cardinalities.cc:34:
+In file included from external/googletest+/googlemock/include/gmock/gmock-cardinalities.h:44:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/memory:943:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-test-part.cc:
+In file included from external/googletest+/googletest/src/gtest-test-part.cc:33:
+In file included from external/googletest+/googletest/include/gtest/gtest-test-part.h:37:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/iosfwd:111:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googletest/src/gtest-port.cc:
+In file included from external/googletest+/googletest/src/gtest-port.cc:30:
+In file included from external/googletest+/googletest/include/gtest/internal/gtest-port.h:291:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/version:293:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+Analyzing: 3 targets (91 packages loaded, 4572 targets configured)
+[29 / 34] Compiling googletest/src/gtest.cc; 2s darwin-sandbox ... (3 actions running)
+INFO: From Compiling googletest/src/gtest.cc:
+In file included from external/googletest+/googletest/src/gtest.cc:33:
+In file included from external/googletest+/googletest/include/gtest/gtest.h:52:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstddef:39:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: From Compiling googlemock/src/gmock-spec-builders.cc:
+In file included from external/googletest+/googlemock/src/gmock-spec-builders.cc:35:
+In file included from external/googletest+/googlemock/include/gmock/gmock-spec-builders.h:64:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstdint:146:
+In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+INFO: Analyzed 3 targets (103 packages loaded, 9411 targets configured).
+FAIL: //py:calc_test (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/py/calc_test/test.log)
+INFO: From Testing //py:calc_test:
+==================== Test output for //py:calc_test:
+test_add (__main__.CalcTest.test_add) ... ok
+test_fail (__main__.CalcTest.test_fail) ... FAIL
+
+======================================================================
+FAIL: test_fail (__main__.CalcTest.test_fail)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/OB/sandbox/darwin-sandbox/18/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/py/calc_test.runfiles/_main/py/calc_test.py", line 6, in test_fail
+    self.assertEqual(1, 2, "expected failure")
+AssertionError: 1 != 2 : expected failure
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+FAILED (failures=1)
+================================================================================
+FAIL: //cc:calc_test (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/cc/calc_test/test.log)
+INFO: From Testing //cc:calc_test:
+==================== Test output for //cc:calc_test:
+Running main() from gmock_main.cc
+[==========] Running 4 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 2 tests from Calc
+[ RUN      ] Calc.Add
+[       OK ] Calc.Add (0 ms)
+[ RUN      ] Calc.Fails
+cc/calc_test.cc:3: Failure
+Expected equality of these values:
+  1
+  2
+expected failure
+
+[  FAILED  ] Calc.Fails (0 ms)
+[----------] 2 tests from Calc (0 ms total)
+
+[----------] 2 tests from Vals/P
+[ RUN      ] Vals/P.Positive/0
+[       OK ] Vals/P.Positive/0 (0 ms)
+[ RUN      ] Vals/P.Positive/1
+[       OK ] Vals/P.Positive/1 (0 ms)
+[----------] 2 tests from Vals/P (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 4 tests from 2 test suites ran. (0 ms total)
+[  PASSED  ] 3 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Calc.Fails
+
+ 1 FAILED TEST
+================================================================================
+[39 / 49] 2 / 3 tests, 2 failed; GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 0s darwin-sandbox
+[40 / 49] 2 / 3 tests, 2 failed; [Prepa] Creating symlink external/rules_go++go_sdk+main___download_0/builder_reset/builder [for tool]
+[42 / 49] 2 / 3 tests, 2 failed; GoStdlib external/rules_go+/stdlib_/pkg; 1s darwin-sandbox
+[43 / 49] 2 / 3 tests, 2 failed; [Prepa] GoCompilePkg external/rules_go+/go/tools/bzltestutil/chdir/chdir.a ... (2 actions, 0 running)
+FAIL: //go:calc_test (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/go/calc_test/test.log)
+INFO: From Testing //go:calc_test:
+==================== Test output for //go:calc_test:
+=== RUN   TestAdd
+=== RUN   TestAdd/small
+--- PASS: TestAdd/small (0.00s)
+=== NAME  TestAdd
+=== RUN   TestAdd/big_one
+    calc_test.go:7: expected failure
+--- FAIL: TestAdd/big_one (0.00s)
+=== NAME  TestAdd
+--- FAIL: TestAdd (0.00s)
+=== NAME  
+=== RUN   TestOther
+--- PASS: TestOther (0.00s)
+=== NAME  
+FAIL
+================================================================================
+INFO: Found 3 test targets...
+INFO: Elapsed time: 32.460s, Critical Path: 22.58s
+INFO: 50 processes: 18 internal, 32 darwin-sandbox.
+INFO: Build completed, 3 tests FAILED, 50 total actions
+INFO: 
+//cc:calc_test                                                           FAILED in 0.3s
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/cc/calc_test/test.log
+//go:calc_test                                                           FAILED in 0.3s
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/go/calc_test/test.log
+//py:calc_test                                                           FAILED in 1.0s
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/py/calc_test/test.log
+
+Executed 3 out of 3 tests: 3 fail locally.
+INFO: Build Event Protocol files produced successfully.

@@ -1,0 +1,59 @@
+[
+  {
+    "header": {
+      "bazel": {
+        "bazel_bin": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin",
+        "bazel_testlogs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs",
+        "execution_root": "$EXEC_ROOT",
+        "output_base": "$OUTPUT_BASE",
+        "output_path": "$EXEC_ROOT/bazel-out",
+        "release": {
+          "major": 8,
+          "minor": 2,
+          "patch": 0,
+          "pre": null
+        },
+        "semantics": {
+          "autoload_externally": null,
+          "disable_autoloads_in_main_repo": null,
+          "disallow_empty_glob": null,
+          "enable_bzlmod": null,
+          "enable_workspace": null,
+          "raw": "StarlarkSemantics{internal_bazel_only_utf_8_byte_strings=true}",
+          "type_syntax": null,
+          "types_allowed_paths": null
+        },
+        "workspace": "$WORKSPACE"
+      },
+      "created_ms": 0,
+      "model": {
+        "excluded_dirs": [],
+        "go": null,
+        "java": null,
+        "python": null,
+        "warnings": []
+      },
+      "outcome": "QueryOnly",
+      "repo_mapping": {
+        "apparent_to_canonical": {
+          "": ""
+        },
+        "canonical_to_path": {
+          "": "$WORKSPACE"
+        },
+        "local_repos": [],
+        "mode": "Unknown"
+      },
+      "roots": [],
+      "rule_sets": [],
+      "scope": {
+        "Full": {
+          "build": false
+        }
+      },
+      "summary_count": 0,
+      "version": 2
+    },
+    "kind": "header"
+  }
+]

@@ -347,3 +347,54 @@ A second engineer re-ran every check from scratch copies (`/tmp/gd-verify/…`, 
   = **1.1 GB** (install bases 7.5.0/8.2.0/9.3.3 532 MB, repository cache 491 MB — includes rules_java, remotejdk21,
   java_tools, rules_python + CPython 3.12, rules_go + Go 1.24.5, googletest; reusable by ws-multilang — ws-minimal
   output base 104 MB). bazelisk cache `~/Library/Caches/bazelisk` = 211 MB (6.1.0, 7.5.0, 8.2.0, 9.3.3).
+
+---
+
+## WP12a follow-ups (stage-1 recordings, 2026-12-06)
+
+Recorder: `scripts/record-fixtures.sh` (index: `fixtures/recorded/MANIFEST.md`; argv/exit/duration of every command in
+`bazel-<ver>/<ws>/MANIFEST.md`). Bazel 8.2.0 (full profile) on the completed `fixtures/ws-minimal` and the new
+`fixtures/ws-multilang`; 7.5.0 and 9.3.3 core profile. Bazel ran under `env -i` with an anonymous environment and
+`--nohome_rc --nosystem_rc` (BEP copies the whole client environment into `--client_env` options — anything that
+records BEP for fixtures must sanitise it). Test runs use the argv of an exported `bz-t-*` config (§4.4.1:
+`--test_output=all --curses=no --color=yes` + three `--remote_download_regex`) plus `--nocache_test_results`.
+
+| Item | Verdict | Result |
+|---|---|---|
+| Go with `--test_env=GO_TEST_WRAP_TESTV=1` | **TRUE: passing cases visible in text and XML** | `test-output/go-testv.txt`: `=== RUN` / `--- PASS: TestAdd/small` / `--- PASS: TestOther` / `=== NAME  TestAdd` lines for every case; rules_go test.xml lists **all** cases incl. passing subtests (`testlogs/go-testv/go/test/test.xml`: `TestAdd`, `TestAdd/big_one`, `TestAdd/small`, `TestOther`). Without it (`go.txt`): a passing target prints only `PASS` and its test.xml is `<testsuites></testsuites>` (empty, not just "failing only"); a failing one prints `--- FAIL` lines and its XML has only the failing cases. ⇒ `filter::lang_env(Go)` = `GO_TEST_WRAP_TESTV=1` works; no `--test_arg=-test.v` fallback needed. Changing `--test_env` discards the analysis cache (`WARNING: Build option --test_env has changed`). |
+| TIMEOUT sample | **recorded** | `ws-minimal/test-output/custom-timeout.txt` (`//tests:timeout_test`, `--test_timeout=2`): `TIMEOUT: //tests:timeout_test (Summary)` + test.log path on stderr, then the `Test output for` block ending in `-- Test timed out at <date> UTC --`, summary `//tests:timeout_test   TIMEOUT in 2.1s`, `Executed 1 out of 1 test: 1 fails locally.`, exit 3. BEP `testResult.status` / `testSummary.overallStatus` = `TIMEOUT`; the generic test.xml has `<error message="exited with error code 142">`. |
+| SKIPPED sample | **recorded** | `ws-minimal/test-output/custom-skipped.txt` (`//tests:skipped_test`, incompatible via `//:feature_unavailable`, explicit target + `--skip_incompatible_explicit_targets`): `Target //tests:skipped_test was skipped`, summary `//tests:skipped_test   SKIPPED`, `Executed 0 out of 1 test: 1 was skipped.`, exit 0; BEP: `aborted.reason = SKIPPED` ("Target //tests:skipped_test build was skipped.") on its `targetCompleted` id, **no** `testResult`/`testSummary`. In `//...`/`//tests:all` runs the same line appears (`custom-all.txt`). |
+| FAILED TO BUILD (re-confirmed) | **recorded** | `custom-failed-to-build.txt`, `ws-multilang/test-output/cpp-failed-to-build.txt`: summary `FAILED TO BUILD`, exit 1; BEP has a `targetCompleted` without `success` and **no** `testSummary` for that label. |
+| `(cached)` + `--test_output=all` | observed | `custom-cached.txt`: a cached passing test still prints its `Test output for` block, summary `(cached) PASSED`; the failing test is re-run (failures are not cached). |
+| U-19 re-run on ws-multilang | **TRUE (7.5.0 = 8.2.0); 9.3.3 identical where it loads** | Quick-sync query (`query-expr.txt`) on 7.5.0 and 8.2.0: 25 lines each; after `del(.rule.location)` and blanking `$rule_implementation_hash` the outputs are identical except the canonical-repo separator inside label values (`@@rules_jvm_external~~maven~maven//:junit_junit` on 7.5 vs `@@rules_jvm_external++maven+maven//…` on 8.2; `sed 's/~/+/g'` makes them byte-identical). Attributes seen: `name, srcs, deps, embed, importpath, imports, main, main_class, test_class, generator_name` (+ hash); `generator_name` is present for rules_java/rules_cc/rules_python/rules_go rules and **absent** for `kt_jvm_*` and plain Starlark rules (`test_codegen_*_py`). On 9.3.3 the fixture's rule versions (pinned for 8.2.0) do not load in `kotlin/` (rules_kotlin 2.1.3: `name 'JavaPluginInfo' is not defined`) and `go/` (rules_go 0.54.1: `The CcInfo symbol has been removed`): exit 3 with 18 lines, each byte-identical (normalised) to the 8.2.0 line of the same label. ⇒ no per-version adapters (unchanged verdict). |
+
+Further observations for the consumers:
+- **WP8b** — the same label can appear twice with the **same** configuration id: `@@rules_cc+//cc/private/bazel7:optional_current_cc_toolchain`
+  has two info files, both `key.configuration = "00000f1"`, under `bazel-out/darwin_arm64-fastbuild/` and
+  `bazel-out/darwin_arm64-fastbuild-ST-3c676e537ed5/` (`ws-multilang/infos/1978985020.optional_current_cc_toolchain{,@darwin_arm64-fastbuild}.json`);
+  (label, configuration) is therefore not a unique key — dedupe on (label, configuration, file) or merge.
+  External jars arrive as `jvm_import` infos of `@@rules_jvm_external++maven+maven//:…` with `java_common.jars` incl.
+  source jars (`fetch_sources = True`); pip packages as `py_library` `@@rules_python++pip+pip_312_<name>//:pkg`.
+- **WP11b** — a rule set that does not load breaks the whole aspect: on 9.3.3 ws-multilang the materialised aspect loads
+  `@@rules_kotlin+`/`@@rules_go+` and the sync build fails with exit 1 and **zero** info files despite
+  `--keep_going` (`bazel-9.3.3/ws-multilang/transcripts/07-build.json`) — the "fatal failure keeps the previous
+  snapshot" scenario. With Bazel 9, MVS also raises `rules_java` to 9.1.0 (`show_repo.ndjson`).
+- **WP6** — `mod show_repo --output=streamed_jsonproto` is rejected by 8.2.0 (`Not a valid output format … (should be
+  text, json or graph)`); on 9.3.3 it prints **nothing** for the builtin `@@bazel_tools`, whose text stanza on 9.3.3 is
+  `Builtin or overridden repo located at: <path>` (8.2.0: a `local_repository(...)` stanza). `mod graph --output=json`
+  has `apparentName` on 7.5.0/8.2.0/9.3.3.
+- **WP6/WP11b** (verifier) — on **7.5.0** `mod dump_repo_mapping ""` also lists WORKSPACE-suffix repos
+  (`android_gmaven_r8`, `local_config_cc`, `remotejdk*`, … mapped to themselves), and `mod show_repo` rejects any of
+  them with `ERROR: In repo argument @@android_gmaven_r8: no such repo.`, **exit 2 and empty stdout for the whole
+  batch** (`bazel-7.5.0/{ws-minimal,ws-multilang}/transcripts/{09,10}-mod.json`; their `show_repo-all.txt` is empty).
+  8.2.0/9.3.3 do not list such repos. A batched `show_repo` (S5 rule sets, S8a unknown repos) must therefore only name
+  bzlmod repos (e.g. from `mod graph` / BEP labels), or fall back to per-name calls when the batch exits 2.
+- **WP10** — `bazel run` of a sharded test fails: `ERROR: 'run' only works with tests with one shard
+  ('--test_sharding_strategy=disabled' is okay) and without --runs_per_test`, exit 2
+  (`ws-multilang/transcripts/29-run.json`); with `--test_sharding_strategy=disabled` it works (`run-scripts/cpp-test.sh`).
+  Kotlin backtick names reach the JUnit XML verbatim (`<testcase name='fails on purpose' classname='com.example.kotlin.LibTest'>`);
+  pytest xunit1 XML carries `file`/`line` per case and `<skipped type="pytest.skip">`.
+- **WP7** — the clang `#warning` and errors, javac (`file:line: error:` + caret lines), kotlinc (`file:line:col: error:`,
+  printed twice: once by the worker and once in a `SEVERE: Compilation failure` block) and go (`file:line:col:` without
+  severity) samples are in `ws-multilang/build-error.txt`; the C++ toolchain adds a libc++ availability `#warning` from the
+  macOS SDK to every external C++ compile (`bep-build.json`, real-world noise).

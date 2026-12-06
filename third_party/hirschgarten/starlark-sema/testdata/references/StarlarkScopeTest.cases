@@ -1,0 +1,416 @@
+#@@ case function scope is preferred to top-level scope
+#@@ main test.bzl
+foo = 1
+def bar():
+    <target>foo = 2
+    return <caret>foo
+#@@ case parameters are preferred to top-level scope
+#@@ main test.bzl
+foo = 1
+def bar(<target>foo = 2):
+    return <caret>foo
+#@@ case default values resolve to outer scope
+#@@ main test.bzl
+<target>foo = 1
+def bar(baz = <caret>foo):
+    foo = 2
+#@@ case resolve to nested assignments in module block
+#@@ main test.bzl
+if 1 != 2:
+    <target>foo = 2
+else:
+    foo = 3
+foo = 4
+<caret>foo
+#@@ case resolve to nested assignments in function block
+#@@ main test.bzl
+foo = 1
+def bar():
+    if 1 != 2:
+        <target>foo = 2
+    else:
+        foo = 3
+    foo = 4
+    return <caret>foo
+#@@ case resolve to deeply nested assignments in module block
+#@@ main test.bzl
+if 1 != 2:
+    baz()
+    if 3 != 4:
+        for i in range(10):
+            <target>foo = 2
+    else:
+        foo = 3
+    foo = 4
+foo = 5
+<caret>foo
+#@@ case resolve to deeply nested assignments in function block
+#@@ main test.bzl
+foo = 1
+def bar():
+    if 1 != 2:
+        baz()
+        if 3 != 4:
+            for i in range(10):
+                <target>foo = 2
+        else:
+            foo = 3
+        foo = 4
+    foo = 5
+    return <caret>foo
+#@@ case resolve to later binding in same block
+#@@ main test.bzl
+y = "goodbye"
+
+def hello():
+    for x in (1, 2):
+        if x == 2:
+            print(<caret>y) # prints "hello"
+        if x == 1:
+            <target>y = "hello"
+#@@ case resolve to conditionally assigned variable
+#@@ main test.bzl
+if 1:
+    bar = 1
+elif 2:
+    <target>baz = 1
+else 3:
+    quz = 1
+<caret>baz
+#@@ case falls back to higher scope
+#@@ main test.bzl
+def <target>foo():
+    def bar():
+        def baz():
+            print(<caret>foo)
+#@@ case falls back to load
+#@@ unsupported no checkHighlighting
+#@@ case not found
+#@@ main test.bzl
+def foo():
+    def bar():
+        def baz():
+            print(<caret>quz)
+#@@ case does not search in inner scope
+#@@ main test.bzl
+def foo():
+    bar = 1
+<caret>bar
+#@@ case does not search in parameters of inner scope
+#@@ main test.bzl
+def foo(bar = 1):
+    pass
+<caret>bar
+#@@ case does consider expressions before dot
+#@@ main test.bzl
+<target>baz = struct(bar = 500)
+<caret>baz.bar
+#@@ case does not consider expressions after dot
+#@@ main test.bzl
+bar = 500
+baz.<caret>bar
+#@@ case does consider reference into struct
+#@@ main test.bzl
+baz = struct(foo = 42, <target>bar = 4711)
+baz.<caret>bar
+#@@ case does resolve definition through struct access
+#@@ main test.bzl
+def _increment(x):
+    return x + 1
+    
+def <target>_double(x):
+    return x * 2
+    
+math = struct(inc = _increment, dbl = _double)
+
+math.<caret>dbl(42)
+#@@ case does resolve struct itself
+#@@ main test.bzl
+def _increment(x):
+    return x + 1
+    
+def _double(x):
+    return x * 2
+    
+<target>math = struct(inc = _increment, dbl = _double)
+
+<caret>math.dbl(42)
+#@@ case resolves nested structs
+#@@ main test.bzl
+def _increment(x):
+    return x + 1
+    
+def <target>_double(x):
+    return x * 2
+    
+math = struct(inc = _increment, dbl = _double)
+
+lib = struct(m = math, version = "1.2.3")
+
+lib.m.<caret>dbl(42)
+#@@ case resolves inner part of nested structs
+#@@ main test.bzl
+def _increment(x):
+    return x + 1
+    
+def _double(x):
+    return x * 2
+    
+<target>math = struct(inc = _increment, dbl = _double)
+
+lib = struct(m = math, version = "1.2.3")
+
+lib.<caret>m.dbl(42)
+#@@ case local variable hides containing function
+#@@ main test.bzl
+def foo():
+    <target>foo = 5
+    print(<caret>foo)
+#@@ case reference to self
+#@@ main test.bzl
+def <target>foo():
+    print(<caret>foo)
+#@@ case forward reference in top-level scope
+#@@ main test.bzl
+for i in range(10):
+    if i == 9:
+        print(<caret>value)
+    <target>value = 1
+#@@ case forward reference in function scope
+#@@ main test.bzl
+def foo():
+    for i in range(10):
+        if i == 9:
+            print(<caret>value)
+        <target>value = 1
+#@@ case comprehension reference from loop body
+#@@ main test.bzl
+[<caret>x for <target>x, y in [(1, 2), (4, 5)] if y > 3]
+#@@ case comprehension reference from if
+#@@ main test.bzl
+[x for x, <target>y in [(1, 2), (4, 5)] if <caret>y > 3]
+#@@ case first for in comprehension resolves to surrounding scope
+#@@ main test.bzl
+<target>x = [[1]]
+[1 for x in <caret>x for x in x]
+#@@ case second for in comprehension resolves to comprehension scope
+#@@ main test.bzl
+x = [[1]]
+[1 for <target>x in x for x in <caret>x]
+#@@ case comprehension scope f
+#@@ main test.bzl
+def foo(<target>x):
+    x += [[j(x) for x in i(x)] + h(x) for x in f(<caret>x) if g(x)]
+    return k(x)
+
+foo([[1]])
+#@@ case comprehension scope g
+#@@ main test.bzl
+def foo(x):
+    x += [[j(x) for x in i(x)] + h(x) for <target>x in f(x) if g(<caret>x)]
+    return k(x)
+
+foo([[1]])
+#@@ case comprehension scope h
+#@@ main test.bzl
+def foo(x):
+    x += [[j(x) for x in i(x)] + h(<caret>x) for <target>x in f(x) if g(x)]
+    return k(x)
+
+foo([[1]])
+#@@ case comprehension scope i
+#@@ main test.bzl
+def foo(x):
+    x += [[j(x) for x in i(<caret>x)] + h(x) for <target>x in f(x) if g(x)]
+    return k(x)
+
+foo([[1]])
+#@@ case comprehension scope j
+#@@ main test.bzl
+def foo(x):
+    x += [[j(<caret>x) for <target>x in i(x)] + h(x) for x in f(x) if g(x)]
+    return k(x)
+
+foo([[1]])
+#@@ case comprehension scope k
+#@@ main test.bzl
+def foo(<target>x):
+    x += [[j(x) for x in i(x)] + h(x) for x in f(x) if g(x)]
+    return k(<caret>x)
+
+foo([[1]])
+#@@ case dict comprehension with multiple fors
+#@@ main test.bzl
+{
+    <caret>k: v
+    for x in [1]
+    if x > 0
+    for <target>k, v in [(1, 2), (3, 4)]
+}
+#@@ case qualified assignment does not declare a variable
+#@@ main test.bzl
+foo = struct()
+foo.b = 1
+print(<caret>b)
+#@@ case qualified loop target does not declare a variable
+#@@ main test.bzl
+foo = struct()
+for foo.b in []:
+    print(<caret>b)
+#@@ case resolve to list assignment target
+#@@ main test.bzl
+[a, <target>b] = f()
+<caret>b
+#@@ case resolve to list target nested in tuple
+#@@ main test.bzl
+a, [<target>b] = f()
+<caret>b
+#@@ case resolve to parenthesized name target
+#@@ main test.bzl
+(<target>p) = 1
+<caret>p
+#@@ case resolve to list loop target
+#@@ main test.bzl
+for [a, <target>b] in []:
+    print(<caret>b)
+#@@ case resolve to parenthesized loop target
+#@@ main test.bzl
+for (<target>x) in []:
+    print(<caret>x)
+#@@ case resolve to list comprehension target
+#@@ main test.bzl
+[<caret>j for [i, <target>j] in []]
+#@@ case resolve to nested tuple target
+#@@ main test.bzl
+a, (b, <target>c) = f()
+<caret>c
+#@@ case resolve to nested tuple loop target
+#@@ main test.bzl
+for a, (b, <target>c) in []:
+    print(<caret>c)
+#@@ case reassignment resolves to first binding
+#@@ main test.bzl
+def f():
+    <target>x = 1
+    <caret>x = 2
+    return x
+#@@ case augmented assignment resolves to binding
+#@@ main test.bzl
+def f():
+    <target>x = 1
+    <caret>x += 1
+    return x
+#@@ case throwaway name resolves to nothing
+#@@ main test.bzl
+_ = 1
+print(<caret>_)
+#@@ case type alias used as value resolves to nothing
+#@@ main test.bzl
+type A = int
+print(<caret>A)
+#@@ case type argument of cast resolves to type alias
+#@@ main test.bzl
+type <target>A = int
+x = cast(<caret>A, 1)
+#@@ case type argument of isinstance resolves to type alias
+#@@ main test.bzl
+type <target>A = int
+x = isinstance(1, <caret>A)
+#@@ case value argument of cast does not see type alias
+#@@ main test.bzl
+type A = int
+x = cast(int, <caret>A)
+#@@ case type alias does not shadow a value
+#@@ main test.bzl
+type A = int
+<target>A = 1
+print(<caret>A)
+#@@ case type alias used as value resolves to type alias with type checking on Bazel 10
+#@@ main test.bzl
+type <target>A = int
+print(<caret>A)
+#@@ case type alias used as value resolves to nothing with type checking on Bazel 9
+#@@ main test.bzl
+type A = int
+print(<caret>A)
+#@@ case type parameter used as value resolves to nothing with type checking
+#@@ main test.bzl
+def f[T](x: T):
+    return <caret>T
+#@@ case load of type alias resolves with type checking on Bazel 10
+#@@ unsupported no checkHighlighting
+#@@ case load of type alias resolves to nothing with type checking on Bazel 9
+#@@ unsupported no checkHighlighting
+#@@ case load of type alias resolves to nothing without type checking
+#@@ unsupported no checkHighlighting
+#@@ case type parameter used as value resolves to nothing
+#@@ main test.bzl
+def f[T](x: T):
+    return <caret>T
+#@@ case return type resolves to outer scope
+#@@ main test.bzl
+<target>x = 1
+def f(x) -> <caret>x:
+    pass
+#@@ case parameter type resolves to outer scope
+#@@ main test.bzl
+<target>T = 1
+def f(x: <caret>T, T = 2):
+    pass
+#@@ case type declaration binds the name
+#@@ main test.bzl
+<target>x: int
+print(<caret>x)
+#@@ case type declaration in a function binds a local name
+#@@ main test.bzl
+x = 1
+def f():
+    <target>x: int
+    return <caret>x
+#@@ case annotated assignment binds the name
+#@@ main test.bzl
+<target>x: int = 1
+print(<caret>x)
+#@@ case parameter type resolves to type parameter
+#@@ main test.bzl
+T = 1
+def f[<target>T](x: <caret>T):
+    pass
+#@@ case return type resolves to type parameter
+#@@ main test.bzl
+def f[<target>T](x) -> <caret>T:
+    pass
+#@@ case variadic parameter types resolve to type parameter
+#@@ main test.bzl
+def f[<target>T](*args: T, **kwargs: <caret>T):
+    pass
+#@@ case nested function annotation resolves to outer type parameter
+#@@ main test.bzl
+def f[<target>T]():
+    def g(x: <caret>T):
+        pass
+    return g
+#@@ case annotation in body resolves to type parameter
+#@@ main test.bzl
+def f[<target>T](x):
+    y: <caret>T = x
+#@@ case local name in body shadows type parameter
+#@@ main test.bzl
+def f[T](x):
+    <target>T = 1
+    return <caret>T
+#@@ case default value does not resolve to type parameter
+#@@ main test.bzl
+<target>T = 1
+def f[T](x = <caret>T):
+    pass
+#@@ case annotation resolves to type alias
+#@@ main test.bzl
+type <target>IntList = list[int]
+def f(x: <caret>IntList):
+    pass
+#@@ case alias value resolves to alias type parameter
+#@@ main test.bzl
+T = 1
+type Pair[<target>T] = tuple[<caret>T, T]
+#@@ end

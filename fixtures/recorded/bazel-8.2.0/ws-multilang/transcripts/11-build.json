@@ -1,0 +1,109 @@
+{
+  "argv": [
+    "build",
+    "--tool_tag=gleisdreieck:0.1.0",
+    "--keep_going",
+    "--curses=no",
+    "--color=no",
+    "--noprogress_in_terminal_title",
+    "--build_event_json_file=$DATA/bep-build.json",
+    "--build_event_json_file_upload_mode=wait_for_upload_complete",
+    "--",
+    "//...",
+    "-//broken/..."
+  ],
+  "argv_prefix": [
+    "build",
+    "--tool_tag="
+  ],
+  "chunks": [
+    {
+      "after_ms": 206,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 26 targets (0 packages loaded, 0 targets configured)\nAnalyzing: 26 targets (0 packages loaded, 0 targets configured)\n[0 / 0] no actions running\nINFO: Analyzed 26 targets (0 packages loaded, 0 targets configured).\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 951,
+      "stderr": "INFO: From Compiling cpp/main.cpp:\nIn file included from cpp/main.cpp:1:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstdio:101:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\n[90 / 174] JavaToolchainCompileClasses external/rules_java+/toolchains/platformclasspath_classes [for tool]; 0s darwin-sandbox ... (10 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1042,
+      "stderr": "INFO: From Compiling googletest/src/gtest-printers.cc:\nIn file included from external/googletest+/googletest/src/gtest-printers.cc:43:\nIn file included from external/googletest+/googletest/include/gtest/gtest-printers.h:107:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/functional:535:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest-test-part.cc:\nIn file included from external/googletest+/googletest/src/gtest-test-part.cc:33:\nIn file included from external/googletest+/googletest/include/gtest/gtest-test-part.h:37:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/iosfwd:111:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest-typed-test.cc:\nIn file included from external/googletest+/googletest/src/gtest-typed-test.cc:30:\nIn file included from external/googletest+/googletest/include/gtest/gtest-typed-test.h:174:\nIn file included from external/googletest+/googletest/include/gtest/internal/gtest-internal.h:42:\nIn file included from external/googletest+/googletest/include/gtest/internal/gtest-port.h:291:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/version:293:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest-matchers.cc:\nIn file included from external/googletest+/googletest/src/gtest-matchers.cc:35:\nIn file included from external/googletest+/googletest/include/gtest/gtest-matchers.h:42:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/atomic:593:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest-port.cc:\nIn file included from external/googletest+/googletest/src/gtest-port.cc:30:\nIn file included from external/googletest+/googletest/include/gtest/internal/gtest-port.h:291:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/version:293:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\n[98 / 174] Compiling cpp/test.cpp; 1s darwin-sandbox ... (10 actions running)\nINFO: From Compiling cpp/test.cpp:\nIn file included from cpp/test.cpp:1:\nIn file included from external/googletest+/googletest/include/gtest/gtest.h:52:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstddef:39:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 965,
+      "stderr": "INFO: From Compiling googletest/src/gtest-filepath.cc:\nIn file included from external/googletest+/googletest/src/gtest-filepath.cc:30:\nIn file included from external/googletest+/googletest/include/gtest/internal/gtest-filepath.h:45:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/string:594:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__algorithm/max.h:12:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__algorithm/comp.h:12:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest-assertion-result.cc:\nIn file included from external/googletest+/googletest/src/gtest-assertion-result.cc:34:\nIn file included from external/googletest+/googletest/include/gtest/gtest-assertion-result.h:41:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/memory:943:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling cpp/failing_test.cpp:\nIn file included from cpp/failing_test.cpp:1:\nIn file included from external/googletest+/googletest/include/gtest/gtest.h:52:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstddef:39:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest-death-test.cc:\nIn file included from external/googletest+/googletest/src/gtest-death-test.cc:33:\nIn file included from external/googletest+/googletest/include/gtest/gtest-death-test.h:43:\nIn file included from external/googletest+/googletest/include/gtest/internal/gtest-death-test-internal.h:42:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googletest/src/gtest.cc:\nIn file included from external/googletest+/googletest/src/gtest.cc:33:\nIn file included from external/googletest+/googletest/include/gtest/gtest.h:52:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstddef:39:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googlemock/src/gmock.cc:\nIn file included from external/googletest+/googlemock/src/gmock.cc:30:\nIn file included from external/googletest+/googlemock/include/gmock/gmock.h:56:\nIn file included from external/googletest+/googlemock/include/gmock/gmock-actions.h:134:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/errno.h:28:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googlemock/src/gmock_main.cc:\nIn file included from external/googletest+/googlemock/src/gmock_main.cc:30:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:39:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\n[108 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 2s darwin-sandbox ... (10 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 799,
+      "stderr": "INFO: From Compiling googlemock/src/gmock-matchers.cc:\nIn file included from external/googletest+/googlemock/src/gmock-matchers.cc:35:\nIn file included from external/googletest+/googlemock/include/gmock/gmock-matchers.h:258:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/algorithm:1840:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googlemock/src/gmock-spec-builders.cc:\nIn file included from external/googletest+/googlemock/src/gmock-spec-builders.cc:35:\nIn file included from external/googletest+/googlemock/include/gmock/gmock-spec-builders.h:64:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/cstdint:146:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googlemock/src/gmock-cardinalities.cc:\nIn file included from external/googletest+/googlemock/src/gmock-cardinalities.cc:34:\nIn file included from external/googletest+/googlemock/include/gmock/gmock-cardinalities.h:44:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/memory:943:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\nINFO: From Compiling googlemock/src/gmock-internal-utils.cc:\nIn file included from external/googletest+/googlemock/src/gmock-internal-utils.cc:36:\nIn file included from external/googletest+/googlemock/include/gmock/internal/gmock-internal-utils.h:42:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:\nIn file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:\n/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: \"The selected platform is no longer supported by libc++.\" [-W#warnings]\n  204 | #  warning \"The selected platform is no longer supported by libc++.\"\n      |    ^\n1 warning generated.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 259,
+      "stderr": "[120 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 3s darwin-sandbox ... (5 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1010,
+      "stderr": "[135 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 4s darwin-sandbox ... (6 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1002,
+      "stderr": "[142 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 5s darwin-sandbox ... (6 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1074,
+      "stderr": "[146 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 6s darwin-sandbox ... (2 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1050,
+      "stderr": "[149 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 7s darwin-sandbox ... (4 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1010,
+      "stderr": "[153 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 8s darwin-sandbox ... (2 actions running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1707,
+      "stderr": "[154 / 174] GoToolchainBinaryBuild external/rules_go++go_sdk+main___download_0/builder [for tool]; 10s darwin-sandbox ... (3 actions, 1 running)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1257,
+      "stderr": "[157 / 174] [Prepa] Creating symlink external/rules_go++go_sdk+main___download_0/builder_reset/builder [for tool]\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1199,
+      "stderr": "[160 / 174] GoStdlib external/rules_go+/stdlib_/pkg; 1s darwin-sandbox\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 6852,
+      "stderr": "[161 / 174] [Prepa] GoCompilePkg go/library.a ... (3 actions, 0 running)\nINFO: Found 26 targets...\nINFO: Elapsed time: 20.306s, Critical Path: 19.55s\nINFO: 174 processes: 86 internal, 73 darwin-sandbox, 15 worker.\nINFO: Build completed successfully, 174 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 20385,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-build.json"
+    }
+  ]
+}

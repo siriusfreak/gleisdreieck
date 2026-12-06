@@ -1,0 +1,18 @@
+{
+  "include": [
+    "."
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    "bazel-*",
+    ".bazelbsp"
+  ],
+  "extraPaths": [
+    "python/libs",
+    "bazel-bin",
+    "bazel-bin/python/generated",
+    "/ob/external/rules_python++pip+pip_312_packaging/site-packages"
+  ]
+}

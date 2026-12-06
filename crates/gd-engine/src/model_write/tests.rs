@@ -1,0 +1,407 @@
+//! WP11c model requests: ownership cases (ours / user / absent), S10 of a recorded sync, `WriteModel`,
+//! `ApplyIdeSettings` (+ preview) and `AddGitignore`.
+
+use super::*;
+use crate::build::testkit::*;
+use crate::fake::{FAKE_OUTPUT_BASE, FakeIo};
+use crate::{Effect, Request, Settings};
+use gd_sync::snapshot::Outcome;
+
+const ALL: Want = Want { eclipse: true, pyright: true, explicit: false };
+const EXPLICIT: Want = Want { eclipse: true, pyright: true, explicit: true };
+
+fn write(io: &mut FakeIo, meta: &mut Meta, want: Want) -> WriteReport {
+    write_files(io, ROOT, meta, &sample_model(), "", want)
+}
+
+fn project_writes(io: &FakeIo) -> Vec<String> {
+    io.write_log().iter().filter(|(k, _)| k == "project").map(|(_, n)| n.clone()).collect()
+}
+
+// ---- ownership (acceptance: ours / user / absent) ---------------------------------------------------------------
+
+#[test]
+fn absent_files_are_written_and_recorded() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    let rep = write(&mut io, &mut meta, ALL);
+    assert_eq!(rep.written, vec![DOT_PROJECT, DOT_CLASSPATH, PYRIGHT]);
+    assert!(rep.user_owned.is_empty() && rep.errors.is_empty());
+    for f in [DOT_PROJECT, DOT_CLASSPATH, PYRIGHT] {
+        let text = io.project_file(ROOT, f).unwrap();
+        assert_eq!(meta.written.get(f), Some(&content_hash(text)), "{f}");
+    }
+    let cp = io.project_file(ROOT, DOT_CLASSPATH).unwrap();
+    assert!(cp.contains(r#"<classpathentry kind="src" path="app/src/main/java"/>"#), "{cp}");
+    assert!(cp.contains("guava.jar") && cp.contains("sourcepath="), "{cp}");
+    assert!(cp.contains("JavaSE-21"), "{cp}");
+    let project = io.project_file(ROOT, DOT_PROJECT).unwrap();
+    assert!(project.contains("<name>ws</name>"), "the project directory's name: {project}");
+    let py = io.project_file(ROOT, PYRIGHT).unwrap();
+    assert!(py.contains("python/libs"), "{py}");
+}
+
+#[test]
+fn our_files_are_rewritten_only_when_the_model_changes() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    write(&mut io, &mut meta, ALL);
+    let n = project_writes(&io).len();
+    // Same model: nothing rewritten (no file-watcher churn), hashes kept.
+    let rep = write(&mut io, &mut meta, ALL);
+    assert_eq!(rep.unchanged, vec![DOT_PROJECT, DOT_CLASSPATH, PYRIGHT]);
+    assert_eq!(project_writes(&io).len(), n);
+    // A changed model rewrites our files.
+    let mut m = sample_model();
+    m.python.as_mut().unwrap().extra_paths.push("more".into());
+    let rep = write_files(&mut io, ROOT, &mut meta, &m, "", ALL);
+    assert_eq!(rep.written, vec![PYRIGHT]);
+    assert!(io.project_file(ROOT, PYRIGHT).unwrap().contains("more"));
+}
+
+#[test]
+fn user_files_are_left_alone_by_the_sync() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    write(&mut io, &mut meta, ALL);
+    // The user edits the classpath and pyright config; a hand-written .project without our record.
+    io.add_project_file(ROOT, DOT_CLASSPATH, "<classpath><!-- mine --></classpath>\n");
+    io.add_project_file(ROOT, PYRIGHT, "{\"typeCheckingMode\": \"strict\"}\n");
+    meta.written.remove(DOT_PROJECT);
+    let before = io.write_log().len();
+    let rep = write(&mut io, &mut meta, ALL);
+    assert_eq!(rep.user_owned, vec![DOT_PROJECT, DOT_CLASSPATH, PYRIGHT]);
+    assert!(rep.written.is_empty());
+    assert_eq!(io.write_log().len(), before, "nothing written");
+    assert_eq!(io.project_file(ROOT, PYRIGHT), Some("{\"typeCheckingMode\": \"strict\"}\n"));
+}
+
+#[test]
+fn explicit_request_merges_pyright_and_replaces_only_marked_eclipse_files() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    write(&mut io, &mut meta, ALL);
+    // Our classpath, edited by the user (still marked) → replaced; a hand-written .project → kept;
+    // a user pyrightconfig → merged, user keys kept.
+    let edited = io.project_file(ROOT, DOT_CLASSPATH).unwrap().replace("</classpath>", "<!-- x --></classpath>");
+    io.add_project_file(ROOT, DOT_CLASSPATH, &edited);
+    io.add_project_file(ROOT, DOT_PROJECT, "<projectDescription><name>mine</name></projectDescription>\n");
+    io.add_project_file(
+        ROOT,
+        PYRIGHT,
+        "{\n  // comment\n  \"typeCheckingMode\": \"strict\",\n  \"extraPaths\": [\"own\"]\n}\n",
+    );
+    let rep = write(&mut io, &mut meta, EXPLICIT);
+    assert_eq!(rep.written, vec![DOT_CLASSPATH, PYRIGHT]);
+    assert_eq!(rep.user_owned, vec![DOT_PROJECT]);
+    assert!(!io.project_file(ROOT, DOT_CLASSPATH).unwrap().contains("<!-- x -->"));
+    let py = io.project_file(ROOT, PYRIGHT).unwrap();
+    assert!(py.contains("typeCheckingMode") && py.contains("\"own\"") && py.contains("python/libs"), "{py}");
+    // The merged file stays the user's: the next automatic write leaves it (and the user's keys) alone.
+    let merged = py.to_string();
+    assert_eq!(meta.written.get(PYRIGHT), None);
+    let rep = write(&mut io, &mut meta, ALL);
+    assert!(rep.user_owned.contains(&PYRIGHT.to_string()), "{rep:?}");
+    assert_eq!(io.project_file(ROOT, PYRIGHT), Some(merged.as_str()));
+    // Invalid user JSON cannot be merged: reported, untouched.
+    io.add_project_file(ROOT, PYRIGHT, "{ not json");
+    let rep = write(&mut io, &mut meta, EXPLICIT);
+    assert_eq!(rep.errors.len(), 1, "{rep:?}");
+    assert_eq!(io.project_file(ROOT, PYRIGHT), Some("{ not json"));
+}
+
+#[test]
+fn settings_select_files_and_prefix_rebases() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    let rep = write(&mut io, &mut meta, Want { eclipse: false, pyright: true, explicit: false });
+    assert_eq!(rep.written, vec![PYRIGHT]);
+    // A project root below the workspace root: source roots outside it are dropped, Python paths become `../`.
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    let rep = write_files(&mut io, ROOT, &mut meta, &sample_model(), "app/", ALL);
+    assert!(rep.errors.is_empty());
+    let cp = io.project_file(ROOT, DOT_CLASSPATH).unwrap();
+    assert!(cp.contains(r#"path="src/main/java""#), "{cp}");
+    assert!(io.project_file(ROOT, PYRIGHT).unwrap().contains("../python/libs"));
+    // No JVM / Python model: nothing.
+    let mut io = FakeIo::new();
+    let rep = write_files(&mut io, ROOT, &mut meta, &ProjectModel::default(), "", ALL);
+    assert_eq!(rep, WriteReport::default());
+}
+
+#[test]
+fn write_errors_are_reported() {
+    let mut io = FakeIo::new();
+    io.revoke("project.write");
+    let mut meta = Meta::new(ROOT);
+    let rep = write(&mut io, &mut meta, ALL);
+    assert_eq!(rep.errors.len(), 3);
+    assert!(meta.written.is_empty(), "no hash without a write");
+}
+
+// ---- S10 of a recorded sync -------------------------------------------------------------------------------------
+
+/// A full first-open sync of the recorded ws-multilang session (Bazel 8.2.0, real `gd_sync::model`): S10 writes
+/// `.project`, `.classpath` and `pyrightconfig.json`, records them in the meta; a user edit is then respected by the
+/// next sync and the explicit request merges it.
+#[test]
+fn sync_writes_language_server_files_recorded() {
+    let mut io = FakeIo::from_transcripts(&format!("{REC_MULTI}/transcripts"));
+    assert!(io.load_errors().is_empty(), "{:?}", io.load_errors());
+    add_tree(&mut io, ROOT, concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/ws-multilang"));
+    io.grant(&format!("fs.read:{FAKE_OUTPUT_BASE}"));
+    let mut e = crate::Engine::new();
+    let s = Settings::default();
+    let mut effects = e.open_project(&mut io, ROOT, &s).effects;
+    effects.extend(run(&mut io, &mut e, &s));
+    assert_eq!(
+        finished(&effects),
+        vec![(crate::JobKind::QuickSync, true), (crate::JobKind::Sync, true)],
+        "{}",
+        outputs(&effects)
+    );
+    let cp = io.project_file(ROOT, DOT_CLASSPATH).unwrap_or_else(|| panic!("{}", outputs(&effects)));
+    assert!(cp.contains(gd_model_writers::GENERATED_MARK));
+    assert!(cp.contains(r#"kind="src""#), "{cp}");
+    assert!(io.project_file(ROOT, DOT_PROJECT).is_some());
+    assert!(io.project_file(ROOT, PYRIGHT).is_some());
+    assert!(outputs(&effects).contains("language-server files written: .project, .classpath, pyrightconfig.json"));
+    let meta = stored_meta(&io);
+    for f in [DOT_PROJECT, DOT_CLASSPATH, PYRIGHT] {
+        assert_eq!(meta.written.get(f), Some(&content_hash(io.project_file(ROOT, f).unwrap())), "{f}");
+    }
+
+    // The explicit request with an unchanged model: nothing to write.
+    io.add_project_file(ROOT, PYRIGHT, "{\"typeCheckingMode\": \"basic\"}\n");
+    e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert_eq!(notifications(&effects), vec!["Language-server files updated"]);
+    let py = io.project_file(ROOT, PYRIGHT).unwrap();
+    assert!(py.contains("typeCheckingMode") && py.contains("extraPaths"), "merged: {py}");
+    assert_eq!(finished(&effects), vec![(crate::JobKind::ModelWrite, true)]);
+}
+
+/// Adds every UTF-8 file of `dir` below `root` (Bazel convenience symlinks and `.git` skipped).
+fn add_tree(io: &mut FakeIo, root: &str, dir: &str) {
+    fn walk(io: &mut FakeIo, root: &str, base: &std::path::Path, dir: &std::path::Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if name.starts_with("bazel-") || name == ".git" || name.starts_with(".e2e") {
+                continue;
+            }
+            if p.is_dir() {
+                walk(io, root, base, &p);
+            } else if let Ok(text) = std::fs::read_to_string(&p) {
+                let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                io.add_project_file(root, &rel, &text);
+            }
+        }
+    }
+    walk(io, root, std::path::Path::new(dir), std::path::Path::new(dir));
+}
+
+// ---- Request::WriteModel ----------------------------------------------------------------------------------------
+
+#[test]
+fn write_model_request_cases() {
+    let s = Settings::default();
+    // No committed sync.
+    let mut io = FakeIo::new();
+    let mut e = crate::Engine::new();
+    let (_, t) = e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    assert_eq!(t.next_tick_ms, Some(250));
+    let effects = run(&mut io, &mut e, &s);
+    let (_, _, actions) = notification(&effects, "Sync the project first").unwrap();
+    assert_eq!(actions, vec![UiAction::new("Sync", "sync")]);
+    assert_eq!(finished(&effects), vec![(crate::JobKind::ModelWrite, false)]);
+    assert!(io.spawned().is_empty(), "no Bazel process");
+
+    // Committed sync with a model: written; trust and program grants are not needed.
+    let mut io = FakeIo::new();
+    io.revoke("process:bazel");
+    io.set_trusted(ROOT, false);
+    commit_sync(&mut io, sample_model(), Outcome::Complete, &sample_index());
+    let mut e = synced_engine(&mut io);
+    e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    let (_, body, _) = notification(&effects, "Language-server files updated").unwrap();
+    assert_eq!(body, "Written: .project, .classpath, pyrightconfig.json.");
+    assert_eq!(stored_meta(&io).written.len(), 3);
+    // Again: up to date.
+    e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert_eq!(notifications(&effects), vec!["Language-server files unchanged"]);
+
+    // Query-only sync: nothing to write.
+    let mut io = FakeIo::new();
+    commit_sync(&mut io, sample_model(), Outcome::QueryOnly, &sample_index());
+    let mut e = synced_engine(&mut io);
+    e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert_eq!(notifications(&effects), vec!["No language-server files to write"]);
+    assert!(io.project_file(ROOT, DOT_CLASSPATH).is_none());
+
+    // No project.write.
+    let mut io = FakeIo::new();
+    commit_sync(&mut io, sample_model(), Outcome::Complete, &sample_index());
+    io.revoke("project.write");
+    let mut e = synced_engine(&mut io);
+    e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    let (_, _, actions) = notification(&effects, "Regenerate language-server files: permission needed").unwrap();
+    assert_eq!(actions, vec![UiAction::new("Grant access", "open-permissions")]);
+}
+
+// ---- Request::ApplyIdeSettings ----------------------------------------------------------------------------------
+
+#[test]
+fn apply_ide_settings_preview_then_write() {
+    let mut io = FakeIo::new();
+    commit_sync(&mut io, sample_model(), Outcome::Complete, &sample_index());
+    io.add_project_file(ROOT, SETTINGS_TOML, "# my settings\n[editor]\nfontSize = 13\n");
+    let mut e = synced_engine(&mut io);
+    let s = Settings::default();
+    let diff = e.ide_settings_preview(&mut io, ROOT).unwrap().unwrap();
+    assert!(diff.starts_with(".openidea/settings.toml:\n"), "{diff}");
+    assert!(diff.contains("+ ") && !diff.contains("- "), "only additions: {diff}");
+    for want in
+        ["bazel-bin", "bazel-ws", ".bazelbsp", "experimental", "/jdk/21", "/usr/bin/python3", "gleisdreieck.bazel"]
+    {
+        assert!(diff.contains(want), "{want} in {diff}");
+    }
+    assert!(io.project_file(ROOT, SETTINGS_TOML).unwrap().starts_with("# my settings"), "preview writes nothing");
+
+    e.submit(&mut io, ROOT, &s, Request::ApplyIdeSettings).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    let (_, body, _) = notification(&effects, "Recommended IDE settings applied").unwrap();
+    assert!(body.contains("Reopen the project"), "{body}");
+    let text = io.project_file(ROOT, SETTINGS_TOML).unwrap();
+    assert!(text.starts_with("# my settings\n[editor]\nfontSize = 13\n"), "user keys and comments kept: {text}");
+    assert!(text.contains("[projectStructure]") && text.contains("[languages.java]"), "{text}");
+    // Nothing left to change.
+    assert_eq!(e.ide_settings_preview(&mut io, ROOT), Ok(None));
+    e.submit(&mut io, ROOT, &s, Request::ApplyIdeSettings).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert_eq!(notifications(&effects), vec!["IDE settings already applied"]);
+}
+
+#[test]
+fn apply_ide_settings_refuses_invalid_toml() {
+    let mut io = FakeIo::new();
+    io.add_project_file(ROOT, SETTINGS_TOML, "[projectStructure]\nexcluded = \"not an array\"\n");
+    let mut e = crate::Engine::new();
+    let s = Settings::default();
+    let err = e.ide_settings_preview(&mut io, ROOT).unwrap_err();
+    assert!(err.contains("excluded"), "{err}");
+    e.submit(&mut io, ROOT, &s, Request::ApplyIdeSettings).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert!(notification(&effects, "Cannot apply the IDE settings").is_some());
+    assert_eq!(io.project_file(ROOT, SETTINGS_TOML), Some("[projectStructure]\nexcluded = \"not an array\"\n"));
+    assert_eq!(finished(&effects), vec![(crate::JobKind::ModelWrite, false)]);
+}
+
+#[test]
+fn apply_ide_settings_without_sync_and_without_grant() {
+    // Without a sync the generic part (excluded dirs, formatter) is still recommended.
+    let mut io = FakeIo::new();
+    let mut e = crate::Engine::new();
+    let s = Settings::default();
+    let diff = e.ide_settings_preview(&mut io, ROOT).unwrap().unwrap();
+    assert!(diff.contains("bazel-out") && diff.contains("starlark"), "{diff}");
+    assert!(!diff.contains("jdk"), "{diff}");
+    io.revoke("project.write");
+    e.submit(&mut io, ROOT, &s, Request::ApplyIdeSettings).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert!(notification(&effects, "Apply recommended IDE settings: permission needed").is_some());
+    assert!(io.project_file(ROOT, SETTINGS_TOML).is_none());
+}
+
+// ---- Request::AddGitignore --------------------------------------------------------------------------------------
+
+#[test]
+fn gitignore_lists_only_generated_files() {
+    let mut io = FakeIo::new();
+    commit_sync(&mut io, sample_model(), Outcome::Complete, &sample_index());
+    io.add_project_file(ROOT, ".bazelbsp/config/aspect.bzl", "");
+    io.add_project_file(ROOT, ".gitignore", "/bazel-*\n.project\n");
+    let mut e = synced_engine(&mut io);
+    let s = Settings::default();
+    // Only the aspect dir exists so far (no model files were written).
+    e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    let (_, body, _) = notification(&effects, "Generated files added to .gitignore").unwrap();
+    assert_eq!(body, "Added /.bazelbsp/.");
+    assert_eq!(
+        io.project_file(ROOT, ".gitignore"),
+        Some("/bazel-*\n.project\n\n# gleisdreieck (Bazel)\n/.bazelbsp/\n")
+    );
+
+    // After the model files are written: .classpath, bazel-ide-out and pyrightconfig.json (.project is present).
+    e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
+    let _ = run(&mut io, &mut e, &s);
+    io.advance(61_000); // identical notification titles are rate-limited (60 s)
+    e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    let (_, body, _) = notification(&effects, "Generated files added to .gitignore").unwrap();
+    assert_eq!(body, "Added /.classpath, /bazel-ide-out/, /pyrightconfig.json.");
+    let gi = io.project_file(ROOT, ".gitignore").unwrap();
+    assert!(
+        gi.ends_with("# gleisdreieck (Bazel)\n/.bazelbsp/\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n"),
+        "{gi}"
+    );
+    // Up to date now.
+    e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert_eq!(notifications(&effects), vec![".gitignore is up to date"]);
+}
+
+#[test]
+fn gitignore_needs_project_write() {
+    let mut io = FakeIo::new();
+    io.revoke("project.write");
+    let mut e = crate::Engine::new();
+    let s = Settings::default();
+    e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    assert!(notification(&effects, "Add generated files to .gitignore: permission needed").is_some());
+    assert!(effects.iter().any(|e| matches!(e, Effect::JobFinished { ok: false, .. })));
+}
+
+// ---- units -------------------------------------------------------------------------------------------------------
+
+#[test]
+fn line_diff_shows_changes() {
+    assert_eq!(line_diff("a\nb\nc\n", "a\nb\nc\n"), "");
+    assert_eq!(line_diff("a\nc\n", "a\nb\nc\n"), "+ b\n");
+    assert_eq!(line_diff("a\nb\n", "a\nx\n"), "- b\n+ x\n");
+    assert_eq!(line_diff("", "x\ny\n"), "+ x\n+ y\n");
+    let big: String = (0..3_000).map(|i| format!("{i}\n")).collect();
+    assert!(line_diff(&big, &format!("{big}new\n")).contains("1 lines added"));
+}
+
+#[test]
+fn header_of_a_committed_snapshot() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    assert!(committed(&mut io, &meta, &h()).is_none());
+    commit_sync(&mut io, sample_model(), Outcome::Partial { errors: 2 }, &sample_index());
+    meta = stored_meta(&io);
+    let (model, info, outcome) = committed(&mut io, &meta, &h()).unwrap();
+    assert_eq!(model, sample_model());
+    assert_eq!(info.workspace, ROOT);
+    assert_eq!(outcome, Some(Outcome::Partial { errors: 2 }));
+    // A damaged header is "no snapshot".
+    io.write_data(&crate::persist::names::snap(&h(), 0), "{").unwrap();
+    assert!(committed(&mut io, &meta, &h()).is_none());
+}
+
+#[test]
+fn project_names() {
+    assert_eq!(project_name("/a/b/ws"), "ws");
+    assert_eq!(project_name("/a/b/ws/"), "ws");
+    assert_eq!(project_name("/"), "bazel-project");
+}

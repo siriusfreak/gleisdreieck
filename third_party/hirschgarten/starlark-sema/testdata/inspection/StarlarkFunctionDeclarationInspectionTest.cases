@@ -1,0 +1,21 @@
+#@@ case function declaration in BUILD file should be highlighted
+#@@ main BUILD
+<error descr="Function declaration is not allowed in BUILD files. It can be defined in a .bzl file and then loaded.">def func(x):
+    return x + 1</error>
+a = func(1)
+#@@ case function declaration in WORKSPACE file should be highlighted
+#@@ main WORKSPACE
+<error descr="Function declaration is not allowed in WORKSPACE files. It can be defined in a .bzl file and then loaded.">def func(x):
+    return x + 1</error>
+a = func(1)
+#@@ case function declaration in module file should be highlighted
+#@@ main MODULE.bazel
+<error descr="Function declaration is not allowed in module files.">def func(x):
+    return x + 1</error>
+a = func(1)
+#@@ case function declaration in bzl file should not be highlighted
+#@@ main file.bzl
+def func(x):
+    return x + 1
+a = func(1)
+#@@ end

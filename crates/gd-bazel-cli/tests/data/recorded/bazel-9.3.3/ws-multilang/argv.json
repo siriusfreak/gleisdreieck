@@ -1,0 +1,163 @@
+[
+ {
+  "file": "01-info.json",
+  "argv": [
+   "info",
+   "release",
+   "execution_root",
+   "output_base",
+   "workspace",
+   "bazel-bin",
+   "bazel-testlogs",
+   "output_path",
+   "starlark-semantics"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "02-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--nobuild",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--build_event_json_file=$DATA/bep-probe.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "03-query.json",
+  "argv": [
+   "query",
+   "--query_file=$DATA/query.txt",
+   "--output=streamed_jsonproto",
+   "--keep_going",
+   "--consistent_labels",
+   "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name",
+   "--proto:default_values=false",
+   "--noproto:rule_inputs_and_outputs"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "04-mod.json",
+  "argv": [
+   "mod",
+   "dump_repo_mapping",
+   ""
+  ],
+  "exit": 0
+ },
+ {
+  "file": "05-mod.json",
+  "argv": [
+   "mod",
+   "graph",
+   "--output=json"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "06-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "--output=streamed_jsonproto",
+   "@@rules_java+",
+   "@@rules_kotlin+",
+   "@@rules_python+",
+   "@@rules_go+",
+   "@@rules_cc+"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "07-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+   "--output_groups=intellij-info",
+   "--keep_going",
+   "--norun_validations",
+   "--skip_incompatible_explicit_targets",
+   "--build_tag_filters=-no-ide",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--remote_download_regex=.*\\.intellij-info\\.txt$",
+   "--build_event_json_file=$DATA/bep-sync.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete",
+   "--target_pattern_file=$DATA/targets.txt"
+  ],
+  "exit": 1
+ },
+ {
+  "file": "08-query.json",
+  "argv": [
+   "query",
+   "--query_file=$DATA/query.txt",
+   "--output=streamed_jsonproto",
+   "--keep_going",
+   "--consistent_labels",
+   "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name",
+   "--proto:default_values=false",
+   "--noproto:rule_inputs_and_outputs"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "09-mod.json",
+  "argv": [
+   "mod",
+   "dump_repo_mapping",
+   "",
+   "bazel_tools",
+   "googletest+",
+   "platforms"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "10-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "@@bazel_tools",
+   "@@googletest+",
+   "@@platforms",
+   "@@rules_cc+",
+   "@@rules_go+",
+   "@@rules_java+",
+   "@@rules_jvm_external+",
+   "@@rules_jvm_external++maven+maven",
+   "@@rules_kotlin+",
+   "@@rules_python+",
+   "@@rules_python++pip+pip"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "11-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "--output=streamed_jsonproto",
+   "@@bazel_tools",
+   "@@googletest+",
+   "@@platforms",
+   "@@rules_cc+",
+   "@@rules_go+",
+   "@@rules_java+",
+   "@@rules_jvm_external+",
+   "@@rules_jvm_external++maven+maven",
+   "@@rules_kotlin+",
+   "@@rules_python+",
+   "@@rules_python++pip+pip"
+  ],
+  "exit": 0
+ }
+]

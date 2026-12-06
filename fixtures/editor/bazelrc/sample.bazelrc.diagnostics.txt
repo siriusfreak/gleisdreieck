@@ -1,0 +1,6 @@
+6:8-6:17 Warning deprecated_flag: Flag: --watchfs is deprecated
+7:19-7:29 Info noop_flag: Flag: --announce doesn't do anything [fix: Delete NO_OP flag use]
+9:2-9:39 Info old_flag_name: '--experimental_allow_tags_propagation' is deprecated. use '--incompatible_allow_tags_propagation' instead. [fix: Replace with incompatible_allow_tags_propagation variant]
+10:2-10:44 Info old_flag_name: '--noexperimental_allow_unresolved_symlinks' is deprecated. use '--noallow_unresolved_symlinks' instead. [fix: Replace with allow_unresolved_symlinks variant]
+12:26-12:33 Warning deprecated_flag: Flag: --batch is deprecated
+15:12-15:29 Warning unknown_flag: Unknown flag: --nosuch_flag_xyz

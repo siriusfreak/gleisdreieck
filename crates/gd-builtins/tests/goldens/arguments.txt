@@ -1,0 +1,191 @@
+## cc_library (already: []): 39 items
+name	name = $0,	required	0_000_name
+deps	deps = [$0],	= []	0_001_deps
+srcs	srcs = [$0],	= []	0_002_srcs
+data	data = [$0],	= []	0_003_data
+hdrs	hdrs = [$0],	= []	0_004_hdrs
+additional_compiler_inputs	additional_compiler_inputs = [$0],	= []	0_005_additional_compiler_inputs
+additional_linker_inputs	additional_linker_inputs = [$0],	= []	0_006_additional_linker_inputs
+alwayslink	alwayslink = $0,	= False	0_007_alwayslink
+aspect_hints	aspect_hints = $0,	-	0_008_aspect_hints
+compatible_with	compatible_with = $0,	-	0_009_compatible_with
+conlyopts	conlyopts = [$0],	= []	0_010_conlyopts
+copts	copts = [$0],	= []	0_011_copts
+cxxopts	cxxopts = [$0],	= []	0_012_cxxopts
+defines	defines = [$0],	= []	0_013_defines
+deprecation	deprecation = $0,	-	0_014_deprecation
+exec_compatible_with	exec_compatible_with = $0,	-	0_015_exec_compatible_with
+exec_group_compatible_with	exec_group_compatible_with = $0,	-	0_016_exec_group_compatible_with
+exec_properties	exec_properties = $0,	-	0_017_exec_properties
+features	features = $0,	-	0_018_features
+hdrs_check	hdrs_check = "$0",	= ""	0_019_hdrs_check
+implementation_deps	implementation_deps = [$0],	= []	0_020_implementation_deps
+include_prefix	include_prefix = "$0",	= ""	0_021_include_prefix
+includes	includes = [$0],	= []	0_022_includes
+licenses	licenses = $0,	-	0_023_licenses
+linkopts	linkopts = [$0],	= []	0_024_linkopts
+linkstamp	linkstamp = $0,	= None	0_025_linkstamp
+linkstatic	linkstatic = $0,	= False	0_026_linkstatic
+local_defines	local_defines = [$0],	= []	0_027_local_defines
+module_interfaces	module_interfaces = [$0],	= []	0_028_module_interfaces
+package_metadata	package_metadata = $0,	-	0_029_package_metadata
+restricted_to	restricted_to = $0,	-	0_030_restricted_to
+strip_include_prefix	strip_include_prefix = "$0",	= ""	0_031_strip_include_prefix
+tags	tags = $0,	-	0_032_tags
+target_compatible_with	target_compatible_with = $0,	-	0_033_target_compatible_with
+testonly	testonly = $0,	-	0_034_testonly
+textual_hdrs	textual_hdrs = [$0],	= []	0_035_textual_hdrs
+toolchains	toolchains = $0,	-	0_036_toolchains
+visibility	visibility = $0,	-	0_037_visibility
+win_def_file	win_def_file = $0,	= None	0_038_win_def_file
+## cc_library (already: ["name", "srcs", "deps"]): 36 items
+data	data = [$0],	= []	0_000_data
+hdrs	hdrs = [$0],	= []	0_001_hdrs
+additional_compiler_inputs	additional_compiler_inputs = [$0],	= []	0_002_additional_compiler_inputs
+additional_linker_inputs	additional_linker_inputs = [$0],	= []	0_003_additional_linker_inputs
+alwayslink	alwayslink = $0,	= False	0_004_alwayslink
+aspect_hints	aspect_hints = $0,	-	0_005_aspect_hints
+compatible_with	compatible_with = $0,	-	0_006_compatible_with
+conlyopts	conlyopts = [$0],	= []	0_007_conlyopts
+copts	copts = [$0],	= []	0_008_copts
+cxxopts	cxxopts = [$0],	= []	0_009_cxxopts
+defines	defines = [$0],	= []	0_010_defines
+deprecation	deprecation = $0,	-	0_011_deprecation
+exec_compatible_with	exec_compatible_with = $0,	-	0_012_exec_compatible_with
+exec_group_compatible_with	exec_group_compatible_with = $0,	-	0_013_exec_group_compatible_with
+exec_properties	exec_properties = $0,	-	0_014_exec_properties
+features	features = $0,	-	0_015_features
+hdrs_check	hdrs_check = "$0",	= ""	0_016_hdrs_check
+implementation_deps	implementation_deps = [$0],	= []	0_017_implementation_deps
+include_prefix	include_prefix = "$0",	= ""	0_018_include_prefix
+includes	includes = [$0],	= []	0_019_includes
+licenses	licenses = $0,	-	0_020_licenses
+linkopts	linkopts = [$0],	= []	0_021_linkopts
+linkstamp	linkstamp = $0,	= None	0_022_linkstamp
+linkstatic	linkstatic = $0,	= False	0_023_linkstatic
+local_defines	local_defines = [$0],	= []	0_024_local_defines
+module_interfaces	module_interfaces = [$0],	= []	0_025_module_interfaces
+package_metadata	package_metadata = $0,	-	0_026_package_metadata
+restricted_to	restricted_to = $0,	-	0_027_restricted_to
+strip_include_prefix	strip_include_prefix = "$0",	= ""	0_028_strip_include_prefix
+tags	tags = $0,	-	0_029_tags
+target_compatible_with	target_compatible_with = $0,	-	0_030_target_compatible_with
+testonly	testonly = $0,	-	0_031_testonly
+textual_hdrs	textual_hdrs = [$0],	= []	0_032_textual_hdrs
+toolchains	toolchains = $0,	-	0_033_toolchains
+visibility	visibility = $0,	-	0_034_visibility
+win_def_file	win_def_file = $0,	= None	0_035_win_def_file
+## glob (already: []): 4 items
+include	include = [$0],	= []	0_000_include
+exclude	exclude = [$0],	= []	0_001_exclude
+exclude_directories	exclude_directories = $0,	= 1	0_002_exclude_directories
+allow_empty	allow_empty = $0,	= unbound	0_003_allow_empty
+## genrule (already: ["name"]): 27 items
+srcs	srcs = [$0],	= []	0_000_srcs
+outs	outs = [$0],	required	0_001_outs
+aspect_hints	aspect_hints = $0,	-	0_002_aspect_hints
+cmd	cmd = "$0",	= ""	0_003_cmd
+cmd_bash	cmd_bash = "$0",	= ""	0_004_cmd_bash
+cmd_bat	cmd_bat = "$0",	= ""	0_005_cmd_bat
+cmd_ps	cmd_ps = "$0",	= ""	0_006_cmd_ps
+compatible_with	compatible_with = $0,	-	0_007_compatible_with
+deprecation	deprecation = $0,	-	0_008_deprecation
+exec_compatible_with	exec_compatible_with = $0,	-	0_009_exec_compatible_with
+exec_group_compatible_with	exec_group_compatible_with = $0,	-	0_010_exec_group_compatible_with
+exec_properties	exec_properties = $0,	-	0_011_exec_properties
+executable	executable = $0,	= False	0_012_executable
+features	features = $0,	-	0_013_features
+licenses	licenses = $0,	-	0_014_licenses
+local	local = $0,	= False	0_015_local
+message	message = "$0",	= ""	0_016_message
+output_licenses	output_licenses = [$0],	= []	0_017_output_licenses
+output_to_bindir	output_to_bindir = $0,	= False	0_018_output_to_bindir
+package_metadata	package_metadata = $0,	-	0_019_package_metadata
+restricted_to	restricted_to = $0,	-	0_020_restricted_to
+tags	tags = $0,	-	0_021_tags
+target_compatible_with	target_compatible_with = $0,	-	0_022_target_compatible_with
+testonly	testonly = $0,	-	0_023_testonly
+toolchains	toolchains = [$0],	= []	0_024_toolchains
+tools	tools = [$0],	= []	0_025_tools
+visibility	visibility = $0,	-	0_026_visibility
+## package (already: ["applicable_licenses"]): 0 items
+## bazel_dep (already: []): 5 items
+name	name = $0,	required	0_000_name
+version	version = '$0',	= ''	0_001_version
+max_compatibility_level	max_compatibility_level = $0,	= -1	0_002_max_compatibility_level
+repo_name	repo_name = '$0',	= ''	0_003_repo_name
+dev_dependency	dev_dependency = $0,	= False	0_004_dev_dependency
+## module (already: ["name"]): 4 items
+version	version = '$0',	= ''	0_000_version
+compatibility_level	compatibility_level = $0,	= -1	0_001_compatibility_level
+repo_name	repo_name = '$0',	= ''	0_002_repo_name
+bazel_compatibility	bazel_compatibility = [$0],	= []	0_003_bazel_compatibility
+## rule (already: ["implementation"]): 21 items
+test	test = $0,	= unbound	0_000_test
+attrs	attrs = {$0},	= {}	0_001_attrs
+outputs	outputs = $0,	= None	0_002_outputs
+executable	executable = $0,	= unbound	0_003_executable
+output_to_genfiles	output_to_genfiles = $0,	= False	0_004_output_to_genfiles
+fragments	fragments = [$0],	= []	0_005_fragments
+host_fragments	host_fragments = [$0],	= []	0_006_host_fragments
+_skylark_testable	_skylark_testable = $0,	= False	0_007__skylark_testable
+toolchains	toolchains = [$0],	= []	0_008_toolchains
+doc	doc = $0,	= None	0_009_doc
+provides	provides = [$0],	= []	0_010_provides
+dependency_resolution_rule	dependency_resolution_rule = $0,	= False	0_011_dependency_resolution_rule
+exec_compatible_with	exec_compatible_with = [$0],	= []	0_012_exec_compatible_with
+analysis_test	analysis_test = $0,	= False	0_013_analysis_test
+build_setting	build_setting = $0,	= None	0_014_build_setting
+cfg	cfg = $0,	= None	0_015_cfg
+exec_groups	exec_groups = $0,	= None	0_016_exec_groups
+initializer	initializer = $0,	= None	0_017_initializer
+parent	parent = $0,	= None	0_018_parent
+extendable	extendable = $0,	= None	0_019_extendable
+subrules	subrules = [$0],	= []	0_020_subrules
+## go_test (already: ["name"]): 46 items
+data	data = [$0],	= []	0_000_data
+srcs	srcs = [$0],	= []	0_001_srcs
+deps	deps = [$0],	= []	0_002_deps
+embed	embed = [$0],	= []	0_003_embed
+embedsrcs	embedsrcs = [$0],	= []	0_004_embedsrcs
+env	env = {$0},	= {}	0_005_env
+env_inherit	env_inherit = [$0],	= []	0_006_env_inherit
+importpath	importpath = "$0",	= ""	0_007_importpath
+gc_goopts	gc_goopts = [$0],	= []	0_008_gc_goopts
+gc_linkopts	gc_linkopts = [$0],	= []	0_009_gc_linkopts
+rundir	rundir = "$0",	= ""	0_010_rundir
+x_defs	x_defs = {$0},	= {}	0_011_x_defs
+linkmode	linkmode = $0,	= "auto"	0_012_linkmode
+cgo	cgo = $0,	= False	0_013_cgo
+cdeps	cdeps = [$0],	= []	0_014_cdeps
+cppopts	cppopts = [$0],	= []	0_015_cppopts
+copts	copts = [$0],	= []	0_016_copts
+cxxopts	cxxopts = [$0],	= []	0_017_cxxopts
+clinkopts	clinkopts = [$0],	= []	0_018_clinkopts
+pure	pure = $0,	= "auto"	0_019_pure
+static	static = $0,	= "auto"	0_020_static
+race	race = $0,	= "auto"	0_021_race
+msan	msan = $0,	= "auto"	0_022_msan
+gotags	gotags = [$0],	= []	0_023_gotags
+goos	goos = $0,	= "auto"	0_024_goos
+goarch	goarch = $0,	= "auto"	0_025_goarch
+aspect_hints	aspect_hints = [$0],	= []	0_026_aspect_hints
+compatible_with	compatible_with = [$0],	= []	0_027_compatible_with
+deprecation	deprecation = $0,	= None	0_028_deprecation
+exec_compatible_with	exec_compatible_with = [$0],	= []	0_029_exec_compatible_with
+exec_group_compatible_with	exec_group_compatible_with = {$0},	= {}	0_030_exec_group_compatible_with
+exec_properties	exec_properties = {$0},	= {}	0_031_exec_properties
+features	features = [$0],	= []	0_032_features
+package_metadata	package_metadata = $0,	-	0_033_package_metadata
+restricted_to	restricted_to = [$0],	= []	0_034_restricted_to
+tags	tags = [$0],	= []	0_035_tags
+target_compatible_with	target_compatible_with = [$0],	= []	0_036_target_compatible_with
+testonly	testonly = $0,	= False	0_037_testonly
+toolchains	toolchains = [$0],	= []	0_038_toolchains
+visibility	visibility = $0,	-	0_039_visibility
+args	args = [$0],	= []	0_040_args
+size	size = $0,	= medium	0_041_size
+timeout	timeout = $0,	-	0_042_timeout
+flaky	flaky = $0,	= False	0_043_flaky
+shard_count	shard_count = $0,	= -1	0_044_shard_count
+local	local = $0,	= False	0_045_local

@@ -1,0 +1,4 @@
+S //java:failing_test — FAILED: FAILED in 0.3s @/ws/java/BUILD.bazel:0   [T://java:failing_test]
+  S com.example.multilang.FailingTest — -   [S://java:failing_test:com.example.multilang.FailingTest]
+    C fails — FAILED: java.lang.AssertionError: deliberate failure expected:<5> but was:<4> [expected "5", actual "4"] (+1 output)   [C://java:failing_test:com.example.multilang.FailingTest:fails]
+S //java:test — PASSED 300ms @/ws/java/BUILD.bazel:0   [T://java:test]

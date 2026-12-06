@@ -1,0 +1,7 @@
+14:2-14:63 Error invalid_value: Value '//app/experimental/...   # trailing text is part of the item' cannot be parsed
+16:2-16:15 Error invalid_value: Value '//...:invalid' cannot be parsed
+21:2-21:12 Warning flag_not_allowed: Flag '--dump_all' is not applicable to 'build'
+22:2-22:27 Warning unknown_flag: Unknown flag '--definitely_unknown_flag'
+28:12-28:17 Error invalid_value: 'maybe' is not one of the accepted variants: true, false
+33:0-33:18 Info deprecation: Section 'python_debug_flags' is deprecated. Use section 'debug_flags' instead. [fix: Replace with debug_flags]
+38:0-38:19 Warning unsupported_section: Section 'java_language_level' is not supported and will be ignored

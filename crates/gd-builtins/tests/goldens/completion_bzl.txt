@@ -1,0 +1,124 @@
+# defs.bzl → Bzl, Bazel 9.3.0
+## statement position (75 items)
+AnalysisTestResultInfo	AnalysisTestResultInfo($0)	-> AnalysisTestResultInfo	-
+DefaultInfo	DefaultInfo($0)	-> DefaultInfo	-
+Label	Label($0)	-	-
+MaterializedDepsInfo	MaterializedDepsInfo($0)	-> MaterializedDepsInfo	-
+OutputGroupInfo	OutputGroupInfo($0)	-> OutputGroupInfo	-
+RunEnvironmentInfo	RunEnvironmentInfo($0)	-> RunEnvironmentInfo	-
+__do_not_use_fail_with_incompatible_use_cc_configure_from_rules_cc	__do_not_use_fail_with_incompatible_use_cc_configure_from_rules_cc($0)	-	-
+abs	abs($0)	-	-
+all	all($0)	-> bool	-
+analysis_test_transition	analysis_test_transition($0)	-> transition	-
+any	any($0)	-> bool	-
+aspect	aspect($0)	-> Aspect	-
+bool	bool($0)	-> bool	-
+configuration_field	configuration_field($0)	-> LateBoundDefault	-
+define_kt_toolchain	define_kt_toolchain($0)	rules_kotlin	-
+depset	depset($0)	-> depset	-
+dict	dict($0)	-> dict	-
+dir	dir($0)	-> list	-
+enumerate	enumerate($0)	-> list	-
+exec_group	exec_group($0)	-> exec_group	-
+exec_transition	exec_transition($0)	-> transition	-
+fail	fail($0)	-	-
+float	float($0)	-> float	-
+getattr	getattr($0)	-	-
+go_binary	go_binary($0)	rules_go	-
+go_cross_binary	go_cross_binary($0)	rules_go	-
+go_library	go_library($0)	rules_go	-
+go_path	go_path($0)	rules_go	-
+go_reset_target	go_reset_target($0)	rules_go	-
+go_source	go_source($0)	rules_go	-
+go_test	go_test($0)	rules_go	-
+hasattr	hasattr($0)	-> bool	-
+hash	hash($0)	-> int	-
+int	int($0)	-> int	-
+kotlin_repositories	kotlin_repositories($0)	rules_kotlin	-
+kt_compiler_plugin	kt_compiler_plugin($0)	rules_kotlin	-
+kt_javac_options	kt_javac_options($0)	rules_kotlin	-
+kt_jvm_binary	kt_jvm_binary($0)	rules_kotlin	-
+kt_jvm_import	kt_jvm_import($0)	rules_kotlin	-
+kt_jvm_library	kt_jvm_library($0)	rules_kotlin	-
+kt_jvm_test	kt_jvm_test($0)	rules_kotlin	-
+kt_kotlinc_options	kt_kotlinc_options($0)	rules_kotlin	-
+kt_ksp_plugin	kt_ksp_plugin($0)	rules_kotlin	-
+kt_plugin_cfg	kt_plugin_cfg($0)	rules_kotlin	-
+kt_register_toolchains	kt_register_toolchains($0)	rules_kotlin	-
+ktlint_config	ktlint_config($0)	rules_kotlin	-
+ktlint_fix	ktlint_fix($0)	rules_kotlin	-
+ktlint_test	ktlint_test($0)	rules_kotlin	-
+len	len($0)	-> int	-
+list	list($0)	-> list	-
+load	load($0)	-	-
+macro	macro($0)	-> macro	-
+materializer_rule	materializer_rule($0)	-> callable	-
+max	max($0)	-	-
+min	min($0)	-	-
+module_extension	module_extension($0)	-	-
+print	print($0)	-	-
+provider	provider($0)	-	-
+range	range($0)	-> sequence	-
+repository_rule	repository_rule($0)	-> callable	-
+repr	repr($0)	-> string	-
+reversed	reversed($0)	-> list	-
+rule	rule($0)	-> callable	-
+select	select($0)	-	-
+set	set($0)	-> set	-
+sorted	sorted($0)	-> list	-
+str	str($0)	-> string	-
+struct	struct($0)	-> struct	-
+subrule	subrule($0)	-> Subrule	-
+tag_class	tag_class($0)	-> tag_class	-
+transition	transition($0)	-	-
+tuple	tuple($0)	-> tuple	-
+type	type($0)	-> string	-
+visibility	visibility($0)	-	-
+zip	zip($0)	-> list	-
+## expression position (46 items)
+AnalysisTestResultInfo	AnalysisTestResultInfo($0)	-> AnalysisTestResultInfo	-
+DefaultInfo	DefaultInfo($0)	-> DefaultInfo	-
+MaterializedDepsInfo	MaterializedDepsInfo($0)	-> MaterializedDepsInfo	-
+OutputGroupInfo	OutputGroupInfo($0)	-> OutputGroupInfo	-
+RunEnvironmentInfo	RunEnvironmentInfo($0)	-> RunEnvironmentInfo	-
+abs	abs($0)	-	-
+all	all($0)	-> bool	-
+analysis_test_transition	analysis_test_transition($0)	-> transition	-
+any	any($0)	-> bool	-
+aspect	aspect($0)	-> Aspect	-
+bool	bool($0)	-> bool	-
+configuration_field	configuration_field($0)	-> LateBoundDefault	-
+depset	depset($0)	-> depset	-
+dict	dict($0)	-> dict	-
+dir	dir($0)	-> list	-
+enumerate	enumerate($0)	-> list	-
+exec_group	exec_group($0)	-> exec_group	-
+exec_transition	exec_transition($0)	-> transition	-
+float	float($0)	-> float	-
+getattr	getattr($0)	-	-
+hasattr	hasattr($0)	-> bool	-
+hash	hash($0)	-> int	-
+int	int($0)	-> int	-
+len	len($0)	-> int	-
+list	list($0)	-> list	-
+macro	macro($0)	-> macro	-
+materializer_rule	materializer_rule($0)	-> callable	-
+max	max($0)	-	-
+min	min($0)	-	-
+module_extension	module_extension($0)	-	-
+provider	provider($0)	-	-
+range	range($0)	-> sequence	-
+repository_rule	repository_rule($0)	-> callable	-
+repr	repr($0)	-> string	-
+reversed	reversed($0)	-> list	-
+rule	rule($0)	-> callable	-
+select	select($0)	-	-
+set	set($0)	-> set	-
+sorted	sorted($0)	-> list	-
+str	str($0)	-> string	-
+struct	struct($0)	-> struct	-
+subrule	subrule($0)	-> Subrule	-
+tag_class	tag_class($0)	-> tag_class	-
+tuple	tuple($0)	-> tuple	-
+type	type($0)	-> string	-
+zip	zip($0)	-> list	-

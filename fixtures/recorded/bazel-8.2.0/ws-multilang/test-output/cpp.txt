@@ -1,0 +1,49 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[35mWARNING: [0mBuild option --test_env has changed, discarding analysis cache (this can be expensive, see https://bazel.build/advanced/performance/iteration-speed).
+[32mAnalyzing:[0m target //cpp:failing_test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //cpp:failing_test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //cpp:failing_test (0 packages loaded, 1383 targets configured).
+[31m[1mFAIL: [0m//cpp:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log)
+==================== Test output for //cpp:failing_test:
+Running main() from gmock_main.cc
+[==========] Running 2 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 2 tests from Failing
+[ RUN      ] Failing.Passes
+[       OK ] Failing.Passes (0 ms)
+[ RUN      ] Failing.Fails
+cpp/failing_test.cpp:7: Failure
+Expected equality of these values:
+  multilang::Add(1, 1)
+    Which is: 2
+  3
+deliberate failure
+
+[  FAILED  ] Failing.Fails (0 ms)
+[----------] 2 tests from Failing (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 2 tests from 1 test suite ran. (0 ms total)
+[  PASSED  ] 1 test.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Failing.Fails
+
+ 1 FAILED TEST
+================================================================================
+[32mINFO: [0mFrom Testing //cpp:failing_test:
+[32mINFO: [0mFound 1 test target...
+Target //cpp:failing_test up-to-date:
+  bazel-bin/cpp/failing_test
+[32mINFO: [0mElapsed time: 0.338s, Critical Path: 0.15s
+[32mINFO: [0m2 processes: 32 action cache hit, 1 internal, 1 darwin-sandbox.
+[32mINFO: [0mBuild completed, 1 test FAILED, 2 total actions
+[32mINFO:[0m 
+//cpp:failing_test                                                       [0m[31m[1mFAILED[0m in 0.1s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log
+
+Executed 1 out of 1 test: [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

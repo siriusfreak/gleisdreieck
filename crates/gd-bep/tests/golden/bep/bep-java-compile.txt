@@ -1,0 +1,31 @@
+Started build 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 10 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=67
+Other workspace
+Progress out=0 err=159
+Configuration 25bf9d2a darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+Progress out=0 err=137
+Configuration d3fdce05 darwin_arm64-fastbuild tool=false
+TargetConfigured //:calc Some("java_library") []
+Progress out=0 err=76
+ActionCompleted Some("//:calc") Some("bazel-out/darwin_arm64-fastbuild/bin/libcalc.jar") success=false exit=Some(1) stderr=Some("stderr") Some("Javac")
+TargetCompleted //:calc aspect=None success=false groups=[]
+Progress out=0 err=1085
+Other convenienceSymlinksIdentified
+Finished 1 BUILD_FAILURE
+Progress out=0 err=254
+Other buildToolLogs
+Other buildMetrics
+--- model
+exit: Some((1, "BUILD_FAILURE"))
+roots: ["//:calc"]
+intellij-info: []
+default: []
+note: (Some("//:calc"), "//:calc: action failure for bazel-out/darwin_arm64-fastbuild/bin/libcalc.jar")

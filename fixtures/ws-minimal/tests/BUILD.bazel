@@ -55,3 +55,26 @@ test_suite(
         ":sharded_test",
     ],
 )
+
+# TIMEOUT sample: recorded with `--test_timeout=2` (manual, so `bazel test //...` stays fast).
+script_test(
+    name = "timeout_test",
+    size = "small",
+    sleep_s = 30,
+    tags = ["manual"],
+)
+
+# SKIPPED sample: incompatible with every platform (see //:feature_unavailable).
+script_test(
+    name = "skipped_test",
+    size = "small",
+    target_compatible_with = ["//:feature_unavailable"],
+)
+
+# FAILED TO BUILD sample: its data dependency fails to build (manual).
+script_test(
+    name = "broken_dep_test",
+    size = "small",
+    data = ["//broken:fails"],
+    tags = ["manual"],
+)

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="py/calc_test" tests="1" failures="0" errors="1">
+    <testcase name="py/calc_test" status="run" duration="0" time="0"><error message="exited with error code 1"></error></testcase>
+      <system-out>
+Generated test.log (if the file is not UTF-8, then this may be unreadable):
+<![CDATA[exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from //py:calc_test
+-----------------------------------------------------------------------------
+test_add (__main__.CalcTest.test_add) ... ok
+test_fail (__main__.CalcTest.test_fail) ... FAIL
+
+======================================================================
+FAIL: test_fail (__main__.CalcTest.test_fail)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/OB/sandbox/darwin-sandbox/18/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/py/calc_test.runfiles/_main/py/calc_test.py", line 6, in test_fail
+    self.assertEqual(1, 2, "expected failure")
+AssertionError: 1 != 2 : expected failure
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+FAILED (failures=1)]]>
+      </system-out>
+    </testsuite>
+</testsuites>

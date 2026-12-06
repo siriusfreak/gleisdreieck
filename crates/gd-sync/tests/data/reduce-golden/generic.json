@@ -1,0 +1,99 @@
+[
+  {
+    "label": "//lib:upper",
+    "kind": "genrule",
+    "build_file": "lib/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//tools:stamp",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "lib/words.txt"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": false
+  },
+  {
+    "label": "//lib:words",
+    "kind": "filegroup",
+    "build_file": "lib/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [
+      {
+        "Workspace": "lib/words.txt"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false
+  },
+  {
+    "label": "//tools:stamp",
+    "kind": "genrule",
+    "build_file": "tools/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false
+  },
+  {
+    "label": "//tools:stamp",
+    "kind": "genrule",
+    "build_file": "tools/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": false
+  },
+  {
+    "label": "//tests:pass_test",
+    "kind": "script_test",
+    "build_file": "tests/BUILD",
+    "tags": [],
+    "testonly": true,
+    "deps": [],
+    "srcs": [],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false
+  },
+  {
+    "label": "//tools:hello",
+    "kind": "script_binary",
+    "build_file": "tools/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false
+  }
+]

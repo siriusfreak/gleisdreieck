@@ -1,0 +1,99 @@
+#@@ case load then global assignment should highlight cross-kind conflict
+#@@ main test.bzl
+load("//:a.bzl", <error descr="Conflicting file-local declaration of 'x'.">"x"</error>)
+<error descr="Conflicting global declaration of 'x'.">x = 1</error>
+#@@ case global assignment then load should highlight cross-kind conflict
+#@@ main test.bzl
+<error descr="Conflicting global declaration of 'x'.">x = 1</error>
+load("//:a.bzl", <error descr="Conflicting file-local declaration of 'x'.">"x"</error>)
+#@@ case load then def should highlight cross-kind conflict
+#@@ main test.bzl
+load("//:a.bzl", <error descr="Conflicting file-local declaration of 'x'.">"x"</error>)
+def <error descr="Conflicting global declaration of 'x'.">x</error>():
+    pass
+#@@ case def then load should highlight cross-kind conflict
+#@@ main test.bzl
+def <error descr="Conflicting global declaration of 'x'.">x</error>():
+    pass
+
+load("//:a.bzl", <error descr="Conflicting file-local declaration of 'x'.">"x"</error>)
+#@@ case duplicate top-level assignments should highlight same-kind global conflict
+#@@ main test.bzl
+<error descr="Conflicting declaration.">x = 1</error>
+<error descr="'x' redeclared at top level.">x = 2</error>
+#@@ case assignment and type alias should highlight same-kind global conflict with type checking
+#@@ main test.bzl
+<error descr="Conflicting declaration.">x = 1</error>
+type <error descr="'x' redeclared at top level.">x</error> = int
+#@@ case assignment and type alias should not be highlighted without type checking
+#@@ main test.bzl
+x = 1
+type x = int
+#@@ case duplicate load string symbol should highlight same-kind file-local conflict
+#@@ main test.bzl
+load("//:a.bzl", <error descr="Conflicting declaration.">"x"</error>)
+load("//:b.bzl", <error descr="'x' redeclared at top level.">"x"</error>)
+#@@ case duplicate load alias should highlight same-kind file-local conflict
+#@@ main test.bzl
+load("//:a.bzl", <error descr="Conflicting declaration.">x = "y"</error>)
+load("//:b.bzl", <error descr="'x' redeclared at top level.">x = "z"</error>)
+#@@ case duplicate load alias nad string should highlight same-kind file-local conflict
+#@@ main test.bzl
+load("//:a.bzl", <error descr="Conflicting declaration.">"x"</error>)
+load("//:b.bzl", <error descr="'x' redeclared at top level.">x = "z"</error>)
+#@@ case def then assignment should highlight same-kind global conflict
+#@@ main test.bzl
+def <error descr="Conflicting declaration.">x</error>():
+    pass
+<error descr="'x' redeclared at top level.">x = 1</error>
+#@@ case assignment then def should highlight same-kind global conflict
+#@@ main test.bzl
+<error descr="Conflicting declaration.">x = 1</error>
+def <error descr="'x' redeclared at top level.">x</error>():
+    pass
+#@@ case local variable reassignment should not be highlighted
+#@@ main test.bzl
+def func(v):
+    x = v + 1
+    x = 2
+#@@ case assignment inside function should not conflict with top-level global
+#@@ main test.bzl
+x = 1
+def func(v):
+    x = v + 1
+#@@ case build file should not be inspected
+#@@ main BUILD
+x = 1
+x = 2
+load("//:a.bzl", "x")
+#@@ case workspace file should not be inspected
+#@@ main WORKSPACE
+x = 1
+x = 2
+load("//:a.bzl", "x")
+#@@ case double duplicate should highlight original once
+#@@ main test.bzl
+<error descr="Conflicting declaration.">x = 1</error>
+<error descr="'x' redeclared at top level.">x = 2</error>
+<error descr="'x' redeclared at top level.">x = 3</error>
+#@@ case show conflicting declarations quick fix should be available for same-kind conflict
+#@@ main test.bzl
+<error descr="Conflicting declaration.">x = 1</error>
+<error descr="'x' redeclared at top level.">x = 2</error>
+#@@ case show conflicting declarations quick fix should be available for cross-kind conflict
+#@@ main test.bzl
+<error descr="Conflicting global declaration of 'x'.">x = 1</error>
+load("//:a.bzl", <error descr="Conflicting file-local declaration of 'x'.">"x"</error>)
+#@@ case navigate to conflicting declaration action should move caret to original declaration
+#@@ unsupported no checkHighlighting
+#@@ case navigate to conflicting declaration action should navigate to function name identifier
+#@@ unsupported no checkHighlighting
+#@@ case navigate to conflicting declaration action should navigate to string loaded symbol
+#@@ unsupported no checkHighlighting
+#@@ case navigate to conflicting declaration action should navigate to named loaded symbol
+#@@ unsupported no checkHighlighting
+#@@ case type declaration then assignment should highlight same-kind conflict
+#@@ main test.bzl
+<error descr="Conflicting declaration.">x: int</error>
+<error descr="'x' redeclared at top level.">x = 1</error>
+#@@ end

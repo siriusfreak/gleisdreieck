@@ -1,0 +1,73 @@
+# MODULE.bazel → Module, Bazel 9.3.0
+## statement position (43 items)
+abs	abs($0)	-	-
+all	all($0)	-> bool	-
+any	any($0)	-> bool	-
+archive_override	archive_override($0)	-	-
+bazel_dep	bazel_dep($0)	-	-
+bool	bool($0)	-> bool	-
+dict	dict($0)	-> dict	-
+dir	dir($0)	-> list	-
+enumerate	enumerate($0)	-> list	-
+fail	fail($0)	-	-
+flag_alias	flag_alias($0)	-	-
+float	float($0)	-> float	-
+getattr	getattr($0)	-	-
+git_override	git_override($0)	-	-
+hasattr	hasattr($0)	-> bool	-
+hash	hash($0)	-> int	-
+include	include($0)	-	-
+inject_repo	inject_repo($0)	-	-
+int	int($0)	-> int	-
+len	len($0)	-> int	-
+list	list($0)	-> list	-
+local_path_override	local_path_override($0)	-	-
+max	max($0)	-	-
+min	min($0)	-	-
+module	module($0)	-	-
+multiple_version_override	multiple_version_override($0)	-	-
+override_repo	override_repo($0)	-	-
+print	print($0)	-	-
+range	range($0)	-> sequence	-
+register_execution_platforms	register_execution_platforms($0)	-	-
+register_toolchains	register_toolchains($0)	-	-
+repr	repr($0)	-> string	-
+reversed	reversed($0)	-> list	-
+set	set($0)	-> set	-
+single_version_override	single_version_override($0)	-	-
+sorted	sorted($0)	-> list	-
+str	str($0)	-> string	-
+tuple	tuple($0)	-> tuple	-
+type	type($0)	-> string	-
+use_extension	use_extension($0)	-> module_extension_proxy	-
+use_repo	use_repo($0)	-	-
+use_repo_rule	use_repo_rule($0)	-> repo_rule_proxy	-
+zip	zip($0)	-> list	-
+## expression position (27 items)
+abs	abs($0)	-	-
+all	all($0)	-> bool	-
+any	any($0)	-> bool	-
+bool	bool($0)	-> bool	-
+dict	dict($0)	-> dict	-
+dir	dir($0)	-> list	-
+enumerate	enumerate($0)	-> list	-
+float	float($0)	-> float	-
+getattr	getattr($0)	-	-
+hasattr	hasattr($0)	-> bool	-
+hash	hash($0)	-> int	-
+int	int($0)	-> int	-
+len	len($0)	-> int	-
+list	list($0)	-> list	-
+max	max($0)	-	-
+min	min($0)	-	-
+range	range($0)	-> sequence	-
+repr	repr($0)	-> string	-
+reversed	reversed($0)	-> list	-
+set	set($0)	-> set	-
+sorted	sorted($0)	-> list	-
+str	str($0)	-> string	-
+tuple	tuple($0)	-> tuple	-
+type	type($0)	-> string	-
+use_extension	use_extension($0)	-> module_extension_proxy	-
+use_repo_rule	use_repo_rule($0)	-> repo_rule_proxy	-
+zip	zip($0)	-> list	-

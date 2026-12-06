@@ -1,0 +1,88 @@
+{
+  "bazel": "8.2.0",
+  "requests": [
+    {
+      "kind": "build",
+      "patterns": [
+        "//..."
+      ],
+      "title": "Build //..."
+    },
+    {
+      "args": [
+        "test",
+        "//tests:all_tests",
+        "--build_event_json_file=$DATA/bep-run-496499d8bf7aadb9.json",
+        "--test_output=all",
+        "--curses=no",
+        "--color=yes",
+        "--remote_download_regex=.*/test\\.log",
+        "--remote_download_regex=.*/test\\.xml",
+        "--remote_download_regex=.*/test\\.lcov"
+      ],
+      "kind": "command",
+      "title": "test //tests:all_tests"
+    },
+    {
+      "args": [
+        "test",
+        "//tests:flaky_test",
+        "--build_event_json_file=$DATA/bep-run-867e6c662061c8eb.json",
+        "--test_output=all",
+        "--curses=no",
+        "--color=yes",
+        "--remote_download_regex=.*/test\\.log",
+        "--remote_download_regex=.*/test\\.xml",
+        "--remote_download_regex=.*/test\\.lcov"
+      ],
+      "kind": "command",
+      "title": "test //tests:flaky_test"
+    },
+    {
+      "args": [
+        "test",
+        "//tests:pass_test",
+        "--build_event_json_file=$DATA/bep-run-65d2556b1f498391.json",
+        "--test_output=all",
+        "--curses=no",
+        "--color=yes",
+        "--remote_download_regex=.*/test\\.log",
+        "--remote_download_regex=.*/test\\.xml",
+        "--remote_download_regex=.*/test\\.lcov"
+      ],
+      "kind": "command",
+      "title": "test //tests:pass_test"
+    },
+    {
+      "args": [
+        "test",
+        "//tests:sharded_test",
+        "--build_event_json_file=$DATA/bep-run-1180ea3752903bd3.json",
+        "--test_output=all",
+        "--curses=no",
+        "--color=yes",
+        "--remote_download_regex=.*/test\\.log",
+        "--remote_download_regex=.*/test\\.xml",
+        "--remote_download_regex=.*/test\\.lcov"
+      ],
+      "kind": "command",
+      "title": "test //tests:sharded_test"
+    },
+    {
+      "args": [
+        "test",
+        "//tests:skipped_test",
+        "--build_event_json_file=$DATA/bep-run-d6427600c24b5ff0.json",
+        "--test_output=all",
+        "--curses=no",
+        "--color=yes",
+        "--remote_download_regex=.*/test\\.log",
+        "--remote_download_regex=.*/test\\.xml",
+        "--remote_download_regex=.*/test\\.lcov"
+      ],
+      "kind": "command",
+      "title": "test //tests:skipped_test"
+    }
+  ],
+  "workspace": "ws-minimal"
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bazel_target_info",
+  "description": "Kind, tags, sources, test/main class and BUILD location of one Bazel target.",
+  "type": "object",
+  "properties": {
+    "label": {
+      "type": "string",
+      "description": "The target label, e.g. \"//app:server\" (\"//app\" means \"//app:app\")."
+    }
+  },
+  "required": ["label"],
+  "additionalProperties": false
+}

@@ -1,0 +1,57 @@
+{
+  "argv": [
+    "build",
+    "--tool_tag=gleisdreieck:<V>",
+    "--nobuild",
+    "--curses=no",
+    "--color=no",
+    "--noprogress_in_terminal_title",
+    "--build_event_json_file=$DATA/bep-probe-<h>.json",
+    "--build_event_json_file_upload_mode=wait_for_upload_complete"
+  ],
+  "argv_prefix": [
+    "build",
+    "--tool_tag=",
+    "--nobuild",
+    "--curses=no",
+    "--color=no",
+    "--noprogress_in_terminal_title",
+    "--build_event_json_file=",
+    "--build_event_json_file_upload_mode=wait_for_upload_complete"
+  ],
+  "chunks": [
+    {
+      "after_ms": 862,
+      "stderr": "Computing main repo mapping: \n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 400,
+      "stderr": "WARNING: Usage: bazel build <options> <targets>.\nInvoke `bazel help build` for full description of usage and options.\nYour request is correct, but requested an empty set of targets. Nothing will be built.\nLoading: \n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 596,
+      "stderr": "Loading: 0 packages loaded\nAnalyzing: 0 targets (0 packages loaded, 0 targets configured)\nINFO: Analyzed 0 targets (0 packages loaded, 0 targets configured).\nINFO: Found 0 targets...\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 982,
+      "stderr": "INFO: Elapsed time: 2.475s, Critical Path: 0.00s\nINFO: 0 processes.\nINFO: Build completed successfully, 0 total actions\n\nINFO: Build Event Protocol files produced successfully.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 4,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 2844,
+  "exit": 0,
+  "writes": [
+    {
+      "file": "bep-03-build.json",
+      "from_arg": "--build_event_json_file"
+    }
+  ]
+}

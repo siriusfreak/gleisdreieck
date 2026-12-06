@@ -1,0 +1,16 @@
+TestOutputHeader { label: "//tests:fail_test", shard: None, run: Some((2, 2)) }
+TestOutputFooter
+TestOutputHeader { label: "//tests:fail_test", shard: None, run: Some((1, 2)) }
+TestOutputFooter
+TestOutputHeader { label: "//tests:flaky_test", shard: None, run: Some((2, 2)) }
+TestOutputFooter
+TestOutputHeader { label: "//tests:flaky_test", shard: None, run: Some((1, 2)) }
+TestOutputFooter
+Summary { label: "//tests:pass_test", status: Passed, cached: false, seconds: Some(0.4), failed_of: None }
+StatsOverRuns { label: None }
+Summary { label: "//tests:fail_test", status: Failed, cached: false, seconds: Some(0.4), failed_of: Some((2, 2)) }
+StatsOverRuns { label: None }
+Summary { label: "//tests:sharded_test", status: Passed, cached: false, seconds: Some(0.4), failed_of: None }
+StatsOverRuns { label: None }
+Summary { label: "//tests:flaky_test", status: Flaky, cached: false, seconds: Some(0.3), failed_of: Some((2, 4)) }
+StatsOverRuns { label: None }

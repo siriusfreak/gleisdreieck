@@ -1,0 +1,30 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m target //tests:timeout_test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //tests:timeout_test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //tests:timeout_test (0 packages loaded, 1 target configured).
+[32m[5 / 6][0m Testing //tests:timeout_test; 2s darwin-sandbox
+
+[31m[1mTIMEOUT: [0m//tests:timeout_test (Summary)
+      $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/timeout_test/test.log
+==================== Test output for //tests:timeout_test:
+case a ... ok
+sleeping 30s
+-- Test timed out at 2026-12-06 12:24:06 UTC --
+================================================================================
+[32mINFO: [0mFrom Testing //tests:timeout_test:
+[32mINFO: [0mFound 1 test target...
+Target //tests:timeout_test up-to-date:
+  bazel-bin/tests/timeout_test.sh
+[32mINFO: [0mElapsed time: 2.279s, Critical Path: 2.18s
+[32mINFO: [0m6 processes: 4 internal, 2 darwin-sandbox.
+[32mINFO: [0mBuild completed, 1 test FAILED, 6 total actions
+[32mINFO:[0m 
+//tests:timeout_test                                                    [0m[31m[1mTIMEOUT[0m in 2.1s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/timeout_test/test.log
+
+Executed 1 out of 1 test: [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

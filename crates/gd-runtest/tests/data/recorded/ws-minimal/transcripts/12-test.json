@@ -1,0 +1,47 @@
+{
+  "argv": [
+    "test",
+    "//tests:pass_test",
+    "//tests:fail_test",
+    "--build_event_json_file=$DATA/bep-test-custom.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:pass_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 310,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 2 targets (0 packages loaded, 2 targets configured).\n\u001b[31m\u001b[1mFAIL: \u001b[0m//tests:fail_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:fail_test:\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:pass_test:\n\u001b[32mINFO: \u001b[0mFound 2 test targets...\n\u001b[32mINFO: \u001b[0mElapsed time: 0.276s, Critical Path: 0.17s\n\u001b[32mINFO: \u001b[0m7 processes: 5 action cache hit, 3 internal, 4 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed, 1 test FAILED, 7 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //tests:fail_test:\ncase a ... ok\ncase b ... FAIL\nran shard 0 of 1 (total cases: 2)\n================================================================================\n==================== Test output for //tests:pass_test:\ncase a ... ok\ncase b ... ok\nran shard 0 of 1 (total cases: 2)\n================================================================================\n//tests:pass_test                                                        \u001b[0m\u001b[32mPASSED\u001b[0m in 0.1s\n//tests:fail_test                                                        \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.1s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/test.log\n\nExecuted 2 out of 2 tests: 1 test passes and \u001b[0m\u001b[31m\u001b[1m1 fails locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 312,
+  "exit": 3,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-custom.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/test.xml",
+      "file": "testlogs/custom/tests/fail_test/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.xml",
+      "file": "testlogs/custom/tests/pass_test/test.xml"
+    }
+  ]
+}

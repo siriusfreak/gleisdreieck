@@ -1,0 +1,61 @@
+2:7-2:32 -> tools/shared.bazelproject
+3:11-3:29 -> .user.bazelproject
+{
+  "targets": [
+    {
+      "value": "//app/...",
+      "excluded": false
+    },
+    {
+      "value": "@rules_kotlin//kotlin:all",
+      "excluded": false
+    }
+  ],
+  "directories": [
+    {
+      "value": ".",
+      "excluded": false
+    },
+    {
+      "value": "bazel-out",
+      "excluded": true
+    },
+    {
+      "value": "./docs/",
+      "excluded": false
+    }
+  ],
+  "derive_targets_from_directories": true,
+  "build_flags": [
+    "--keep_going",
+    "--define=ij=1",
+    "--dump_all",
+    "--definitely_unknown_flag",
+    "--also_unknown"
+  ],
+  "sync_flags": [
+    "--//my:setting=1"
+  ],
+  "debug_flags": [
+    "--run_under=valgrind"
+  ],
+  "bazel_binary": null,
+  "allow_manual_targets_sync": false,
+  "import_depth": 2,
+  "enabled_rules": [],
+  "aspects_attrs": null,
+  "drop_no_ide": false,
+  "shard_sync": false,
+  "target_shard_size": 1000,
+  "sharding_approach": "QueryAndShard",
+  "index": [],
+  "gazelle_target": null,
+  "import_run_configurations": [],
+  "run_config_run_with_bazel": null,
+  "test_sources": []
+}
+//app/...
+@rules_kotlin//kotlin:all
+//...
+//docs/...
+-//bazel-out/...

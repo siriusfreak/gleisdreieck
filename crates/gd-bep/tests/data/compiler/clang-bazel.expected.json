@@ -1,0 +1,26 @@
+[
+  {
+    "path": "/WS/ccerr/bad.cc",
+    "line": 5,
+    "column": 10,
+    "severity": "Error",
+    "message": "use of undeclared identifier 'y'\n    5 |   return y + x;\n      |          ^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/ccerr/bad.cc",
+    "line": 9,
+    "column": 3,
+    "severity": "Error",
+    "message": "no matching function for call to 'helper'\n    9 |   helper(\"str\");\n      |   ^~~~~~",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/ccerr/bad.cc",
+    "line": 3,
+    "column": 5,
+    "severity": "Info",
+    "message": "candidate function not viable: no known conversion from 'const char[4]' to 'int' for 1st argument\n    3 | int helper(int x) {\n      |     ^      ~~~~~",
+    "label": "//pkg:target"
+  }
+]

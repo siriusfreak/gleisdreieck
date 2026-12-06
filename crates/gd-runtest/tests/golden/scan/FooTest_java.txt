@@ -1,0 +1,11 @@
+# FooTest.java (Java)
+  8: TestClass { fqcn: "com.example.foo.FooTest" }    | public class FooTest {
+ 12: TestMethod { fqcn: "com.example.foo.FooTest", method: "testAdds" }    | public void testAdds() {
+ 20: TestMethod { fqcn: "com.example.foo.FooTest", method: "throwsOnBadInput" }    | public void throwsOnBadInput() throws Exception {
+ 24: TestMethod { fqcn: "com.example.foo.FooTest", method: "junit5Style" }    | @org.junit.jupiter.api.Test void junit5Style() {}
+ 28: TestMethod { fqcn: "com.example.foo.FooTest", method: "parameterized" }    | void parameterized(int x) {}
+ 33: TestClass { fqcn: "com.example.foo.FooTest$Inner" }    | class Inner {
+ 35: TestMethod { fqcn: "com.example.foo.FooTest$Inner", method: "innerTest" }    | void innerTest() {}
+ 37: TestClass { fqcn: "com.example.foo.FooTest$Inner$Deeper" }    | class Deeper {
+ 38: TestMethod { fqcn: "com.example.foo.FooTest$Inner$Deeper", method: "deep" }    | @RepeatedTest(3) void deep() {}
+ 46: Main    | public static void main(String[] args) {

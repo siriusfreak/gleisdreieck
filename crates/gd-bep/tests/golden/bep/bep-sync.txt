@@ -1,0 +1,110 @@
+Started build 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 7 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=94
+Other workspace
+Progress out=0 err=0
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+Progress out=0 err=129
+Configuration 0de042f7 darwin_arm64-fastbuild tool=false
+TargetConfigured //lib:words Some("filegroup") []
+TargetConfigured //:root_greeting Some("greeting") []
+TargetConfigured //lib:greetings_1 Some("greeting") []
+TargetConfigured //lib:greetings_0 Some("greeting") []
+TargetConfigured //:all_docs Some("filegroup") []
+TargetConfigured //lib:greetings Some("filegroup") []
+TargetCompleted //:root_greeting aspect=None success=true groups=[]
+TargetCompleted //lib:greetings_0 aspect=None success=true groups=[]
+TargetCompleted //lib:words aspect=None success=true groups=[]
+TargetCompleted //:all_docs aspect=None success=true groups=[]
+TargetCompleted //lib:greetings_1 aspect=None success=true groups=[]
+TargetCompleted //lib:greetings aspect=None success=true groups=[]
+Progress out=0 err=0
+TargetConfigured //lib:greetings_0 None []
+Progress out=0 err=0
+TargetConfigured //lib:greetings_1 None []
+Progress out=0 err=0
+TargetConfigured //lib:greetings None []
+Progress out=0 err=0
+TargetConfigured //:root_greeting None []
+Progress out=0 err=0
+TargetConfigured //:all_docs None []
+TargetCompleted //lib:greetings aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[]
+TargetCompleted //:root_greeting aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[]
+TargetCompleted //:all_docs aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[]
+TargetCompleted //lib:greetings_0 aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[]
+TargetCompleted //lib:greetings_1 aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[]
+Progress out=0 err=0
+TargetConfigured //lib:words None []
+TargetConfigured //tools:stamp Some("genrule") []
+TargetConfigured //lib:lib_greeting Some("greeting") []
+TargetConfigured //:upper Some("alias") []
+Progress out=0 err=0
+TargetConfigured //lib:upper Some("genrule") []
+TargetConfigured //tools:stamp None []
+TargetCompleted //tools:stamp aspect=None success=true groups=[]
+Progress out=0 err=0
+TargetConfigured //tests:pass_test Some("script_test") []
+Progress out=0 err=0
+TargetConfigured //:upper None []
+TargetConfigured //tests:sharded_test Some("script_test") []
+Progress out=0 err=0
+TargetConfigured //lib:upper None []
+TargetConfigured //tests:noide_test Some("script_test") ["no-ide"]
+Progress out=0 err=0
+Progress out=0 err=0
+TargetConfigured //tests:flaky_test Some("script_test") ["local"]
+TargetConfigured //lib:lib_greeting None []
+NamedSet 0 files=["lib/1586866677.words.intellij-info.txt"] sets=[]
+TargetCompleted //lib:lib_greeting aspect=None success=true groups=[]
+NamedSet 1 files=["tools/1872231567.stamp.intellij-info.txt"] sets=[]
+TargetCompleted //tools:stamp aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["1"], false)]
+TargetCompleted //lib:words aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["0"], false)]
+Progress out=0 err=0
+TargetConfigured //tests:pass_test None []
+Progress out=0 err=0
+TargetConfigured //tests:noide_test None []
+Progress out=0 err=0
+NamedSet 2 files=["lib/612038030.upper.intellij-info.txt", "tools/75280208.stamp.intellij-info.txt"] sets=[]
+TargetCompleted //:upper aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["2"], false)]
+Progress out=0 err=0
+TargetConfigured //tests:sharded_test None []
+TargetCompleted //tests:pass_test aspect=None success=true groups=[]
+TargetCompleted //:upper aspect=None success=true groups=[]
+TargetCompleted //lib:upper aspect=None success=true groups=[]
+Progress out=0 err=0
+NamedSet 3 files=["tests/148690694.sharded_test.intellij-info.txt"] sets=[]
+TargetCompleted //tests:sharded_test aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["3"], false)]
+Progress out=0 err=0
+NamedSet 4 files=["tests/1493207031.noide_test.intellij-info.txt"] sets=[]
+TargetCompleted //tests:noide_test aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["4"], false)]
+TargetCompleted //lib:lib_greeting aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["2"], false)]
+TargetCompleted //tests:flaky_test aspect=None success=true groups=[]
+Progress out=0 err=0
+NamedSet 5 files=["tests/1464792058.pass_test.intellij-info.txt"] sets=["2"]
+TargetCompleted //tests:pass_test aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["5"], false)]
+TargetCompleted //tests:sharded_test aspect=None success=true groups=[]
+TargetCompleted //lib:upper aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["2"], false)]
+TargetCompleted //tests:noide_test aspect=None success=true groups=[]
+Progress out=0 err=0
+TargetConfigured //tests:flaky_test None []
+Progress out=0 err=71
+NamedSet 6 files=["tests/581045761.flaky_test.intellij-info.txt"] sets=[]
+TargetCompleted //tests:flaky_test aspect=Some("//.bazelbsp/config:aspect.bzl%intellij_aspect") success=true groups=[("intellij-info", ["6"], false)]
+Progress out=0 err=26
+Other convenienceSymlinksIdentified
+Finished 0 SUCCESS
+Progress out=0 err=139
+Other buildToolLogs
+Other buildMetrics
+--- model
+exit: Some((0, "SUCCESS"))
+roots: ["//:all_docs", "//:root_greeting", "//:upper", "//lib:greetings", "//lib:greetings_0", "//lib:greetings_1", "//lib:lib_greeting", "//lib:upper", "//lib:words", "//tests:flaky_test", "//tests:noide_test", "//tests:pass_test", "//tests:sharded_test", "//tools:stamp"]
+intellij-info: ["/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tools/1872231567.stamp.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/lib/1586866677.words.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/lib/612038030.upper.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/tools/75280208.stamp.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/148690694.sharded_test.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/1493207031.noide_test.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/1464792058.pass_test.intellij-info.txt", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/581045761.flaky_test.intellij-info.txt"]
+default: []

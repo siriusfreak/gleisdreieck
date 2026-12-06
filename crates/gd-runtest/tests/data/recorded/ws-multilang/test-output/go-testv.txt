@@ -1,0 +1,55 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[35mWARNING: [0mBuild option --test_env has changed, discarding analysis cache (this can be expensive, see https://bazel.build/advanced/performance/iteration-speed).
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 2 targets (0 packages loaded, 6133 targets configured).
+[31m[1mFAIL: [0m//go:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.log)
+==================== Test output for //go:test:
+=== RUN   TestAdd
+=== RUN   TestAdd/small
+--- PASS: TestAdd/small (0.00s)
+=== NAME  TestAdd
+=== RUN   TestAdd/big_one
+--- PASS: TestAdd/big_one (0.00s)
+=== NAME  TestAdd
+--- PASS: TestAdd (0.00s)
+=== NAME  
+=== RUN   TestOther
+    lib_test.go:19: log from TestOther
+--- PASS: TestOther (0.00s)
+=== NAME  
+PASS
+================================================================================
+==================== Test output for //go:failing_test:
+=== RUN   TestFailing
+=== RUN   TestFailing/small
+--- PASS: TestFailing/small (0.00s)
+=== NAME  TestFailing
+=== RUN   TestFailing/big_one
+    failing_test.go:9: deliberate failure
+--- FAIL: TestFailing/big_one (0.00s)
+=== NAME  TestFailing
+--- FAIL: TestFailing (0.00s)
+=== NAME  
+=== RUN   TestPassing
+--- PASS: TestPassing (0.00s)
+=== NAME  
+FAIL
+================================================================================
+[32mINFO: [0mFrom Testing //go:test:
+[32mINFO: [0mFrom Testing //go:failing_test:
+[32mINFO: [0mFound 2 test targets...
+[32mINFO: [0mElapsed time: 0.416s, Critical Path: 0.10s
+[32mINFO: [0m3 processes: 24 action cache hit, 1 internal, 2 darwin-sandbox.
+[32mINFO: [0mBuild completed, 1 test FAILED, 3 total actions
+[32mINFO:[0m 
+//go:test                                                                [0m[32mPASSED[0m in 0.1s
+//go:failing_test                                                        [0m[31m[1mFAILED[0m in 0.1s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.log
+
+Executed 2 out of 2 tests: 1 test passes and [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

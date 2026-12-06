@@ -1,0 +1,39 @@
+# Sample project view exercising every WP5 feature.
+import tools/shared.bazelproject
+try_import .user.bazelproject
+
+directories:
+  .
+  -bazel-out
+  ./docs/
+
+derive_targets_from_directories: true
+
+targets:
+  //app/...
+  -//app/experimental/...   # trailing text is part of the item
+  @rules_kotlin//kotlin:all
+  //...:invalid
+
+build_flags:
+  --keep_going
+  --define=ij=1
+  --dump_all
+  --definitely_unknown_flag
+  # suppress: unknown_flag
+  --also_unknown
+
+sync_flags: --//my:setting=1
+
+shard_sync: maybe
+sharding_approach: Query_And_Shard
+import_depth: 2
+target_shard_size: 1000
+
+python_debug_flags:
+  --run_under=valgrind
+
+# suppress: unsupported_section
+workspace_type: java
+java_language_level: 21
+  stray indented line

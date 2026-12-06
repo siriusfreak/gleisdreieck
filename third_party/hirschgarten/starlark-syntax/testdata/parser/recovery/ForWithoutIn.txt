@@ -1,0 +1,16 @@
+FILE
+  StarlarkForStatement(FOR_STATEMENT)
+    PsiElement(for)('for')
+    PsiWhiteSpace(' ')
+    StarlarkReferenceExpression(REFERENCE_EXPRESSION)('x')
+      PsiElement(identifier)('x')
+    PsiErrorElement:',' or in expected, got 'y'
+      <empty list>
+    PsiWhiteSpace(' ')
+    StarlarkReferenceExpression(REFERENCE_EXPRESSION)
+      PsiElement(identifier)('y')
+    PsiElement(:)(':')
+    PsiWhiteSpace('\n    ')
+    StarlarkStatementList(STATEMENT_LIST)
+      StarlarkPassStatement(PASS_STATEMENT)
+        PsiElement(pass)('pass')

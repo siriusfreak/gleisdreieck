@@ -1,0 +1,15 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Quick sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: reading bazel info","tooltip":"Quick sync\n$ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics"}}
+{"Output":{"channel":"Bazel","text":"Starting local Bazel server (8.2.0) and connecting to it...\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: querying targets","tooltip":"Quick sync\n$ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs"}}
+{"Output":{"channel":"Bazel","text":"ERROR: Skipping '//nope/...': no targets found beneath 'nope'\nWARNING: --keep_going specified\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 3 (QueryPartial) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync: 1 targets\n"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[{"path":"$WORKSPACE/.bazelproject","diags":[{"path":"$WORKSPACE/.bazelproject","line":5,"column":1,"severity":"Warning","message":"Section 'bogus_section' is not supported and will be ignored","label":null},{"path":"$WORKSPACE/.bazelproject","line":3,"column":3,"severity":"Warning","message":"Skipping '//nope/...': no targets found beneath 'nope' (fix this project-view entry)","label":null}]}],"replace":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: not synced","tooltip":"This Bazel project has not been synced yet"}}
+{"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"QuickSync","ok":true}}

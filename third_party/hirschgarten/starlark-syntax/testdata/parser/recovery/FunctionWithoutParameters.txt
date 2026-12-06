@@ -1,0 +1,10 @@
+FILE
+  StarlarkFunctionDeclaration(FUNCTION_DECLARATION)('f')
+    PsiElement(def)('def')
+    PsiWhiteSpace(' ')
+    PsiElement(identifier)('f')
+    PsiErrorElement:'(' expected
+      <empty list>
+    StarlarkStatementList(STATEMENT_LIST)
+      PsiErrorElement:Indent expected
+        <empty list>

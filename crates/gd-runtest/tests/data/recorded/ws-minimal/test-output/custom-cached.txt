@@ -1,0 +1,33 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 2 targets (0 packages loaded, 2 targets configured).
+[31m[1mFAIL: [0m//tests:fail_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/test.log)
+==================== Test output for //tests:fail_test:
+case a ... ok
+case b ... FAIL
+ran shard 0 of 1 (total cases: 2)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:fail_test:
+[32mINFO: [0mFound 2 test targets...
+[32mINFO: [0mElapsed time: 0.186s, Critical Path: 0.09s
+[32mINFO: [0m2 processes: 11 action cache hit, 2 darwin-sandbox.
+[32mINFO: [0mBuild completed, 1 test FAILED, 2 total actions
+[32mINFO:[0m 
+[0m[32mPASSED: [0m//tests:pass_test (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.log)
+[0m[32mINFO: [0mFrom Testing //tests:pass_test
+==================== Test output for //tests:pass_test:
+case a ... ok
+case b ... ok
+ran shard 0 of 1 (total cases: 2)
+================================================================================
+//tests:pass_test                                               [0m[32m(cached) PASSED[0m in 0.1s
+//tests:fail_test                                                        [0m[31m[1mFAILED[0m in 0.1s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/test.log
+
+Executed 1 out of 2 tests: 1 test passes and [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

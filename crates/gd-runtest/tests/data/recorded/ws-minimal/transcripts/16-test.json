@@ -1,0 +1,39 @@
+{
+  "argv": [
+    "test",
+    "//tests:skipped_test",
+    "--build_event_json_file=$DATA/bep-test-custom-skipped.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--skip_incompatible_explicit_targets",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:skipped_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 112,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:skipped_test (0 packages loaded, 0 targets configured).\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:skipped_test was skipped\n\u001b[32mINFO: \u001b[0mElapsed time: 0.085s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 internal.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 1 total action\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "//tests:skipped_test                                                    \u001b[0m\u001b[35mSKIPPED\u001b[0m\n\nExecuted 0 out of 1 test: \u001b[0m\u001b[35m1 was skipped\u001b[0m.\n"
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 114,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-custom-skipped.json"
+    }
+  ]
+}

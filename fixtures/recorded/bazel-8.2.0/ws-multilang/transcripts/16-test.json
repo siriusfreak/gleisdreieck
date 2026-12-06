@@ -1,0 +1,47 @@
+{
+  "argv": [
+    "test",
+    "//go:test",
+    "//go:failing_test",
+    "--build_event_json_file=$DATA/bep-test-go.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//go:test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 479,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 2 targets (0 packages loaded, 1348 targets configured).\n\u001b[31m\u001b[1mFAIL: \u001b[0m//go:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //go:test:\n\u001b[32mINFO: \u001b[0mFrom Testing //go:failing_test:\n\u001b[32mINFO: \u001b[0mFound 2 test targets...\n\u001b[32mINFO: \u001b[0mElapsed time: 0.415s, Critical Path: 0.18s\n\u001b[32mINFO: \u001b[0m3 processes: 24 action cache hit, 1 internal, 2 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed, 1 test FAILED, 3 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //go:test:\nPASS\n================================================================================\n==================== Test output for //go:failing_test:\n--- FAIL: TestFailing (0.00s)\n    --- FAIL: TestFailing/big_one (0.00s)\n        failing_test.go:9: deliberate failure\nFAIL\n================================================================================\n//go:test                                                                \u001b[0m\u001b[32mPASSED\u001b[0m in 0.2s\n//go:failing_test                                                        \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.2s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.log\n\nExecuted 2 out of 2 tests: 1 test passes and \u001b[0m\u001b[31m\u001b[1m1 fails locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 482,
+  "exit": 3,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-go.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.xml",
+      "file": "testlogs/go/go/failing_test/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/test/test.xml",
+      "file": "testlogs/go/go/test/test.xml"
+    }
+  ]
+}

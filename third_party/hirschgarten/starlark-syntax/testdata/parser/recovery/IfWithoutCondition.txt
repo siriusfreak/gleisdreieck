@@ -1,0 +1,11 @@
+FILE
+  StarlarkIfStatement(IF_STATEMENT)
+    PsiElement(if)('if')
+    PsiErrorElement:<expression> expected, got ':'
+      <empty list>
+    PsiWhiteSpace(' ')
+    PsiElement(:)(':')
+    PsiWhiteSpace('\n    ')
+    StarlarkStatementList(STATEMENT_LIST)
+      StarlarkPassStatement(PASS_STATEMENT)
+        PsiElement(pass)('pass')

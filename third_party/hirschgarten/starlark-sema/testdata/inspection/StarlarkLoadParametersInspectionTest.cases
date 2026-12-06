@@ -1,0 +1,25 @@
+#@@ case loads without any parameters should be highlighted
+#@@ main example.bzl
+<error descr="Load statement should specify a filename and at least one symbol to load.">load()</error>
+#@@ case loads that are missing load symbols should be highlighted
+#@@ main example.bzl
+<error descr="Load statement should specify at least one symbol to load.">load("//pkg:file.bzl")</error>
+#@@ case duplicate local name in load should be highlighted
+#@@ main example.bzl
+load("//pkg:file.bzl", "foo", <error descr="Load statement should not define the same name more than once.">foo</error> = "bar")
+#@@ case duplicate loaded name without alias should be highlighted
+#@@ main example.bzl
+load("//pkg:file.bzl", "foo", <error descr="Load statement should not define the same name more than once.">"foo"</error>)
+#@@ case duplicate alias name in load should be highlighted
+#@@ main example.bzl
+load("//pkg:file.bzl", foo = "bar", <error descr="Load statement should not define the same name more than once.">foo</error> = "baz")
+#@@ case same loaded symbol with different aliases should not be highlighted
+#@@ main example.bzl
+load("//pkg:file.bzl", first = "foo", second = "foo")
+#@@ case duplicate loaded symbol with new alias should not be highlighted
+#@@ main example.bzl
+load("//pkg:file.bzl", "foo", bar = "foo")
+#@@ case unique loaded names should not be highlighted
+#@@ main example.bzl
+load("//pkg:file.bzl", "foo", bar = "baz")
+#@@ end

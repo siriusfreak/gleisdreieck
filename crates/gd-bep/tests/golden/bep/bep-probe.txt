@@ -1,0 +1,22 @@
+Started build 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 6 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=272
+Other workspace
+Progress out=0 err=0
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+Finished 0 SUCCESS
+Progress out=0 err=277
+Other buildToolLogs
+Other buildMetrics
+--- model
+exit: Some((0, "SUCCESS"))
+roots: []
+intellij-info: []
+default: []

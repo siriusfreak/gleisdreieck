@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-cpp-test-sharded.sh",
+    "--curses=no",
+    "--color=no",
+    "//cpp:test"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 164,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //cpp:test (0 packages loaded, 0 targets configured)\nAnalyzing: target //cpp:test (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //cpp:test (0 packages loaded, 4 targets configured).\nINFO: Found 1 target...\nTarget //cpp:test up-to-date:\n  bazel-bin/cpp/test\nINFO: Elapsed time: 0.133s, Critical Path: 0.00s\nINFO: 1 process: 7 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\nERROR: 'run' only works with tests with one shard ('--test_sharding_strategy=disabled' is okay) and without --runs_per_test\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 39,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 203,
+  "exit": 2,
+  "writes": []
+}

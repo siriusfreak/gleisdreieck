@@ -1,0 +1,38 @@
+## @@my_git_repo:
+# <builtin>
+git_repository(
+  name = "my_git_repo",
+  remote = "https://example.com/repo.git",
+  commit = "0123456789abcdef",
+)
+# Rule my_git_repo instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+# Rule git_repository defined at (most recent call last):
+#   $OUTPUT_BASE/external/bazel_tools/tools/build_defs/repo/git.bzl:181:33 in <toplevel>
+
+## proto_dep@27.1:
+# <builtin>
+http_archive(
+  name = "proto_dep+",
+  url = "https://example.com/mirror/v27.1.zip",
+  urls = [
+    "https://github.com/protocolbuffers/protobuf/releases/download/v27.1/protobuf-27.1.zip",
+    "https://mirror.example.com/protobuf-27.1.zip",
+  ],
+  integrity = "sha256-abc=",
+  strip_prefix = "protobuf-27.1",
+  remote_patches = {"https://example.com/p[1].patch": "sha256-x="},
+)
+# Rule proto_dep+ instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+
+## @@vendored:
+# <builtin>
+new_local_repository(
+  name = "vendored",
+  path = "/opt/vendored \"libs\"",
+  build_file = "@@//:vendored.BUILD",
+)
+
+## @@broken:
+ERROR: something went wrong while printing this repository

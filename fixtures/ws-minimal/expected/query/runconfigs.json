@@ -1,0 +1,121 @@
+[
+  {
+    "args": [],
+    "id": "bz-adhoc-test",
+    "name": "Bazel test (plugin)",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [],
+    "id": "bz-adhoc-run",
+    "name": "Bazel run (plugin)",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [],
+    "id": "bz-adhoc-build",
+    "name": "Bazel build (plugin)",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "test",
+      "//tests:all_tests",
+      "--build_event_json_file=$DATA/bep-run-496499d8bf7aadb9.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-509f7c80cf5df9b3",
+    "name": "test //tests:all_tests",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//tests:flaky_test",
+      "--build_event_json_file=$DATA/bep-run-867e6c662061c8eb.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-6cada38e25e1f130",
+    "name": "test //tests:flaky_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//tests:pass_test",
+      "--build_event_json_file=$DATA/bep-run-65d2556b1f498391.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-99522413345a70c0",
+    "name": "test //tests:pass_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//tests:sharded_test",
+      "--build_event_json_file=$DATA/bep-run-1180ea3752903bd3.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-8510b0c6a75e846c",
+    "name": "test //tests:sharded_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//tests:skipped_test",
+      "--build_event_json_file=$DATA/bep-run-d6427600c24b5ff0.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-a384bae225b454eb",
+    "name": "test //tests:skipped_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "run",
+      "//tools:hello",
+      "--build_event_json_file=$DATA/bep-run-31ec5337939f4e51.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-c7c7542073438138",
+    "name": "run //tools:hello",
+    "plugin_tests": false,
+    "test": false
+  }
+]

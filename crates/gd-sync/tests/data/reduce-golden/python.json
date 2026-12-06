@@ -1,0 +1,252 @@
+[
+  {
+    "label": "//python:binary",
+    "kind": "py_binary",
+    "build_file": "python/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [
+      {
+        "Workspace": "python/bin.py"
+      }
+    ],
+    "jvm": null,
+    "python": {
+      "imports": [],
+      "main_file": "python/bin.py",
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3"
+    },
+    "go": null,
+    "executable": true,
+    "external": false,
+    "generator_name": "binary"
+  },
+  {
+    "label": "//python:test",
+    "kind": "py_test",
+    "build_file": "python/BUILD",
+    "tags": [],
+    "testonly": true,
+    "deps": [
+      {
+        "label": "//python:library",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "python/test.py"
+      }
+    ],
+    "jvm": null,
+    "python": {
+      "imports": [],
+      "main_file": "python/test.py",
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3"
+    },
+    "go": null,
+    "executable": true,
+    "external": false,
+    "generator_name": "test"
+  },
+  {
+    "label": "//python:library",
+    "kind": "py_library",
+    "build_file": "python/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [
+      {
+        "Workspace": "python/lib.py"
+      }
+    ],
+    "jvm": null,
+    "python": {
+      "imports": [],
+      "main_file": null,
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3"
+    },
+    "go": null,
+    "executable": false,
+    "external": false,
+    "generator_name": "library"
+  },
+  {
+    "label": "//python/main:main",
+    "kind": "py_binary",
+    "build_file": "python/main/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//python/libs/my_lib2:my_lib2",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_python++pip+pip_312_packaging//:pkg",
+        "kind": "Compile"
+      },
+      {
+        "label": "//python/generated:generated_directory_lib",
+        "kind": "Compile"
+      },
+      {
+        "label": "//python/generated:generated_files_lib",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "python/main/main.py"
+      }
+    ],
+    "jvm": null,
+    "python": {
+      "imports": [],
+      "main_file": "python/main/main.py",
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3"
+    },
+    "go": null,
+    "executable": true,
+    "external": false,
+    "generator_name": "main"
+  },
+  {
+    "label": "//python/libs/my_lib2:my_lib2",
+    "kind": "py_library",
+    "build_file": "python/libs/my_lib2/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//python/libs/my_lib:my_lib",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "python/libs/my_lib2/__init__.py"
+      },
+      {
+        "Workspace": "python/libs/my_lib2/util.py"
+      }
+    ],
+    "jvm": null,
+    "python": {
+      "imports": [
+        "../"
+      ],
+      "main_file": null,
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3"
+    },
+    "go": null,
+    "executable": false,
+    "external": false,
+    "generator_name": "my_lib2"
+  },
+  {
+    "label": "//python/generated:generated_files_lib",
+    "kind": "test_codegen_files_py",
+    "build_file": "python/generated/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": null,
+    "python": {
+      "imports": [
+        "infrastructure"
+      ],
+      "main_file": null,
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3",
+      "generated_sources": [
+        "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/generated/infrastructure/urban/cities.py",
+        "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/generated/infrastructure/__init__.py",
+        "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/generated/infrastructure/urban/__init__.py"
+      ]
+    },
+    "go": null,
+    "executable": false,
+    "external": false
+  },
+  {
+    "label": "//python/generated:generated_directory_lib",
+    "kind": "test_codegen_directory_py",
+    "build_file": "python/generated/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": null,
+    "python": {
+      "imports": [
+        "materials"
+      ],
+      "main_file": null,
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3",
+      "generated_sources": [
+        "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/generated/materials"
+      ]
+    },
+    "go": null,
+    "executable": false,
+    "external": false
+  },
+  {
+    "label": "@@rules_python++pip+pip_312_iniconfig//:pkg",
+    "kind": "py_library",
+    "build_file": "/ob/external/rules_python++pip+pip_312_iniconfig/BUILD",
+    "tags": [
+      "pypi_name=iniconfig",
+      "pypi_version=2.1.0"
+    ],
+    "testonly": false,
+    "deps": [],
+    "srcs": [
+      {
+        "External": {
+          "repo": "rules_python++pip+pip_312_iniconfig",
+          "abs": "/ob/external/rules_python++pip+pip_312_iniconfig/site-packages/__init__.py"
+        }
+      },
+      {
+        "External": {
+          "repo": "rules_python++pip+pip_312_iniconfig",
+          "abs": "/ob/external/rules_python++pip+pip_312_iniconfig/site-packages/iniconfig/__init__.py"
+        }
+      },
+      {
+        "External": {
+          "repo": "rules_python++pip+pip_312_iniconfig",
+          "abs": "/ob/external/rules_python++pip+pip_312_iniconfig/site-packages/iniconfig/_parse.py"
+        }
+      },
+      {
+        "External": {
+          "repo": "rules_python++pip+pip_312_iniconfig",
+          "abs": "/ob/external/rules_python++pip+pip_312_iniconfig/site-packages/iniconfig/_version.py"
+        }
+      },
+      {
+        "External": {
+          "repo": "rules_python++pip+pip_312_iniconfig",
+          "abs": "/ob/external/rules_python++pip+pip_312_iniconfig/site-packages/iniconfig/exceptions.py"
+        }
+      }
+    ],
+    "jvm": null,
+    "python": {
+      "imports": [
+        "site-packages"
+      ],
+      "main_file": null,
+      "interpreter": "/ob/external/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3"
+    },
+    "go": null,
+    "executable": false,
+    "external": true,
+    "generator_name": "iniconfig-2.1.0-py3-none-any.whl"
+  }
+]

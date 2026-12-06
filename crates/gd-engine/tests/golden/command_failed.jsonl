@@ -1,0 +1,8 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Build //lib:upper"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel build --build_event_json_file=$DATA/bep.json //lib:upper\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Build //lib:upper\n$ bazel build --build_event_json_file=$DATA/bep.json //lib:upper"}}
+{"Output":{"channel":"Bazel","text":"ERROR: $WORKSPACE/lib/BUILD.bazel:3:8: Executing genrule //lib:upper failed\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 1 (BuildError) after <T>\n"}}
+{"Notify":{"root":"$WORKSPACE","level":"Error","title":"Build //lib:upper failed","body":"Bazel ended with exit 1 (BuildError); see the \"Bazel\" output.","actions":[{"label":"Show log","command":"show-log","arg":null}]}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: not synced","tooltip":"This Bazel project has not been synced yet"}}
+{"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"Command","ok":false}}

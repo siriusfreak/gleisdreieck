@@ -1,3 +1,5 @@
+load("//:defs.bzl", "script_binary")
+
 package(default_visibility = ["//visibility:public"])
 
 genrule(
@@ -5,4 +7,11 @@ genrule(
     outs = ["stamp.sh"],
     cmd = "printf '#!/bin/sh\\necho stamp\\n' > $@",
     executable = True,
+)
+
+# Executable custom rule (run configurations, `bazel run --script_path` samples).
+script_binary(
+    name = "hello",
+    data = ["//lib:words.txt"],
+    message = "hello from //tools:hello",
 )

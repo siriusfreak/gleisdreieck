@@ -1,0 +1,6 @@
+# .bazelversion (bazelisk's `[fork/]version` on the first line) — docs/DESIGN.md §3.10, verified snippet of
+# docs/research/verify-starlark-plumbing.md §1.3.
+id = "bazelversion"
+name = "Bazel Version"
+extensions = ["bazelversion"]
+filenames = [".bazelversion"]

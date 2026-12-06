@@ -1,0 +1,6 @@
+{"canonicalName":"sub+","repoRuleName":"local_repository","repoRuleBzlLabel":"@@bazel_tools//tools/build_defs/repo:local.bzl","moduleKey":"sub@_","attribute":[{"name":"path","type":"STRING","stringValue":"modules/sub","explicitlySpecified":true,"nodep":false}]}
+
+{"canonicalName":"nopath+","repoRuleName":"local_repository","attribute":[]}
+not json
+{"repoRuleName":"http_archive","attribute":[]}
+{"canonicalName":"mirror+","repoRuleName":"http_archive","attribute":[{"name":"url","type":"STRING","stringValue":"https://example.com/single.zip"},{"name":"urls","type":"STRING_LIST","explicitlySpecified":false},{"name":"strip_prefix","type":"STRING","stringValue":"single-1.0"}]}

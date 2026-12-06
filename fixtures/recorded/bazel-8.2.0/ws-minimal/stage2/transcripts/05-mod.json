@@ -1,0 +1,42 @@
+{
+  "argv": [
+    "mod",
+    "graph",
+    "--output=json"
+  ],
+  "argv_prefix": [
+    "mod",
+    "graph",
+    "--output=json"
+  ],
+  "chunks": [
+    {
+      "after_ms": 472,
+      "stderr": " no actions running\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1000,
+      "stderr": " no actions running\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1006,
+      "stderr": " no actions running\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1381,
+      "stderr": "",
+      "stdout": "{\n  \"key\": \"<root>\",\n  \"name\": \"ws_minimal\",\n  \"version\": \"0.0.0\",\n  \"apparentName\": \"ws_minimal\",\n  \"dependencies\": [],\n  \"indirectDependencies\": [],\n  \"cycles\": [],\n  \"root\": true\n}\n"
+    },
+    {
+      "after_ms": 77,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 3936,
+  "exit": 0,
+  "writes": []
+}

@@ -1,0 +1,36 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m target //tests:flaky_test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //tests:flaky_test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //tests:flaky_test (0 packages loaded, 1 target configured).
+[31m[1mFAIL: [0m//tests:flaky_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log)
+
+[35mFLAKY: [0m//tests:flaky_test (Summary)
+      $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log
+[32mINFO: [0mFrom Testing //tests:flaky_test:
+==================== Test output for //tests:flaky_test:
+case a ... ok
+flaky: first attempt fails
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+==================== Test output for //tests:flaky_test:
+case a ... ok
+flaky: second attempt passes
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+[32mINFO: [0mFound 1 test target...
+Target //tests:flaky_test up-to-date:
+  bazel-bin/tests/flaky_test.sh
+[32mINFO: [0mElapsed time: 0.325s, Critical Path: 0.22s
+[32mINFO: [0m2 processes: 5 action cache hit, 4 local.
+[32mINFO: [0mBuild completed successfully, 2 total actions
+[32mINFO:[0m 
+//tests:flaky_test                                                        [0m[35mFLAKY[0m, failed in 1 out of 2 in 0.1s
+  Stats over 2 runs: max = 0.1s, min = 0.0s, avg = 0.1s, dev = 0.0s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log
+
+Executed 1 out of 1 test: 1 test passes.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

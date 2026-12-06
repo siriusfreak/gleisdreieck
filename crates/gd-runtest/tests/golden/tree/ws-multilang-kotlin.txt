@@ -1,0 +1,4 @@
+S //kotlin:test — FAILED: FAILED in 0.3s @/ws/kotlin/BUILD.bazel:0   [T://kotlin:test]
+  S com.example.kotlin.LibTest — -   [S://kotlin:test:com.example.kotlin.LibTest]
+    C fails on purpose — FAILED: deliberate failure expected:<Hello, [you]> but was:<Hello, [me]> [expected "Hello, [you]", actual "Hello, [me]"] (+1 output)   [C://kotlin:test:com.example.kotlin.LibTest:fails on purpose]
+    C greets by name — PASSED 0ms   [C://kotlin:test:com.example.kotlin.LibTest:greets by name]

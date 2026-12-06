@@ -2,6 +2,8 @@ load("//:defs.bzl", "greeting", "greeting_set")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["words.txt"])
+
 genrule(
     name = "upper",
     srcs = ["words.txt"],

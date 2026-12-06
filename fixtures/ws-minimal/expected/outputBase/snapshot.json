@@ -1,0 +1,194 @@
+[
+  {
+    "header": {
+      "bazel": {
+        "bazel_bin": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin",
+        "bazel_testlogs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs",
+        "execution_root": "$EXEC_ROOT",
+        "output_base": "$OUTPUT_BASE",
+        "output_path": "$EXEC_ROOT/bazel-out",
+        "release": {
+          "major": 8,
+          "minor": 2,
+          "patch": 0,
+          "pre": null
+        },
+        "semantics": {
+          "autoload_externally": null,
+          "disable_autoloads_in_main_repo": null,
+          "disallow_empty_glob": null,
+          "enable_bzlmod": null,
+          "enable_workspace": null,
+          "raw": "StarlarkSemantics{internal_bazel_only_utf_8_byte_strings=true}",
+          "type_syntax": null,
+          "types_allowed_paths": null
+        },
+        "workspace": "$WORKSPACE"
+      },
+      "created_ms": 0,
+      "model": {
+        "excluded_dirs": [],
+        "go": null,
+        "java": null,
+        "python": null,
+        "warnings": []
+      },
+      "outcome": "Complete",
+      "repo_mapping": {
+        "apparent_to_canonical": {
+          "": "",
+          "bazel_tools": "bazel_tools",
+          "local_config_platform": "local_config_platform",
+          "ws_minimal": ""
+        },
+        "canonical_to_path": {
+          "": "$WORKSPACE",
+          "bazel_tools": "$OUTPUT_BASE/external/bazel_tools",
+          "local_config_platform": "$OUTPUT_BASE/external/local_config_platform"
+        },
+        "local_repos": [],
+        "mode": "Bzlmod"
+      },
+      "roots": [
+        "//lib:upper",
+        "//lib:words",
+        "//tests:flaky_test",
+        "//tests:pass_test",
+        "//tests:sharded_test",
+        "//tools:hello",
+        "//tools:stamp"
+      ],
+      "rule_sets": [
+        "Java",
+        "Python"
+      ],
+      "scope": {
+        "Full": {
+          "build": false
+        }
+      },
+      "summary_count": 7,
+      "version": 2
+    },
+    "kind": "header"
+  },
+  {
+    "items": [
+      {
+        "build_file": "lib/BUILD",
+        "deps": [
+          {
+            "kind": "Other",
+            "label": "//tools:stamp"
+          }
+        ],
+        "executable": false,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "genrule",
+        "label": "//lib:upper",
+        "python": null,
+        "srcs": [
+          {
+            "Workspace": "lib/words.txt"
+          }
+        ],
+        "tags": [],
+        "testonly": false
+      },
+      {
+        "build_file": "lib/BUILD",
+        "deps": [],
+        "executable": true,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "filegroup",
+        "label": "//lib:words",
+        "python": null,
+        "srcs": [
+          {
+            "Workspace": "lib/words.txt"
+          }
+        ],
+        "tags": [],
+        "testonly": false
+      },
+      {
+        "build_file": "tests/BUILD",
+        "deps": [],
+        "executable": true,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "script_test",
+        "label": "//tests:flaky_test",
+        "python": null,
+        "srcs": [],
+        "tags": [
+          "local"
+        ],
+        "testonly": true
+      },
+      {
+        "build_file": "tests/BUILD",
+        "deps": [],
+        "executable": true,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "script_test",
+        "label": "//tests:pass_test",
+        "python": null,
+        "srcs": [],
+        "tags": [],
+        "testonly": true
+      },
+      {
+        "build_file": "tests/BUILD",
+        "deps": [],
+        "executable": true,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "script_test",
+        "label": "//tests:sharded_test",
+        "python": null,
+        "srcs": [],
+        "tags": [],
+        "testonly": true
+      },
+      {
+        "build_file": "tools/BUILD",
+        "deps": [],
+        "executable": true,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "script_binary",
+        "label": "//tools:hello",
+        "python": null,
+        "srcs": [],
+        "tags": [],
+        "testonly": false
+      },
+      {
+        "build_file": "tools/BUILD",
+        "deps": [],
+        "executable": true,
+        "external": false,
+        "go": null,
+        "jvm": null,
+        "kind": "genrule",
+        "label": "//tools:stamp",
+        "python": null,
+        "srcs": [],
+        "tags": [],
+        "testonly": false
+      }
+    ],
+    "kind": "summaries",
+    "start": 0
+  }
+]

@@ -1,0 +1,28 @@
+#@@ case load statement in module file should be highlighted
+#@@ main MODULE.bazel
+<error descr="Load statements are not allowed in MODULE.bazel files.">load("foo", "bar")</error>
+#@@ case load statement after other statement in bzl file should be highlighted
+#@@ main example.bzl
+a = 5
+<error descr="Load statements are not allowed after any other statement.">load("foo", "bar")</error>
+#@@ case load statements separated by semicolons should not be highlighted
+#@@ main example.bzl
+load("foo", "bar"); load("baz", "qux");
+load("quux", "corge")
+#@@ case load statement after other statement in build file should not be highlighted
+#@@ main BUILD
+a = 5
+load("foo", "bar")
+#@@ case load statement after other statement in workspace file should not be highlighted
+#@@ main WORKSPACE
+a = 5
+load("foo", "bar")
+#@@ case load statement not at the top level should be highlighted
+#@@ main example.bzl
+def func(l):
+    <error descr="Load statements are allowed only at the top level.">load("foo", "bar")</error>
+    return l+2
+func(1)
+#@@ case load statement after comments and string literals in bzl file should not be highlighted
+#@@ main LoadPlacementCommentsTestData.bzl <- LoadPlacementCommentsTestData.bzl
+#@@ end

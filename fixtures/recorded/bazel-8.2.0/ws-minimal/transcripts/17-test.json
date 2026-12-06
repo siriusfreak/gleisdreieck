@@ -1,0 +1,44 @@
+{
+  "argv": [
+    "test",
+    "//tests:broken_dep_test",
+    "//tests:pass_test",
+    "--build_event_json_file=$DATA/bep-test-custom-failed-to-build.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--keep_going",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:broken_dep_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 233,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 2 targets (0 packages loaded, 13 targets configured).\n\u001b[31m\u001b[1mERROR: \u001b[0m$WORKSPACE/broken/BUILD.bazel:5:8: Executing genrule //broken:fails failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:fails) /bin/bash -c 'source external/bazel_tools/tools/genrule/genrule-setup.sh; echo '\\''broken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures'\\'' >&2; exit 1'\n\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\nbroken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:pass_test:\n\u001b[32mINFO: \u001b[0mBuild succeeded for only 1 of 2 top-level targets\n\u001b[32mINFO: \u001b[0mFound 2 test targets...\nUse --verbose_failures to see the command lines of failed build steps.\n\u001b[32mINFO: \u001b[0mElapsed time: 0.205s, Critical Path: 0.11s\n\u001b[32mINFO: \u001b[0m7 processes: 7 action cache hit, 5 internal, 2 darwin-sandbox.\n\u001b[31m\u001b[1mERROR: \u001b[0mBuild did NOT complete successfully\n\u001b[31m\u001b[1mFAILED:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //tests:pass_test:\ncase a ... ok\ncase b ... ok\nran shard 0 of 1 (total cases: 2)\n================================================================================\n//tests:broken_dep_test                                         \u001b[0m\u001b[31m\u001b[1mFAILED TO BUILD\u001b[0m\n//tests:pass_test                                                        \u001b[0m\u001b[32mPASSED\u001b[0m in 0.1s\n\nExecuted 1 out of 2 tests: 1 test passes and \u001b[0m\u001b[31m\u001b[1m1 fails to build\u001b[0m.\n"
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 235,
+  "exit": 1,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-custom-failed-to-build.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.xml",
+      "file": "testlogs/custom-failed-to-build/tests/pass_test/test.xml"
+    }
+  ]
+}

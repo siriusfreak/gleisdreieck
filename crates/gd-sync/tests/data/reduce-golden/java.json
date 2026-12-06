@@ -1,0 +1,287 @@
+[
+  {
+    "label": "//java:library",
+    "kind": "java_library",
+    "build_file": "java/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_java+//toolchains:current_java_toolchain",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "java/com/example/multilang/Lib.java"
+      }
+    ],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/liblibrary.jar",
+          "interface_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/liblibrary-hjar.jar",
+          "source_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/liblibrary-src.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [
+        "-source",
+        "11",
+        "-target",
+        "11"
+      ],
+      "jdk_home": null,
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": false,
+    "generator_name": "library"
+  },
+  {
+    "label": "//java:binary",
+    "kind": "java_binary",
+    "build_file": "java/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//java:library",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_java+//toolchains:current_java_toolchain",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "java/com/example/multilang/Bin.java"
+      }
+    ],
+    "jvm": {
+      "main_class": "com.example.multilang.Bin",
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/binary.jar",
+          "interface_jar": null,
+          "source_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/binary-src.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [
+        "-source",
+        "11",
+        "-target",
+        "11"
+      ],
+      "jdk_home": null,
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false,
+    "generator_name": "binary"
+  },
+  {
+    "label": "//java:test",
+    "kind": "java_test",
+    "build_file": "java/BUILD",
+    "tags": [],
+    "testonly": true,
+    "deps": [
+      {
+        "label": "//java:library",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:junit_junit",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_java+//toolchains:current_java_toolchain",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "java/com/example/multilang/LibTest.java"
+      }
+    ],
+    "jvm": {
+      "main_class": null,
+      "test_class": "com.example.multilang.LibTest",
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/test.jar",
+          "interface_jar": null,
+          "source_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/java/test-src.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [
+        "-source",
+        "11",
+        "-target",
+        "11"
+      ],
+      "jdk_home": null,
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false,
+    "generator_name": "test"
+  },
+  {
+    "label": "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+    "kind": "jvm_import",
+    "build_file": "/ob/external/rules_jvm_external++maven+maven/BUILD",
+    "tags": [
+      "maven_coordinates=com.google.guava:guava:32.0.1-jre",
+      "maven_repository=https://repo1.maven.org/maven2",
+      "maven_sha256=bd7fa227591fb8509677d0d1122cf95158f3b8a9f45653f58281d879f6dc48c5",
+      "maven_url=https://repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/guava-32.0.1-jre.jar"
+    ],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "@@rules_jvm_external++maven+maven//:com_google_code_findbugs_jsr305",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:com_google_errorprone_error_prone_annotations",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:com_google_guava_listenablefuture",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:com_google_j2objc_j2objc_annotations",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:org_checkerframework_checker_qual",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/processed_guava-32.0.1-jre.jar",
+          "interface_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/header_guava-32.0.1-jre.jar",
+          "source_jar": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/guava-32.0.1-jre-sources.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": null,
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": true
+  },
+  {
+    "label": "@@rules_jvm_external++maven+maven//:junit_junit",
+    "kind": "jvm_import",
+    "build_file": "/ob/external/rules_jvm_external++maven+maven/BUILD",
+    "tags": [
+      "maven_coordinates=junit:junit:4.13.2",
+      "maven_repository=https://repo1.maven.org/maven2",
+      "maven_sha256=8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3",
+      "maven_url=https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar"
+    ],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/processed_junit-4.13.2.jar",
+          "interface_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/header_junit-4.13.2.jar",
+          "source_jar": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2-sources.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": null,
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": true
+  },
+  {
+    "label": "@@rules_java+//toolchains:current_java_toolchain",
+    "kind": "java_toolchain_alias",
+    "build_file": "/ob/external/rules_java+/toolchains/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": true
+  },
+  {
+    "label": "@@rules_java+//toolchains:current_java_toolchain",
+    "kind": "java_toolchain_alias",
+    "build_file": "/ob/external/rules_java+/toolchains/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "kotlin": false
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": true
+  }
+]

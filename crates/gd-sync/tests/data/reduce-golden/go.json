@@ -1,0 +1,81 @@
+[
+  {
+    "label": "//go:library",
+    "kind": "go_library",
+    "build_file": "go/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [],
+    "srcs": [
+      {
+        "Workspace": "go/lib.go"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": {
+      "importpath": "example.com/multilang/go/lib",
+      "goroot": "/ob/external/rules_go++go_sdk+main___download_0"
+    },
+    "executable": false,
+    "external": false,
+    "generator_name": "library"
+  },
+  {
+    "label": "//go:binary",
+    "kind": "go_binary",
+    "build_file": "go/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//go:library",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "go/bin.go"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": {
+      "importpath": null,
+      "goroot": "/ob/external/rules_go++go_sdk+main___download_0"
+    },
+    "executable": true,
+    "external": false,
+    "generator_name": "binary"
+  },
+  {
+    "label": "//go:test",
+    "kind": "go_test",
+    "build_file": "go/BUILD",
+    "tags": [],
+    "testonly": true,
+    "deps": [
+      {
+        "label": "//go:library",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "go/lib_test.go"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": {
+      "importpath": null,
+      "embed": [
+        "//go:library"
+      ],
+      "goroot": "/ob/external/rules_go++go_sdk+main___download_0"
+    },
+    "executable": true,
+    "external": false,
+    "generator_name": "test"
+  }
+]

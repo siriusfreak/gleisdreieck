@@ -1,0 +1,26 @@
+[
+  {
+    "path": "/WS/src/main/kotlin/com/example/App.kt",
+    "line": 5,
+    "column": 16,
+    "severity": "Error",
+    "message": "unresolved reference 'undefinedThing'.\n        return undefinedThing + 1\n               ^^^^^^^^^^^^^^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main/kotlin/com/example/App.kt",
+    "line": 9,
+    "column": 9,
+    "severity": "Warning",
+    "message": "variable 'unused' is never used\n    val unused = 3\n        ^^^^^^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main/kotlin/com/example/Util.kt",
+    "line": 12,
+    "column": 18,
+    "severity": "Error",
+    "message": "type mismatch: inferred type is String but Int was expected\nSEVERE: Compilation failure: compile phase failed:",
+    "label": "//pkg:target"
+  }
+]

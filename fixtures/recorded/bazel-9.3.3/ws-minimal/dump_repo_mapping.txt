@@ -1,0 +1,1 @@
+{"":"","ws_minimal":"","bazel_tools":"bazel_tools"}

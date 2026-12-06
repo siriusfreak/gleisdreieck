@@ -1,0 +1,36 @@
+{
+  "argv": [
+    "build",
+    "--tool_tag=gleisdreieck:0.1.0",
+    "--nobuild",
+    "--curses=no",
+    "--color=no",
+    "--noprogress_in_terminal_title",
+    "--build_event_json_file=$DATA/bep-probe.json",
+    "--build_event_json_file_upload_mode=wait_for_upload_complete"
+  ],
+  "argv_prefix": [
+    "build",
+    "--tool_tag="
+  ],
+  "chunks": [
+    {
+      "after_ms": 237,
+      "stderr": "Computing main repo mapping: \nWARNING: Usage: bazel build <options> <targets>.\nInvoke `bazel help build` for full description of usage and options.\nYour request is correct, but requested an empty set of targets. Nothing will be built.\nLoading: \nLoading: 0 packages loaded\nAnalyzing: 0 targets (0 packages loaded, 0 targets configured)\nINFO: Analyzed 0 targets (0 packages loaded, 0 targets configured).\nINFO: Found 0 targets...\nINFO: Elapsed time: 0.189s, Critical Path: 0.00s\nINFO: 0 processes.\nINFO: Build completed successfully, 0 total actions\n\nINFO: Build Event Protocol files produced successfully.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 239,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-probe.json"
+    }
+  ]
+}

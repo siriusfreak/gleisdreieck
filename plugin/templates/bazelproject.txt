@@ -1,0 +1,16 @@
+# Bazel project view (which part of the workspace the IDE imports).
+# Sections: https://ij.bazel.build/docs/project-views.html
+
+directories:
+  .
+  -bazel-bin
+  -bazel-out
+  -bazel-testlogs
+
+derive_targets_from_directories: true
+
+# targets:
+#   //...
+
+# build_flags:
+#   --config=dev

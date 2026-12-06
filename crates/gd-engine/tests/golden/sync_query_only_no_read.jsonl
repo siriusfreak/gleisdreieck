@@ -1,0 +1,21 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] created the project view .bazelbsp/.bazelproject\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: reading bazel info","tooltip":"Sync\n$ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics"}}
+{"Output":{"channel":"Bazel","text":"Starting local Bazel server (8.2.0) and connecting to it...\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync needs read access to the output base","body":"Grant 'fs.read' for the Bazel output base ($OUTPUT_BASE; macOS /private/var/tmp, Linux ~/.cache/bazel) so the plugin can read the aspect's results. Until then the sync is query-only (targets, no libraries).","actions":[{"label":"Grant access","command":"open-permissions","arg":null}]}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] Info source: query (grant 'fs.read' for $OUTPUT_BASE to read aspect results)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: querying targets","tooltip":"Sync\n$ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs"}}
+{"Output":{"channel":"Bazel","text":"Loading: 0 packages loaded\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync: 16 targets\n"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (1)","tooltip":"Writing the snapshot (one file per tick)"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: synced (query only)","tooltip":"Info source: query (grant 'fs.read' for $OUTPUT_BASE to read aspect results)"}}
+{"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"Sync","ok":true}}

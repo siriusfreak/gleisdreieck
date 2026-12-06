@@ -1,0 +1,55 @@
+Load "//pkg:defs.bzl" ["macro"] 0..30
+Def f [] 32..71
+  Param Mandatory a 38..39
+  Param Mandatory b 40..41
+  body:
+    Assign 48..58
+      target:
+        Ident x 48..49
+      value:
+        Call 52..58 ( 55..56 ) missing
+          Ident foo 52..55
+          Arg 56..57
+            Ident a 56..57
+    Return 63..71
+      value:
+        Ident x 70..71
+ExprStmt 73..122
+  Call 73..122 ( 83..84 ) 121..122
+    Ident cc_library 73..83
+    Named name 89..99
+      Str "a" 96..99 content 97..98
+    Named srcs 104..119
+      List 111..119
+        Str "a.cc" 112..118 content 113..117
+Assign 124..133
+  target:
+    Ident y 124..125
+  value:
+    List 128..133
+      Int 1 129..130
+      Int 2 132..133
+Assign 134..139
+  target:
+    Ident z 134..135
+  value:
+    Int 3 138..139
+Error "Statement expected, found class" 140..145
+Error "'C' unexpected" 146..148
+Error "Unexpected indent" 153..153
+Pass 153..157
+Error "Unindent does not match any outer indentation level" 160..160
+Assign 160..165
+  target:
+    Ident w 160..161
+  value:
+    Int 4 164..165
+error 21..21: ',' expected
+error 39..39: ',' expected
+error 58..58: <argument> expected
+error 99..99: ',' expected
+error 133..133: ']' expected
+error 140..145: Statement expected, found class
+error 146..148: 'C' unexpected
+error 153..153: Unexpected indent
+error 160..160: Unindent does not match any outer indentation level

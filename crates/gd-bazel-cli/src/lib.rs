@@ -1,58 +1,82 @@
-#![allow(unused_variables, dead_code, clippy::todo)] // WP0 stub: removed by the owning WP
 //! Bazel command lines and output parsers (docs/DESIGN.md §2.4.8, WP6): argv builders (exact hirschgarten flag order,
 //! BEP JSON instead of binary), `bazel info` / starlark-semantics / version handling, query/mod output parsers,
 //! exit-code mapping. (The aquery info route — `sync_aquery`, `aquery_out` — was cut by WP0.5: U-21 false.)
+//!
+//! Ports of (Apache-2.0, JetBrains s.r.o. and contributors) `HG/intellij.bazel.backend/src/org/jetbrains/bazel/
+//! bazelrunner/{BazelRunner,BazelCommand,BazelInfoResolver,ModuleResolver}.kt`, `server/bsp/managers/
+//! {BazelBspAspectsManager,BazelExternalRulesetsQuery}.kt` and `intellij.bazel.commons/.../{BazelStatus,BazelInfo}.kt`;
+//! changes: JSON BEP and JSON/NDJSON query output (the host's process API returns strings), argv validation for the
+//! host's 256 × 4 096 B limits, pure functions instead of a runner.
+//!
+//! Every function is pure and total: parsers never panic on arbitrary input (mutation-tested), builders never touch
+//! the file system — a pattern file to write is returned in [`Invocation::pattern_file`].
 
 use gd_core::BazelVersion;
 use std::fmt;
 
-/// Parsed `bazel info starlark-semantics`.
+mod bazel_info;
+mod builders;
+pub mod mod_out;
+pub mod query_out;
+mod semantics;
+mod status;
+
+pub use bazel_info::{FALLBACK_VERSION, editor_version, parse_info, unsupported_version_message};
+pub use builders::{
+    BEP_UPLOAD_WAIT, MAX_INLINE_TARGETS, SHOW_REPO_BATCH, aquery_cpp_compile, build, cquery_files, info,
+    is_busy_lock_line, is_expected_bazelbsp_skip, mod_dump_repo_mapping, mod_graph_json, mod_show_repo,
+    mod_show_repo_batches, options_probe, parse_effective_options, query, quick_sync_expression, quick_sync_query,
+    run_label, sync_build, validate, workspace_external_query,
+};
+pub use status::{is_usable, status_of};
+
+#[cfg(test)]
+mod tests;
+
+/// Parsed `bazel info starlark-semantics` (`StarlarkSemantics{name=value, …}`; Bazel prints only non-default
+/// values, so `None` means "the release's default").
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct StarlarkSemantics {
+    /// `enable_bzlmod=`.
     pub enable_bzlmod: Option<bool>,
+    /// `enable_workspace=`.
     pub enable_workspace: Option<bool>,
+    /// `incompatible_autoload_externally=[…]`, items trimmed (prefixes such as `+`, `@`, `-` kept).
     pub autoload_externally: Option<Vec<String>>,
+    /// `incompatible_disable_autoloads_in_main_repo=`.
     pub disable_autoloads_in_main_repo: Option<bool>,
+    /// `experimental_starlark_type_syntax=`.
     pub type_syntax: Option<bool>,
+    /// `experimental_starlark_types=[…]` (flag `--experimental_starlark_types_allowed_paths`).
     pub types_allowed_paths: Option<Vec<String>>,
     /// `incompatible_disallow_empty_glob=`.
     pub disallow_empty_glob: Option<bool>,
+    /// The whole value as printed (trimmed).
     pub raw: String,
-}
-
-impl StarlarkSemantics {
-    pub fn parse(s: &str) -> Self {
-        todo!()
-    }
-
-    /// Default: major >= 7.
-    pub fn bzlmod(&self, v: Option<&BazelVersion>) -> bool {
-        todo!()
-    }
-
-    /// Default: major <= 7.
-    pub fn workspace(&self, v: Option<&BazelVersion>) -> bool {
-        todo!()
-    }
-
-    pub fn external_autoloads(&self, v: Option<&BazelVersion>) -> Vec<String> {
-        todo!()
-    }
 }
 
 /// `bazel info` values used by the plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct BazelInfo {
+    /// `release` (`None` for `development version` or an unparsable value).
     pub release: Option<BazelVersion>,
+    /// `execution_root`.
     pub execution_root: String,
+    /// `output_base`.
     pub output_base: String,
+    /// `workspace`.
     pub workspace: String,
+    /// `bazel-bin` (`""` when not printed).
     pub bazel_bin: String,
+    /// `bazel-testlogs` (`""` when not printed).
     pub bazel_testlogs: String,
+    /// `output_path` (`""` when not printed).
     pub output_path: String,
+    /// `starlark-semantics`.
     pub semantics: StarlarkSemantics,
 }
 
+/// The keys requested by [`info()`], in argv order.
 pub const INFO_KEYS: &[&str] = &[
     "release",
     "execution_root",
@@ -64,68 +88,82 @@ pub const INFO_KEYS: &[&str] = &[
     "starlark-semantics",
 ];
 
-/// Regex `([\w-]+): (.*)`.
-pub fn parse_info(stdout: &str) -> Result<BazelInfo, CliError> {
-    todo!()
-}
-
-/// D11: `Some(message)` for releases older than 7.5 / 8.2 (HG `BazelInfo.deprecated()` text); `None` when supported.
-pub fn unsupported_version_message(v: &BazelVersion) -> Option<String> {
-    todo!()
-}
-
-/// Editor-feature version when `bazel info` is unavailable: info.release, else `.bazelversion` (Semver), else None.
-pub fn editor_version(info: Option<&BazelInfo>, bazelversion_text: Option<&str>) -> Option<BazelVersion> {
-    todo!()
-}
-
+/// The Bazel launcher the plugin runs (one granted `process:` capability).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Program {
+    /// `bazel` (often bazelisk installed under that name).
     Bazel,
+    /// `bazelisk`.
     Bazelisk,
 }
 
 impl Program {
     /// `"process:bazel"` / `"process:bazelisk"`.
     pub fn capability(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Bazel => "process:bazel",
+            Self::Bazelisk => "process:bazelisk",
+        }
     }
 
     /// `"bazel"` / `"bazelisk"`.
     pub fn name(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Bazel => "bazel",
+            Self::Bazelisk => "bazelisk",
+        }
     }
 }
 
-/// `setting` = `auto|bazel|bazelisk`.
+/// Program choice for the `bazelProgram` setting (`auto|bazel|bazelisk`, §3.9): an explicit choice is used only when
+/// its capability is granted; `auto` (and any unknown value) prefers `bazel`, then `bazelisk` (HG searches `PATH` for
+/// `bazel` first, `BazeliskDownloadingBazelExecutableProvider.kt:41-55`). `None` = no usable program granted.
 pub fn choose_program(setting: &str, has_cap: &dyn Fn(&str) -> bool) -> Option<Program> {
-    todo!()
+    let granted = |p: Program| has_cap(p.capability()).then_some(p);
+    match setting.trim() {
+        "bazel" => granted(Program::Bazel),
+        "bazelisk" => granted(Program::Bazelisk),
+        _ => granted(Program::Bazel).or_else(|| granted(Program::Bazelisk)),
+    }
 }
 
-/// Options shared by every builder.
+/// Options shared by every builder (project view + settings).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Common {
-    /// `"gleisdreieck:<ver>"`.
+    /// `"gleisdreieck:<ver>"` (→ `--tool_tag=<value>`; omitted when empty).
     pub tool_tag: String,
+    /// `--color=yes` (Run window) or `--color=no` (plugin jobs whose output is parsed). The sync build and the options
+    /// probe always use `--color=no` (Appendix A).
     pub color: bool,
+    /// Project view `build_flags` (build-like commands: build, sync, probe, run, cquery, aquery; not info/query/mod).
     pub build_flags: Vec<String>,
+    /// Project view `sync_flags` (sync build and options probe).
     pub sync_flags: Vec<String>,
+    /// Project view `debug_flags` ([`build()`] with `debug`).
     pub debug_flags: Vec<String>,
+    /// Setting `extraBazelFlags` (user-visible builds).
     pub user_flags: Vec<String>,
 }
 
+/// Target patterns of a build-like command.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Targets {
+    /// No targets (e.g. an empty build).
     None,
+    /// Patterns on the command line after `--` (excludes as `-pattern`). [`Targets::spill`] moves more than
+    /// [`MAX_INLINE_TARGETS`] of them into a pattern file.
     Inline(Vec<String>),
-    /// Absolute path.
+    /// `--target_pattern_file=<abs path>`; the caller has written the file (one pattern per line,
+    /// `gd_label::patterns::to_pattern_file`).
     PatternFile(String),
 }
 
 /// `startup` options go **before** the command (e.g. `--noblock_for_lock`); `args` start with the command.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Invocation {
+    /// Startup options (before the command word).
     pub startup: Vec<String>,
+    /// The command word followed by its options and arguments.
     pub args: Vec<String>,
     /// `(path, contents to write first)`.
     pub pattern_file: Option<(String, String)>,
@@ -134,21 +172,61 @@ pub struct Invocation {
 impl Invocation {
     /// `startup ++ args`.
     pub fn argv(&self) -> Vec<String> {
-        todo!()
+        let mut v = Vec::with_capacity(self.startup.len() + self.args.len());
+        v.extend(self.startup.iter().cloned());
+        v.extend(self.args.iter().cloned());
+        v
+    }
+
+    /// The command (`args[0]`) as a [`Cmd`] (`mod` for `mod dump_repo_mapping` etc.).
+    pub fn cmd(&self) -> Cmd {
+        self.args.first().map_or(Cmd::Other, |c| Cmd::from_word(c))
+    }
+
+    /// Sets [`Invocation::pattern_file`] (the second result of [`Targets::spill`]).
+    pub fn with_pattern_file(mut self, pattern_file: Option<(String, String)>) -> Self {
+        self.pattern_file = pattern_file;
+        self
     }
 }
 
-/// Effective options from the probe (§4.2.2 S2b): `None` = unknown (probe skipped or failed).
+impl Targets {
+    /// Pattern-file switch: up to [`MAX_INLINE_TARGETS`] patterns stay [`Targets::Inline`]; more become
+    /// [`Targets::PatternFile`]`(file)` and the second result is `Some((file, one pattern per line))`, the file to
+    /// write before spawning ([`Invocation::with_pattern_file`]). No patterns → [`Targets::None`].
+    pub fn spill(patterns: Vec<String>, file: &str) -> (Targets, Option<(String, String)>) {
+        if patterns.is_empty() {
+            return (Targets::None, None);
+        }
+        if patterns.len() <= MAX_INLINE_TARGETS {
+            return (Targets::Inline(patterns), None);
+        }
+        let mut contents = String::new();
+        for p in &patterns {
+            contents.push_str(p);
+            contents.push('\n');
+        }
+        (Targets::PatternFile(file.to_string()), Some((file.to_string(), contents)))
+    }
+}
+
+/// Effective options from the probe (§4.2.2 S2b): `None` = unknown (probe skipped or failed) or not set.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EffectiveOptions {
+    /// Last `--build_tag_filters=` value.
     pub build_tag_filters: Option<String>,
+    /// Last `--remote_download_outputs=` value (`--remote_download_{minimal,toplevel,all}` count as well).
     pub remote_download_outputs: Option<String>,
 }
 
+/// Errors of builders ([`validate`]) and parsers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliError {
+    /// More than [`MAX_ARGS`] arguments.
     TooManyArgs,
+    /// Argument `i` (index into [`Invocation::argv`]) is longer than [`MAX_ARG_BYTES`].
     ArgTooLong(usize),
+    /// Unparsable Bazel output.
     Parse(String),
 }
 
@@ -162,138 +240,89 @@ impl fmt::Display for CliError {
     }
 }
 
+impl std::error::Error for CliError {}
+
+/// Host limit: arguments per process (verify-process-fs §0, `wit_host.rs:391-392`).
 pub const MAX_ARGS: usize = 256;
+/// Host limit: bytes per argument.
 pub const MAX_ARG_BYTES: usize = 4096;
 
-// Builders (exact flag order = hirschgarten-sync.md §7.1 / hirschgarten-run-ui.md §0, with our BEP JSON instead of
-// binary):
-
-pub fn info() -> Invocation {
-    todo!()
-}
-
-/// `bazel build --nobuild --build_event_json_file=<bep>` with no targets + build_flags: BEP `OptionsParsed` yields the
-/// effective (rc-expanded) options [U-22]; `parse_effective_options(cmd_line)` reads it.
-pub fn options_probe(c: &Common, bep_json: &str) -> Invocation {
-    todo!()
-}
-
-pub fn parse_effective_options(cmd_line: &[String]) -> EffectiveOptions {
-    todo!()
-}
-
-/// `eff` merges `--build_tag_filters=<existing>,-no-ide` (existing from build_flags, else from the probe) and, on
-/// Bazel ≥ 7, adds `--remote_download_regex=.*\.intellij-info\.txt$` (+ `--remote_download_outputs=toplevel` if the
-/// effective value is `minimal`).
-#[allow(clippy::too_many_arguments)]
-pub fn sync_build(
-    c: &Common,
-    eff: &EffectiveOptions,
-    v: &BazelVersion,
-    aspect_label: &str,
-    groups: &[&str],
-    allow_manual: bool,
-    patterns: Targets,
-    bep_json: &str,
-) -> Result<Invocation, CliError> {
-    todo!()
-}
-
-pub fn build(c: &Common, patterns: Targets, bep_json: &str, debug: bool) -> Result<Invocation, CliError> {
-    todo!()
-}
-
-/// `noblock` = startup `--noblock_for_lock` (MCP, details pane: fail fast instead of waiting for the server lock
-/// [U-23]).
-pub fn query(expr_file: &str, output: QueryOutput, keep_going: bool, noblock: bool, extra: &[String]) -> Invocation {
-    todo!()
-}
-
-/// The quick-sync query (§4.2.1): `--output=streamed_jsonproto --keep_going --consistent_labels
-/// --proto:output_rule_attrs=<QUICK_SYNC_ATTRS> --proto:default_values=false --noproto:rule_inputs_and_outputs`.
-pub fn quick_sync_query(expr_file: &str) -> Invocation {
-    todo!()
-}
-
+/// The quick-sync query attributes (`--proto:output_rule_attrs`).
 pub const QUICK_SYNC_ATTRS: &str = "name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name";
 
-/// `kind(rule, <expr>)`, wrapped in `attr("tags", "^((?!manual|no-ide).)*$", …)` (or only `no-ide` when
-/// `allow_manual`), minus `"//<prefix>.bazelbsp/..."`. While `<prefix>.bazelbsp/` does not exist that term makes
-/// every supported version print `ERROR: Skipping '//<prefix>.bazelbsp/...': no targets found beneath …` and exit 3
-/// with complete results [U-19, WP0.5]; §4.2.1 treats that line as expected.
-pub fn quick_sync_expression(patterns_expr: &str, prefix: &str, allow_manual: bool) -> String {
-    todo!()
-}
-
-/// Stderr markers of a server busy with another command.
+/// Stderr markers of a server busy with another command (U-6, U-23).
 pub const BUSY_LOCK_MARKERS: &[&str] = &["Another command (pid=", "Another command is running"];
 
+/// `--output=` of [`query()`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueryOutput {
+    /// `label`.
     Label,
+    /// `label_kind`.
     LabelKind,
+    /// `streamed_jsonproto` (one JSON target per line).
     StreamedJsonProto,
 }
 
-pub fn cquery_files(c: &Common, expr_file: &str) -> Invocation {
-    todo!()
+impl QueryOutput {
+    /// The `--output=` value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Label => "label",
+            Self::LabelKind => "label_kind",
+            Self::StreamedJsonProto => "streamed_jsonproto",
+        }
+    }
 }
 
-/// Later (A24, compile_commands). aquery has no `streamed_jsonproto` (U-21 false): its output must be consumed
-/// memory-bounded (D12) — e.g. per-shard `jsonproto` far below the 128 MiB lossless cap, or `streamed_proto` — never
-/// one unbounded document. The output parser is designed with A24, not now.
-pub fn aquery_cpp_compile(c: &Common, query_file: &str) -> Invocation {
-    todo!()
-}
-
-/// `""` = root module.
-pub fn mod_dump_repo_mapping(repos: &[&str]) -> Invocation {
-    todo!()
-}
-
-pub fn mod_show_repo(names: &[String], streamed_json: bool) -> Invocation {
-    todo!()
-}
-
-pub fn mod_graph_json() -> Invocation {
-    todo!()
-}
-
-/// `//external:*` streamed_jsonproto (WORKSPACE).
-pub fn workspace_external_query() -> Invocation {
-    todo!()
-}
-
-/// Gazelle etc.
-pub fn run_label(c: &Common, label: &str, program_args: &[String]) -> Invocation {
-    todo!()
-}
-
-/// 256 args × 4096 B (verify-process-fs §0).
-pub fn validate(inv: &Invocation) -> Result<(), CliError> {
-    todo!()
-}
-
+/// The Bazel command of an invocation (exit codes depend on it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cmd {
+    /// `build`.
     Build,
+    /// `test`.
     Test,
+    /// `coverage`.
     Coverage,
+    /// `run`.
     Run,
+    /// `query` and `cquery`.
     Query,
-    /// Later: A24.
+    /// `aquery` (Later: A24).
     Aquery,
+    /// `mod`.
     Mod,
+    /// `info`.
     Info,
+    /// Anything else.
     Other,
 }
 
+impl Cmd {
+    /// The command for a Bazel command word (`"build"` → `Build`, `"cquery"` → `Query`, …).
+    pub fn from_word(word: &str) -> Cmd {
+        match word {
+            "build" => Self::Build,
+            "test" => Self::Test,
+            "coverage" => Self::Coverage,
+            "run" => Self::Run,
+            "query" | "cquery" => Self::Query,
+            "aquery" => Self::Aquery,
+            "mod" => Self::Mod,
+            "info" => Self::Info,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Outcome of a Bazel process (exit code interpreted per [`Cmd`], <https://bazel.build/run/scripts#exit-codes>).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BazelStatus {
+    /// 0.
     Success,
     /// 3 for test/coverage.
     TestsFailed,
-    /// 3 for (a)query `--keep_going`.
+    /// 3 for (a)query `--keep_going` (and any other non-test command: HG "partial success with keep_going").
     QueryPartial,
     /// 4.
     NoTests,
@@ -311,100 +340,6 @@ pub enum BazelStatus {
     RemoteCacheEvicted,
     /// 36, 37, 38, 45 and others.
     Fatal,
+    /// No exit code (signal) or the host's `-1` for a killed child.
     Killed,
-}
-
-/// `None` / -1 → Killed; hirschgarten-sync.md §7.3 table.
-pub fn status_of(code: Option<i32>, cmd: Cmd) -> BazelStatus {
-    todo!()
-}
-
-/// Success | QueryPartial | NoTests (sync/query view).
-pub fn is_usable(s: BazelStatus) -> bool {
-    todo!()
-}
-
-pub mod query_out {
-    use super::CliError;
-    use std::collections::BTreeMap;
-
-    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-    pub struct QueryTarget {
-        pub label: String,
-        pub kind: TargetKindQ,
-        pub rule_class: Option<String>,
-        pub attrs: BTreeMap<String, AttrValue>,
-        pub location: Option<String>,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-    pub enum TargetKindQ {
-        Rule,
-        SourceFile,
-        GeneratedFile,
-        PackageGroup,
-        Other,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-    pub enum AttrValue {
-        Str(String),
-        Int(i64),
-        Bool(bool),
-        Labels(Vec<String>),
-        Strings(Vec<String>),
-        Other,
-    }
-
-    /// One NDJSON object.
-    pub fn parse_streamed_jsonproto_line(line: &str) -> Result<QueryTarget, CliError> {
-        todo!()
-    }
-
-    /// `(kind, label)`.
-    pub fn parse_label_kind(stdout: &str) -> Vec<(String, String)> {
-        todo!()
-    }
-
-    pub fn parse_labels(stdout: &str) -> Vec<String> {
-        todo!()
-    }
-}
-
-pub mod mod_out {
-    use super::CliError;
-    use std::collections::BTreeMap;
-
-    pub fn parse_dump_repo_mapping(stdout: &str, requested: usize) -> Result<Vec<BTreeMap<String, String>>, CliError> {
-        todo!()
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-    pub enum ShowRepo {
-        Local { canonical: String, path: String },
-        Http { canonical: String, urls: Vec<String>, strip_prefix: Option<String> },
-        Other { canonical: String, rule: String },
-    }
-
-    /// Bazel < 9 stanzas.
-    pub fn parse_show_repo_text(stdout: &str) -> Vec<ShowRepo> {
-        todo!()
-    }
-
-    /// Bazel >= 9 streamed_jsonproto.
-    pub fn parse_show_repo_json(stdout: &str) -> Vec<ShowRepo> {
-        todo!()
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-    pub struct ModuleDep {
-        pub name: String,
-        pub apparent_name: Option<String>,
-        pub version: String,
-    }
-
-    /// `(root name, direct deps)`.
-    pub fn parse_mod_graph_direct_deps(json: &str) -> Result<(String, Vec<ModuleDep>), CliError> {
-        todo!()
-    }
 }

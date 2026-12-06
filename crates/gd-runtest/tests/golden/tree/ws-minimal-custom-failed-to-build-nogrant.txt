@@ -1,0 +1,2 @@
+S //tests:pass_test — PASSED 100ms @/ws/tests/BUILD.bazel:0   [T://tests:pass_test]
+S //tests:broken_dep_test — FAILED: FAILED TO BUILD @/ws/tests/BUILD.bazel:0   [T://tests:broken_dep_test]

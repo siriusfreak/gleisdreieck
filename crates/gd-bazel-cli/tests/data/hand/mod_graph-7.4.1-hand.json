@@ -1,0 +1,29 @@
+{
+  "key": "<root>",
+  "name": "proj",
+  "version": "",
+  "dependencies": [
+    {
+      "key": "rules_kotlin@1.9.6",
+      "name": "rules_kotlin",
+      "version": "1.9.6",
+      "dependencies": [
+        {
+          "key": "rules_java@7.6.1",
+          "name": "rules_java",
+          "version": "7.6.1",
+          "unexpanded": true
+        }
+      ],
+      "indirectDependencies": [],
+      "cycles": []
+    },
+    {
+      "key": "local_thing@_",
+      "dependencies": []
+    }
+  ],
+  "indirectDependencies": [],
+  "cycles": [],
+  "root": true
+}

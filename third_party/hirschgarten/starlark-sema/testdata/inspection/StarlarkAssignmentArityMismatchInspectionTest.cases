@@ -1,0 +1,139 @@
+#@@ case list assignment with too few values should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 1 values into 2 targets.">[a, b]</error> = [1]
+<error descr="Cannot unpack 1 values into 2 targets.">[a, b]</error> = 1
+<error descr="Cannot unpack 1 values into 2 targets.">[a, b]</error> = (1)
+<error descr="Cannot unpack 0 values into 2 targets.">[a, b]</error> = {}
+<error descr="Cannot unpack 1 values into 2 targets.">[a, b]</error> = {1: [10, 20]}
+#@@ case list assignment with too many values should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 3 values into 2 targets.">[a, b]</error> = [1, 2, 3]
+<error descr="Cannot unpack 3 values into 2 targets.">[a, b]</error> = 1, 2, 3
+<error descr="Cannot unpack 3 values into 2 targets.">[a, b]</error> = (1, 2, 3)
+<error descr="Cannot unpack 3 values into 2 targets.">[a, b]</error> = {1: 10, 2: 20, 3: 30}
+#@@ case tuple assignment with too few values should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 1 values into 2 targets.">a, b</error> = [1]
+<error descr="Cannot unpack 1 values into 2 targets.">a, b</error> = 1
+<error descr="Cannot unpack 1 values into 2 targets.">a, b</error> = (1)
+<error descr="Cannot unpack 0 values into 2 targets.">a, b</error> = {}
+<error descr="Cannot unpack 1 values into 2 targets.">a, b</error> = {1: [10, 20]}
+<error descr="Cannot unpack 1 values into 2 targets.">a, b</error> = {key: 10}
+<error descr="Cannot unpack 1 values into 2 targets.">a, b</error> = ({(1, 2): 10})
+#@@ case tuple assignment with too many values should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 3 values into 2 targets.">a, b</error> = [1, 2, 3]
+<error descr="Cannot unpack 3 values into 2 targets.">a, b</error> = 1, 2, 3
+<error descr="Cannot unpack 3 values into 2 targets.">a, b</error> = (1, 2, 3)
+<error descr="Cannot unpack 3 values into 2 targets.">a, b</error> = {1: 10, 2: 20, 3: 30}
+<error descr="Cannot unpack 3 values into 2 targets.">a, b</error> = {key1: 10, key2: 20, key3: 30}
+#@@ case parenthesized tuple assignment with too few values should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 1 values into 2 targets.">(a, b)</error> = [1]
+<error descr="Cannot unpack 1 values into 2 targets.">(a, b)</error> = 1
+<error descr="Cannot unpack 1 values into 2 targets.">(a, b)</error> = (1)
+<error descr="Cannot unpack 0 values into 2 targets.">(a, b)</error> = {}
+<error descr="Cannot unpack 1 values into 2 targets.">(a, b)</error> = {1: 10}
+#@@ case parenthesized tuple assignment with too many values should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 3 values into 2 targets.">(a, b)</error> = [1, 2, 3]
+<error descr="Cannot unpack 3 values into 2 targets.">(a, b)</error> = 1, 2, 3
+<error descr="Cannot unpack 3 values into 2 targets.">(a, b)</error> = (1, 2, 3)
+<error descr="Cannot unpack 3 values into 2 targets.">(a, b)</error> = {1: 10, 2: 20, 3: 30}
+#@@ case nested assignment with mismatched inner arity should be highlighted
+#@@ main test.bzl
+a, <error descr="Cannot unpack 1 values into 2 targets.">(b, c)</error> = [1, [2]]
+<error descr="Cannot unpack 3 values into 2 targets.">(d, e)</error>, f = [[1, 2, 3], 4]
+<error descr="Cannot unpack 3 values into 2 targets.">(g, h)</error>, <error descr="Cannot unpack 1 values into 2 targets.">(i, j)</error> = [[1, 2, 3], [4]]
+k, <error descr="Cannot unpack 1 values into 2 targets.">(m, n)</error> = {1: 10, (2,): 20}
+#@@ case for statement with mismatched arity should be highlighted
+#@@ main test.bzl
+for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in [[1]]: pass
+for <error descr="Cannot unpack 3 values into 2 targets.">(c, d)</error> in [[1, 2, 3]]: pass
+for <error descr="Cannot unpack 1 values into 2 targets.">[e, f]</error> in [[1]]: pass
+for <error descr="Cannot unpack 1 values into 2 targets.">g, h</error> in {(1,): [10, 20]}: pass
+for <error descr="Cannot unpack 3 values into 2 targets.">i, j</error> in {(1, 2, 3): [10, 20]}: pass
+#@@ case for statement with nested mismatched arity should highlight all nested mismatches
+#@@ main test.bzl
+for <error descr="Cannot unpack 3 values into 2 targets.">(a, b)</error>, <error descr="Cannot unpack 1 values into 2 targets.">(c, d)</error> in [[[1, 2, 3], [4]]]: pass
+#@@ case list comprehension with mismatched arity should be highlighted
+#@@ main test.bzl
+result1 = [x for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in [[1]]]
+result2 = [x for <error descr="Cannot unpack 3 values into 2 targets.">(c, d)</error> in [[1, 2, 3]]]
+result3 = [x for <error descr="Cannot unpack 1 values into 2 targets.">[e, f]</error> in [[1]]]
+result4 = [
+    x
+    for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in [[1]]
+    for <error descr="Cannot unpack 3 values into 2 targets.">c, d</error> in [[1, 2, 3]]
+]
+result5 = [a for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in {(1,): [10, 20]}]
+result6 = [a for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in {1: (10, 20)}]
+result7 = [a for <error descr="Cannot unpack 3 values into 2 targets.">a, b</error> in ({(1, 2, 3): 10})]
+result8 = [a for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in {(x,): 10, (y, z): 20}]
+#@@ case dict comprehension with mismatched arity should be highlighted
+#@@ main test.bzl
+result1 = {x: x for <error descr="Cannot unpack 1 values into 2 targets.">a, b</error> in [[1]]}
+result2 = {x: x for <error descr="Cannot unpack 3 values into 2 targets.">(c, d)</error> in [[1, 2, 3]]}
+result3 = {x: x for <error descr="Cannot unpack 1 values into 2 targets.">[e, f]</error> in [[1]]}
+result4 = {a: b for <error descr="Cannot unpack 3 values into 2 targets.">a, b</error> in {(1, 2, 3): [10, 20]}}
+#@@ case comprehension with nested mismatched arity should highlight all nested mismatches
+#@@ main test.bzl
+result1 = [x for <error descr="Cannot unpack 3 values into 2 targets.">(a, b)</error>, <error descr="Cannot unpack 1 values into 2 targets.">(c, d)</error> in [[[1, 2, 3], [4]]]]
+result2 = {x: x for <error descr="Cannot unpack 3 values into 2 targets.">(e, f)</error>, <error descr="Cannot unpack 1 values into 2 targets.">(g, h)</error> in [[[1, 2, 3], [4]]]}
+result3 = [x for <error descr="Cannot unpack 1 values into 2 targets.">(i, j)</error>, k in {((1,), 2): 10}]
+#@@ case single literal right hand side should be highlighted
+#@@ main test.bzl
+<error descr="Cannot unpack 1 values into 2 targets.">c, d</error> = "value"
+<error descr="Cannot unpack 1 values into 2 targets.">e, f</error> = True
+<error descr="Cannot unpack 1 values into 2 targets.">g, h</error> = None
+#@@ case literal assignment targets should not crash
+#@@ unsupported no checkHighlighting
+#@@ case matching assignments should not be highlighted
+#@@ main test.bzl
+a1, b1 = [1, 2]
+c1, d1 = 1, 2
+e1, f1 = (1, 2)
+g1, h1 = {1: 10, 2: 20}
+
+(a2, b2) = [1, 2]
+(c2, d2) = 1, 2
+(e2, f2) = (1, 2)
+(g2, h2) = ({1: 10, 2: 20})
+
+[a3, b3] = [1, 2]
+[c3, d3] = 1, 2
+[e3, f3] = (1, 2)
+[g3, h3] = {1: 10, 2: 20}
+
+for a4, b4 in [[1, 2]]: pass
+for (a5, b5) in [[1, 2]]: pass
+for [a6, b6] in [[1, 2]]: pass
+for a7, b7 in {(1, 2): 10}: pass
+for a8, b8 in ({(1, 2): 10}): pass
+for a9, b9 in {}: pass
+
+result1 = [x for a, b in [[1, 2]]]
+result2 = [x for a, b in {(1, 2): 10}]
+result3 = [x for (a, b) in [[1, 2]]]
+result4 = {x: x for [a, b] in [[1, 2]]}
+result5 = [
+    x
+    for a, b in [[1, 2]]
+    for c, d in [[3, 4]]
+]
+result6 = {a: b for a, b in {(1, 2): 10}}
+result7 = [a for a, b in ({(1, 2): 10})]
+result8 = [a for a, b in {(1, 2): 10, (3, 4): 20}]
+result9 = [a for a, b in {(x, y): 10, (z, w): 20}]
+#@@ case dynamic right hand side should not be highlighted
+#@@ main test.bzl
+a, b = make_values()
+c, d = obj.field
+e, f = values[0]
+g, h = values[1:3]
+
+for i, j in make_values(): pass
+
+result1 = [x for e, f in make_values()]
+result2 = {x: x for g, h in make_values()}
+#@@ end

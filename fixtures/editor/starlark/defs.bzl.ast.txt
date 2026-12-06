@@ -1,0 +1,323 @@
+ExprStmt 0..53
+  Str "Rules and macros used by the fixture workspace." triple 0..53 content 3..50
+Load "@bazel_skylib//lib:paths.bzl" ["paths"] 55..100
+Assign 102..129
+  target:
+    Ident _DEFAULT_SUFFIX 102..117
+  value:
+    Str ".gen.cc" 120..129 content 121..128
+Assign 131..304
+  target:
+    Ident MyInfo 131..137
+  value:
+    Call 140..304 ( 148..149 ) 303..304
+      Ident provider 140..148
+      Named doc 154..198
+        Str "Information about generated sources." 160..198 content 161..197
+      Named fields 204..301
+        Dict 213..301
+          Entry 223..258
+            Str "srcs" 223..229 content 224..228
+            Str "depset of generated files" 231..258 content 232..257
+          Entry 268..294
+            Str "count" 268..275 content 269..274
+            Str "number of files" 277..294 content 278..293
+Def _impl [] 306..927
+  Param Mandatory ctx 316..319
+  body:
+    ExprStmt 326..367
+      Str "Implementation of generate_sources." triple 326..367 content 329..364
+    Assign 372..381
+      target:
+        Ident outs 372..376
+      value:
+        List 379..381
+    For 386..693
+      target:
+        Ident src 390..393
+      iter:
+        Dot .srcs 397..411
+          Dot .files 397..406
+            Ident ctx 397..400
+      body:
+        Assign 421..507
+          target:
+            Ident out 421..424
+          value:
+            Call 427..507 ( 451..452 ) 506..507
+              Dot .declare_file 427..451
+                Dot .actions 427..438
+                  Ident ctx 427..430
+              Arg 452..506
+                Call 452..506 ( 475..476 ) 505..506
+                  Dot .replace_extension 452..475
+                    Ident paths 452..457
+                  Arg 476..488
+                    Dot .basename 476..488
+                      Ident src 476..479
+                  Arg 490..505
+                    Ident _DEFAULT_SUFFIX 490..505
+        ExprStmt 516..668
+          Call 516..668 ( 537..538 ) 667..668
+            Dot .run_shell 516..537
+              Dot .actions 516..527
+                Ident ctx 516..519
+            Named inputs 551..565
+              List 560..565
+                Ident src 561..564
+            Named outputs 579..594
+              List 589..594
+                Ident out 590..593
+            Named command 608..657
+              Binary % 618..657
+                Str "cp '%s' '%s'\n" 618..634 content 619..633
+                Paren 637..657
+                  Tuple 638..656
+                    Dot .path 638..646
+                      Ident src 638..641
+                    Dot .path 648..656
+                      Ident out 648..651
+        ExprStmt 677..693
+          Call 677..693 ( 688..689 ) 692..693
+            Dot .append 677..688
+              Ident outs 677..681
+            Arg 689..692
+              Ident out 689..692
+    If 698..832
+      cond:
+        Unary Not 701..709
+          Ident outs 705..709
+      then:
+        ExprStmt 719..737
+          Call 719..737 ( 723..724 ) 736..737
+            Ident fail 719..723
+            Arg 724..736
+              Str "no sources" 724..736 content 725..735
+      elif:
+        Binary > 747..762
+          Call 747..756 ( 750..751 ) 755..756
+            Ident len 747..750
+            Arg 751..755
+              Ident outs 751..755
+          Int 100 759..762
+      then:
+        ExprStmt 772..809
+          Call 772..809 ( 777..778 ) 808..809
+            Ident print 772..777
+            Arg 778..808
+              Binary % 778..808
+                Str "many outputs: %d" 778..796 content 779..795
+                Call 799..808 ( 802..803 ) 807..808
+                  Ident len 799..802
+                  Arg 803..807
+                    Ident outs 803..807
+      else:
+        Pass 828..832
+    Return 837..927
+      value:
+        List 844..927
+          Call 845..878 ( 856..857 ) 877..878
+            Ident DefaultInfo 845..856
+            Named files 857..877
+              Call 865..877 ( 871..872 ) 876..877
+                Ident depset 865..871
+                Arg 872..876
+                  Ident outs 872..876
+          Call 880..926 ( 886..887 ) 925..926
+            Ident MyInfo 880..886
+            Named srcs 887..906
+              Call 894..906 ( 900..901 ) 905..906
+                Ident depset 894..900
+                Arg 901..905
+                  Ident outs 901..905
+            Named count 908..925
+              Call 916..925 ( 919..920 ) 924..925
+                Ident len 916..919
+                Arg 920..924
+                  Ident outs 920..924
+Assign 929..1108
+  target:
+    Ident generate_sources 929..945
+  value:
+    Call 948..1108 ( 952..953 ) 1107..1108
+      Ident rule 948..952
+      Named implementation 958..980
+        Ident _impl 975..980
+      Named attrs 986..1105
+        Dict 994..1105
+          Entry 1004..1056
+            Str "srcs" 1004..1010 content 1005..1009
+            Call 1012..1056 ( 1027..1028 ) 1055..1056
+              Dot .label_list 1012..1027
+                Ident attr 1012..1016
+              Named allow_files 1028..1055
+                List 1042..1055
+                  Str ".cc" 1043..1048 content 1044..1047
+                  Str ".h" 1050..1054 content 1051..1053
+          Entry 1066..1098
+            Str "out" 1066..1071 content 1067..1070
+            Call 1073..1098 ( 1084..1085 ) 1097..1098
+              Dot .string 1073..1084
+                Ident attr 1073..1077
+              Named default 1085..1097
+                Str "" 1095..1097 content 1096..1096
+Def macro [] 1110..1566
+  Param Mandatory name 1120..1124
+  Param Optional srcs 1126..1135
+    default:
+      List 1133..1135
+  Param Varargs args 1137..1142
+  Param Optional visibility 1144..1161
+    default:
+      None 1157..1161
+  Param Kwargs kwargs 1163..1171
+  body:
+    ExprStmt 1178..1256
+      Call 1178..1256 ( 1194..1195 ) 1255..1256
+        Dot .filegroup 1178..1194
+          Ident native 1178..1184
+        Named name 1195..1217
+          Binary + 1202..1217
+            Ident name 1202..1206
+            Str "_files" 1209..1217 content 1210..1216
+        Named srcs 1219..1230
+          Ident srcs 1226..1230
+        Named visibility 1232..1255
+          Ident visibility 1245..1255
+    Assign 1261..1316
+      target:
+        Ident lookup 1261..1267
+      value:
+        DictComp 1270..1316
+          element:
+            Ident k 1271..1272
+          value:
+            Ident v 1274..1275
+          for 1276..1302
+            target:
+              Tuple 1280..1284
+                Ident k 1280..1281
+                Ident v 1283..1284
+            iter:
+              Call 1288..1302 ( 1300..1301 ) 1301..1302
+                Dot .items 1288..1300
+                  Ident kwargs 1288..1294
+          if 1303..1315
+            cond:
+              Binary != 1306..1315
+                Ident v 1306..1307
+                None 1311..1315
+    Assign 1321..1371
+      target:
+        Ident squares 1321..1328
+      value:
+        ListComp 1331..1371
+          element:
+            Binary * 1332..1337
+              Ident x 1332..1333
+              Ident x 1336..1337
+          for 1338..1356
+            target:
+              Ident x 1342..1343
+            iter:
+              Call 1347..1356 ( 1352..1353 ) 1355..1356
+                Ident range 1347..1352
+                Arg 1353..1355
+                  Int 10 1353..1355
+          if 1357..1370
+            cond:
+              Binary == 1360..1370
+                Binary % 1360..1365
+                  Ident x 1360..1361
+                  Int 2 1364..1365
+                Int 0 1369..1370
+    Assign 1376..1424
+      target:
+        Tuple 1376..1398
+          Ident first 1376..1381
+          Paren 1383..1398
+            Tuple 1384..1397
+              Ident second 1384..1390
+              Star 1392..1397
+                Ident rest 1393..1397
+      value:
+        Tuple 1401..1424
+          Index 1401..1411
+            Ident squares 1401..1408
+            index:
+              Int 0 1409..1410
+          Slice 1413..1424
+            Ident squares 1413..1420
+            start:
+              Int 1 1421..1422
+    Assign 1429..1488
+      target:
+        Ident flags 1429..1434
+      value:
+        Lambda 1437..1488
+          Param Optional enabled 1444..1458
+            default:
+              Bool True 1454..1458
+          body:
+            Cond 1460..1488
+              List 1460..1469
+                Str "-DFOO" 1461..1468 content 1462..1467
+              if:
+                Ident enabled 1473..1480
+              else:
+                List 1486..1488
+    Return 1493..1566
+      value:
+        Tuple 1500..1566
+          Ident lookup 1500..1506
+          Ident first 1508..1513
+          Ident second 1515..1521
+          Ident rest 1523..1527
+          Ident flags 1529..1534
+          Slice 1536..1549
+            Ident squares 1536..1543
+            step:
+              Unary Neg 1546..1548
+                Int 1 1547..1548
+          Str "\\d+" raw 1551..1557 content 1553..1556
+          Bytes "\0" 1559..1566 content 1561..1565
+TypeAlias Pair [T] 1568..1594
+  value:
+    Index 1583..1594
+      Ident tuple 1583..1588
+      index:
+        Tuple 1589..1593
+          Ident T 1589..1590
+          Ident T 1592..1593
+Def swap [T] 1596..1655
+  Param Mandatory p 1608..1618
+    type:
+      Index 1611..1618
+        Ident Pair 1611..1615
+        index:
+          Ident T 1616..1617
+  returns:
+    Index 1623..1630
+      Ident Pair 1623..1627
+      index:
+        Ident T 1628..1629
+  body:
+    Return 1636..1655
+      value:
+        Paren 1643..1655
+          Tuple 1644..1654
+            Index 1644..1648
+              Ident p 1644..1645
+              index:
+                Int 1 1646..1647
+            Index 1650..1654
+              Ident p 1650..1651
+              index:
+                Int 0 1652..1653
+Assign 1657..1671
+  target:
+    Ident COUNT 1657..1662
+  type:
+    Ident int 1664..1667
+  value:
+    Int 0 1670..1671

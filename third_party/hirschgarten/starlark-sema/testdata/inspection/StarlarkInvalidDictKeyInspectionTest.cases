@@ -1,0 +1,246 @@
+#@@ case list literal key should be highlighted
+#@@ main test.bzl
+d = {
+  <error descr="Dictionary key must be hashable.">[1, 2]</error>: "value",
+}
+#@@ case dict literal key should be highlighted
+#@@ main test.bzl
+d = {
+  <error descr="Dictionary key must be hashable.">{"a": 1}</error>: "value",
+}
+#@@ case tuple containing list literal key should be highlighted
+#@@ main test.bzl
+d = {
+  <error descr="Dictionary key must be hashable.">([1],)</error>: "value",
+}
+#@@ case nested tuple containing list literal key should be highlighted
+#@@ main test.bzl
+d = {
+  <error descr="Dictionary key must be hashable.">(([],),)</error>: "value",
+}
+#@@ case static hashable literal keys should not be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  1: "number",
+  1.5: "float",
+  True: "yes",
+  None: "none",
+  ("a", 1, True): "tuple",
+  ((1, 2),): "nested tuple",
+}
+#@@ case duplicate string literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  "b": 2,
+  <error descr="Duplicate dictionary key.">"a"</error>: 3,
+}
+#@@ case duplicate string literal keys with different quotes should be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  <error descr="Duplicate dictionary key.">'a'</error>: 2,
+}
+#@@ case duplicate numeric literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  1: "integer",
+  <error descr="Duplicate dictionary key.">1.0</error>: "float",
+  
+  2.5: "first float",
+  <error descr="Duplicate dictionary key.">2.50</error>: "second float",
+}
+#@@ case duplicate numeric literal keys with different representations should be highlighted
+#@@ main test.bzl
+d = {
+  16: "decimal",
+  <error descr="Duplicate dictionary key.">0x10</error>: "hex",
+  <error descr="Duplicate dictionary key.">0o20</error>: "octal",
+  <error descr="Duplicate dictionary key.">16.00</error>: "float",
+  
+  1000: "decimal exponent",
+  <error descr="Duplicate dictionary key.">1e3</error>: "exponent",
+  <error descr="Duplicate dictionary key.">1.0e3</error>: "float exponent",
+}
+#@@ case duplicate signed numeric literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  1: "plain",
+  <error descr="Duplicate dictionary key.">+1</error>: "positive",
+  
+  -1: "negative integer",
+  <error descr="Duplicate dictionary key.">-1.0</error>: "negative float",
+  
+  0: "zero",
+  <error descr="Duplicate dictionary key.">-0.0</error>: "negative zero",
+}
+#@@ case duplicate boolean literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  True: "yes",
+  False: "no",
+  <error descr="Duplicate dictionary key.">True</error>: "again",
+  <error descr="Duplicate dictionary key.">False</error>: "again",
+}
+#@@ case duplicate None literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  None: "first",
+  <error descr="Duplicate dictionary key.">None</error>: "second",
+}
+#@@ case duplicate tuple literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  ("a", 16, -1, True, None): "first",
+  <error descr="Duplicate dictionary key.">("a", 0x10, -1.0, True, None)</error>: "second",
+}
+#@@ case duplicate nested tuple literal keys should be highlighted
+#@@ main test.bzl
+d = {
+  (("a", 1), (False, None)): "first",
+  <error descr="Duplicate dictionary key.">(("a", 1.0), (False, None))</error>: "second",
+}
+#@@ case all duplicate occurrences after the first one should be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  <error descr="Duplicate dictionary key.">"a"</error>: 2,
+  <error descr="Duplicate dictionary key.">"a"</error>: 3,
+}
+#@@ case different non numeric literal key types should not be highlighted as duplicates
+#@@ main test.bzl
+d = {
+  "1": "string",
+  1: "number",
+  True: "boolean",
+}
+#@@ case dynamic keys should not be highlighted as duplicates
+#@@ main test.bzl
+key = "a"
+
+d = {
+  "a": 1,
+  key: 2,
+  foo(): 3,
+  foo(): 4,
+  "a" + "": 5,
+}
+#@@ case tuple keys with dynamic elements should not be highlighted as duplicates
+#@@ main test.bzl
+key = "a"
+
+d = {
+  ("a", key): 1,
+  ("a", key): 2,
+}
+#@@ case duplicate keys in nested dict literals should be highlighted independently
+#@@ main test.bzl
+d = {
+  "outer": {
+    "inner": 1,
+    <error descr="Duplicate dictionary key.">"inner"</error>: 2,
+  },
+  <error descr="Duplicate dictionary key.">"outer"</error>: {
+    "inner": 3,
+  },
+}
+#@@ case escaped string duplicate should be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  <error descr="Duplicate dictionary key.">"\141"</error>: 2,
+}
+#@@ case triple quoted string duplicate should be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  <error descr="Duplicate dictionary key.">"""a"""</error>: 2,
+}
+#@@ case different string values should not be highlighted
+#@@ main test.bzl
+d = {
+  """a""": 1,
+  '""a""': 2,
+}
+#@@ case double negative duplicate should be highlighted
+#@@ main test.bzl
+d = {
+  1: "first",
+  <error descr="Duplicate dictionary key.">-(-1)</error>: "second",
+}
+#@@ case rounded float duplicate should be highlighted
+#@@ main test.bzl
+d = {
+  1.0: "first",
+  <error descr="Duplicate dictionary key.">1.0000000000000001</error>: "second",
+}
+#@@ case different integer and float values should not be highlighted
+#@@ main test.bzl
+d = {
+  9007199254740993: "integer",
+  9007199254740993.0: "float",
+}
+#@@ case raw string duplicate should be highlighted
+#@@ main test.bzl
+d = {
+  "a": 1,
+  <error descr="Duplicate dictionary key.">r"a"</error>: 2,
+}
+#@@ case exact large integer and float duplicate should be highlighted
+#@@ main test.bzl
+same = {
+  1152921504606846976: 1, 
+  <error descr="Duplicate dictionary key.">1152921504606846976.0</error>: 2
+}      
+different = {
+  1152921504606847000: 1, 
+  1152921504606846976.0: 2
+}
+#@@ case starlark string escape duplicate keys should be highlighted
+#@@ main test.bzl
+d = {
+  "\a": 1,
+  <error descr="Duplicate dictionary key.">"\007"</error>: 2,
+
+  "\v": 3,
+  <error descr="Duplicate dictionary key.">"\013"</error>: 4,
+
+  "\b": 5,
+  <error descr="Duplicate dictionary key.">"\010"</error>: 6,
+
+  "\f": 7,
+  <error descr="Duplicate dictionary key.">"\014"</error>: 8,
+
+  "\n": 9,
+  <error descr="Duplicate dictionary key.">"\012"</error>: 10,
+
+  "\r": 11,
+  <error descr="Duplicate dictionary key.">"\015"</error>: 12,
+
+  "\t": 13,
+  <error descr="Duplicate dictionary key.">"\011"</error>: 14,
+
+  "\\": 15,
+  <error descr="Duplicate dictionary key.">"\134"</error>: 16,
+
+  "\"": 17,
+  <error descr="Duplicate dictionary key.">"\042"</error>: 18,
+
+  "'": 19,
+  <error descr="Duplicate dictionary key.">"\047"</error>: 20,
+
+  "\a-letter": 21,
+  "a-letter": 22,
+
+  "\v-letter": 23,
+  "v-letter": 24,
+  
+  "é": 25,
+  <error descr="Duplicate dictionary key.">"\303\251"</error>: 26,
+  "\351": 27,
+  
+  "😀": 28,
+  <error descr="Duplicate dictionary key.">"\360\237\230\200"</error>: 29,
+}
+#@@ end

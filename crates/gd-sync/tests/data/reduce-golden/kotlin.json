@@ -1,0 +1,164 @@
+[
+  {
+    "label": "//kotlin:library",
+    "kind": "kt_jvm_library",
+    "build_file": "kotlin/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "@@rules_java+//toolchains:current_java_toolchain",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "kotlin/Lib.kt"
+      }
+    ],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/library.jar",
+          "interface_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/library.abi.jar",
+          "source_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/library-sources.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": null,
+      "kotlin": true
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": false
+  },
+  {
+    "label": "//kotlin:binary",
+    "kind": "kt_jvm_binary",
+    "build_file": "kotlin/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//kotlin:library",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_java+//toolchains:current_java_toolchain",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "kotlin/Bin.kt"
+      }
+    ],
+    "jvm": {
+      "main_class": "com.example.kotlin.BinKt",
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/binary.jar",
+          "interface_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/binary.abi.jar",
+          "source_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/binary-sources.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": null,
+      "kotlin": true
+    },
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false
+  },
+  {
+    "label": "//kotlin:test",
+    "kind": "kt_jvm_test",
+    "build_file": "kotlin/BUILD",
+    "tags": [],
+    "testonly": true,
+    "deps": [
+      {
+        "label": "//kotlin:library",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_jvm_external++maven+maven//:junit_junit",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_java+//toolchains:current_java_toolchain",
+        "kind": "Other"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "kotlin/Test.kt"
+      }
+    ],
+    "jvm": {
+      "main_class": "com.google.testing.junit.runner.BazelTestRunner",
+      "test_class": "com.example.kotlin.LibTest",
+      "jars": [
+        {
+          "class_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/test.jar",
+          "interface_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/test.abi.jar",
+          "source_jar": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/kotlin/test-sources.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": null,
+      "kotlin": true
+    },
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false
+  },
+  {
+    "label": "@@rules_kotlin+//kotlin/compiler:kotlin-stdlib",
+    "kind": "kt_jvm_import",
+    "build_file": "/ob/external/rules_kotlin+/kotlin/compiler/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "@@rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git//:lib/kotlin-stdlib_jar",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [],
+    "jvm": {
+      "main_class": null,
+      "test_class": null,
+      "jars": [
+        {
+          "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+          "interface_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+          "source_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-sources.jar"
+        },
+        {
+          "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+          "interface_jar": null,
+          "source_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-sources.jar"
+        }
+      ],
+      "generated_jars": [],
+      "javac_opts": [],
+      "jdk_home": null,
+      "kotlin": true
+    },
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": true,
+    "generator_name": "kotlin-stdlib"
+  }
+]

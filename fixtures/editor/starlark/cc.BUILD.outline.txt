@@ -1,0 +1,5 @@
+variable COPTS 234..326 name 234..239
+struct lib [cc_library] 328..571 name 351..356
+struct main [cc_binary] 573..649 name 595..601
+struct lib_test [cc_test] 651..790 name 671..681
+struct generated [gen] 792..831 name 803..814

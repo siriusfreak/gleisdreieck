@@ -1,0 +1,42 @@
+{
+  "argv": [
+    "test",
+    "//cpp:failing_test",
+    "--build_event_json_file=$DATA/bep-test-cpp.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//cpp:failing_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 382,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[35mWARNING: \u001b[0mBuild option --test_env has changed, discarding analysis cache (this can be expensive, see https://bazel.build/advanced/performance/iteration-speed).\n\u001b[32mAnalyzing:\u001b[0m target //cpp:failing_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //cpp:failing_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //cpp:failing_test (0 packages loaded, 1383 targets configured).\n\u001b[31m\u001b[1mFAIL: \u001b[0m//cpp:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //cpp:failing_test:\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //cpp:failing_test up-to-date:\n  bazel-bin/cpp/failing_test\n\u001b[32mINFO: \u001b[0mElapsed time: 0.338s, Critical Path: 0.15s\n\u001b[32mINFO: \u001b[0m2 processes: 32 action cache hit, 1 internal, 1 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed, 1 test FAILED, 2 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //cpp:failing_test:\nRunning main() from gmock_main.cc\n[==========] Running 2 tests from 1 test suite.\n[----------] Global test environment set-up.\n[----------] 2 tests from Failing\n[ RUN      ] Failing.Passes\n[       OK ] Failing.Passes (0 ms)\n[ RUN      ] Failing.Fails\ncpp/failing_test.cpp:7: Failure\nExpected equality of these values:\n  multilang::Add(1, 1)\n    Which is: 2\n  3\ndeliberate failure\n\n[  FAILED  ] Failing.Fails (0 ms)\n[----------] 2 tests from Failing (0 ms total)\n\n[----------] Global test environment tear-down\n[==========] 2 tests from 1 test suite ran. (0 ms total)\n[  PASSED  ] 1 test.\n[  FAILED  ] 1 test, listed below:\n[  FAILED  ] Failing.Fails\n\n 1 FAILED TEST\n================================================================================\n//cpp:failing_test                                                       \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.1s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log\n\nExecuted 1 out of 1 test: \u001b[0m\u001b[31m\u001b[1m1 fails locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 385,
+  "exit": 3,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-cpp.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.xml",
+      "file": "testlogs/cpp/cpp/failing_test/test.xml"
+    }
+  ]
+}

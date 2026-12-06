@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-tests-pass_test.sh",
+    "--curses=no",
+    "--color=no",
+    "//tests:pass_test"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 108,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //tests:pass_test (0 packages loaded, 0 targets configured)\nAnalyzing: target //tests:pass_test (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //tests:pass_test (0 packages loaded, 11 targets configured).\nINFO: Found 1 target...\nTarget //tests:pass_test up-to-date:\n  bazel-bin/tests/pass_test.sh\nINFO: Elapsed time: 0.083s, Critical Path: 0.00s\nINFO: 1 process: 7 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 5,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 113,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/tests-pass_test.sh"
+    }
+  ]
+}

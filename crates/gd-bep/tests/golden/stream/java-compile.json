@@ -1,0 +1,34 @@
+[
+  {
+    "path": "/WS/BUILD.bazel",
+    "line": 2,
+    "column": 13,
+    "severity": "Error",
+    "message": "Building libcalc.jar (1 source file) failed: (Exit 1): java failed: error executing Javac command (from target //:calc) external/rules_java++toolchains+remotejdk21_macos_aarch64/bin/java '--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED' '--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED' ... (remaining 19 arguments skipped)",
+    "label": null
+  },
+  {
+    "path": "/WS/src/main/java/com/example/Calc.java",
+    "line": 12,
+    "column": 85,
+    "severity": "Warning",
+    "message": "[unchecked] unchecked call to add(E) as a member of the raw type List\n  public static void usesOld() { java.util.List l = new java.util.ArrayList(); l.add(\"x\"); }\n                                                                                    ^\n  where E is a type-variable:\n    E extends Object declared in interface List",
+    "label": null
+  },
+  {
+    "path": "/WS/src/main/java/com/example/Calc.java",
+    "line": 5,
+    "column": 18,
+    "severity": "Error",
+    "message": "incompatible types: int cannot be converted to String\n    String s = a + b;\n                 ^",
+    "label": null
+  },
+  {
+    "path": "/WS/src/main/java/com/example/Calc.java",
+    "line": 6,
+    "column": 12,
+    "severity": "Error",
+    "message": "cannot find symbol\n    return undefinedVar;\n           ^\n  symbol:   variable undefinedVar\n  location: class Calc",
+    "label": null
+  }
+]

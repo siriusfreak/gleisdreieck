@@ -1,0 +1,42 @@
+[
+  {
+    "path": "/WS/src/util.h",
+    "line": 5,
+    "column": 10,
+    "severity": "Error",
+    "message": "missing.h: No such file or directory\n    5 | #include \"missing.h\"\n      |          ^~~~~~~~~~~",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main.c",
+    "line": 7,
+    "column": 5,
+    "severity": "Error",
+    "message": "'y' undeclared (first use in this function)\n    7 |     y = 1;\n      |     ^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main.c",
+    "line": 7,
+    "column": 5,
+    "severity": "Info",
+    "message": "each undeclared identifier is reported only once for each function it appears in",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main.c",
+    "line": 6,
+    "column": 9,
+    "severity": "Warning",
+    "message": "unused variable 'x' [-Wunused-variable]\n    6 |     int x;\n      |         ^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/other.c",
+    "line": 3,
+    "column": 1,
+    "severity": "Error",
+    "message": "expected ';' before '}' token",
+    "label": "//pkg:target"
+  }
+]

@@ -1,0 +1,32 @@
+FILE
+  StarlarkFunctionDeclaration(FUNCTION_DECLARATION)('f')
+    PsiElement(def)('def')
+    PsiWhiteSpace(' ')
+    PsiElement(identifier)('f')
+    StarlarkParameterList(PARAMETER_LIST)
+      PsiElement(()('(')
+      StarlarkMandatoryParameter(MANDATORY_PARAMETER)('a')
+        PsiElement(identifier)('a')
+      PsiElement(,)(',')
+      PsiWhiteSpace('\n      ')
+      StarlarkMandatoryParameter(MANDATORY_PARAMETER)('b')
+        PsiElement(identifier)('b')
+      PsiErrorElement:')' or ',' expected
+        <empty list>
+    PsiWhiteSpace('\n      ')
+    StarlarkStatementList(STATEMENT_LIST)
+      StarlarkTypeDeclarationStatement(TYPE_DECLARATION_STATEMENT)
+        StarlarkReferenceExpression(REFERENCE_EXPRESSION)('c')
+          PsiElement(identifier)('c')
+        StarlarkTypeAnnotation(TYPE_ANNOTATION)
+          PsiElement(:)(':')
+          PsiErrorElement:<expression> expected
+            <empty list>
+      PsiErrorElement:Unindent does not match any outer indentation level
+        <empty list>
+  PsiWhiteSpace('\n    ')
+  StarlarkReturnStatement(RETURN_STATEMENT)
+    PsiElement(return)('return')
+    PsiWhiteSpace(' ')
+    StarlarkIntegerLiteralExpression(INTEGER_LITERAL_EXPRESSION)
+      PsiElement(integer)('1')

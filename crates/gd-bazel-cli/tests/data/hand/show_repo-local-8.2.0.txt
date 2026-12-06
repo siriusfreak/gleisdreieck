@@ -1,0 +1,18 @@
+## @mylib:
+# <builtin>
+local_repository(
+  name = "mylib+",
+  path = "third_party/mylib",
+)
+# Rule mylib+ instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+
+## @@bazel_tools:
+# <builtin>
+local_repository(
+  name = "bazel_tools",
+  path = "$OUTPUT_USER_ROOT/install/55c7f07a5faee0ad203bf30ee6ff4fe1/embedded_tools",
+)
+# Rule bazel_tools instantiated at (most recent call last):
+#   <builtin> in <toplevel>
+

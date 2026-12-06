@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "mod",
+    "dump_repo_mapping",
+    ""
+  ],
+  "argv_prefix": [
+    "mod",
+    "dump_repo_mapping"
+  ],
+  "chunks": [
+    {
+      "after_ms": 84,
+      "stderr": "",
+      "stdout": "{\"\":\"\",\"ws_minimal\":\"\",\"bazel_tools\":\"bazel_tools\",\"local_config_platform\":\"local_config_platform\"}\n"
+    },
+    {
+      "after_ms": 4,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 88,
+  "exit": 0,
+  "writes": []
+}

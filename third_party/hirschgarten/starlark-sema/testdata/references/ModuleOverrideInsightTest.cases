@@ -1,0 +1,9 @@
+#@@ case should resolve reference to original bazel_dep
+#@@ unsupported no checkHighlighting
+#@@ case should not resolve if bazel_dep is missing
+#@@ unsupported no checkHighlighting
+#@@ case should highlight missing matching bazel_dep()
+#@@ main MODULE.bazel
+bazel_dep(name = "dep", version="1.2.3")
+<error descr="Missing bazel_dep to be overridden.">archive_override</error>(module_name = "dep_wrong")
+#@@ end

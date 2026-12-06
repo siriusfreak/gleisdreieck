@@ -1,0 +1,13 @@
+configs: ["ci", "batch", "quoted config"]
+import TextRange { start: 55, end: 87 } -> /ws/tools/common.bazelrc
+import TextRange { start: 99, end: 123 } -> /ws/user.bazelrc
+common None: [--enable_bzlmod = None]
+startup None: [--watchfs = None] [--host_jvm_args = Some("-Xmx4g")]
+build None: [--keep_going = None] [--announce = None] [-c = Some("opt")]
+build Some("ci"): [--remote_cache = Some("grpc://cache:9092")] [--experimental_allow_tags_propagation = None] [--noexperimental_allow_unresolved_symlinks = None]
+build Some("ci"): [--define = Some("ij_product=\"intellij-2025.1\"")]
+test None: [--test_output = Some("errors")] [--batch = None]
+build None: [--//my:setting = Some("true")] [--@rules_go//go/config:race = None]
+build None: [-- = Some("-//experimental/... //...")]
+query Some("batch"): [--nosuch_flag_xyz = None]
+build Some("quoted config"): [--keep_going = None]

@@ -1,0 +1,32 @@
+name | insert="name = \"$0\"," (snippet) | Property | detail=required | sort=0_000_name
+deps | insert="deps = [$0]," (snippet) | Property | detail== [] | sort=0_001_deps
+srcs | insert="srcs = [$0]," (snippet) | Property | detail== [] | sort=0_002_srcs
+data | insert="data = [$0]," (snippet) | Property | detail== [] | sort=0_003_data
+resources | insert="resources = [$0]," (snippet) | Property | detail== [] | sort=0_004_resources
+add_exports | insert="add_exports = [$0]," (snippet) | Property | detail== [] | sort=0_005_add_exports
+add_opens | insert="add_opens = [$0]," (snippet) | Property | detail== [] | sort=0_006_add_opens
+aspect_hints | insert="aspect_hints = $0," (snippet) | Property | sort=0_007_aspect_hints
+bootclasspath | insert="bootclasspath = $0," (snippet) | Property | detail== None | sort=0_008_bootclasspath
+compatible_with | insert="compatible_with = $0," (snippet) | Property | sort=0_009_compatible_with
+deprecation | insert="deprecation = $0," (snippet) | Property | sort=0_010_deprecation
+exec_compatible_with | insert="exec_compatible_with = $0," (snippet) | Property | sort=0_011_exec_compatible_with
+exec_group_compatible_with | insert="exec_group_compatible_with = $0," (snippet) | Property | sort=0_012_exec_group_compatible_with
+exec_properties | insert="exec_properties = $0," (snippet) | Property | sort=0_013_exec_properties
+exported_plugins | insert="exported_plugins = [$0]," (snippet) | Property | detail== [] | sort=0_014_exported_plugins
+exports | insert="exports = [$0]," (snippet) | Property | detail== [] | sort=0_015_exports
+features | insert="features = $0," (snippet) | Property | sort=0_016_features
+javabuilder_jvm_flags | insert="javabuilder_jvm_flags = [$0]," (snippet) | Property | detail== [] | sort=0_017_javabuilder_jvm_flags
+javacopts | insert="javacopts = [$0]," (snippet) | Property | detail== [] | sort=0_018_javacopts
+licenses | insert="licenses = $0," (snippet) | Property | sort=0_019_licenses
+neverlink | insert="neverlink = $0," (snippet) | Property | detail== False | sort=0_020_neverlink
+package_metadata | insert="package_metadata = $0," (snippet) | Property | sort=0_021_package_metadata
+plugins | insert="plugins = [$0]," (snippet) | Property | detail== [] | sort=0_022_plugins
+proguard_specs | insert="proguard_specs = [$0]," (snippet) | Property | detail== [] | sort=0_023_proguard_specs
+resource_strip_prefix | insert="resource_strip_prefix = \"$0\"," (snippet) | Property | detail== "" | sort=0_024_resource_strip_prefix
+restricted_to | insert="restricted_to = $0," (snippet) | Property | sort=0_025_restricted_to
+runtime_deps | insert="runtime_deps = [$0]," (snippet) | Property | detail== [] | sort=0_026_runtime_deps
+tags | insert="tags = $0," (snippet) | Property | sort=0_027_tags
+target_compatible_with | insert="target_compatible_with = $0," (snippet) | Property | sort=0_028_target_compatible_with
+testonly | insert="testonly = $0," (snippet) | Property | sort=0_029_testonly
+toolchains | insert="toolchains = $0," (snippet) | Property | sort=0_030_toolchains
+visibility | insert="visibility = $0," (snippet) | Property | sort=0_031_visibility

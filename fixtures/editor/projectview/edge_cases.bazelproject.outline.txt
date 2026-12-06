@@ -1,0 +1,3 @@
+targets 2:0-4:0 name 2:0-2:7
+index_all_files_in_directories 5:0-6:0 name 5:0-5:30
+index_additional_files_in_directories 6:0-8:0 name 6:0-6:37

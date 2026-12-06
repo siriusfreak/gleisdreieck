@@ -1,0 +1,8 @@
+# LibTest.kt (Kotlin)
+  6: TestClass { fqcn: "com.example.kotlin.LibTest" }    | class LibTest {
+  8: TestMethod { fqcn: "com.example.kotlin.LibTest", method: "fails on purpose" }    | fun `fails on purpose`() {
+ 13: TestMethod { fqcn: "com.example.kotlin.LibTest", method: "passes" }    | @Test fun passes() = Unit
+ 17: TestClass { fqcn: "com.example.kotlin.LibTest$Nested" }    | inner class Nested {
+ 19: TestMethod { fqcn: "com.example.kotlin.LibTest$Nested", method: "nestedTest" }    | fun nestedTest() {}
+ 24: Main    | fun main(args: Array<String>) {}
+ 30: Main    | fun main() {

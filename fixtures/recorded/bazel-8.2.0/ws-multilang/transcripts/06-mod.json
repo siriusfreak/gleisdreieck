@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "mod",
+    "show_repo",
+    "@@rules_java+",
+    "@@rules_kotlin+",
+    "@@rules_python+",
+    "@@rules_go+",
+    "@@rules_cc+"
+  ],
+  "argv_prefix": [
+    "mod",
+    "show_repo"
+  ],
+  "chunks": [
+    {
+      "after_ms": 82,
+      "stderr": "",
+      "stdout": "## @@rules_java+:\n# <builtin>\nhttp_archive(\n  name = \"rules_java+\",\n  urls = [\"https://github.com/bazelbuild/rules_java/releases/download/8.11.0/rules_java-8.11.0.tar.gz\"],\n  integrity = \"sha256-0xtsaeR5/6RUYLZNycd5KkMcrHIe+NUhn8n2A/ov+Hc=\",\n  strip_prefix = \"\",\n  remote_file_urls = {},\n  remote_file_integrity = {},\n  remote_patches = {},\n  remote_patch_strip = 0,\n)\n# Rule rules_java+ instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n# Rule http_archive defined at (most recent call last):\n#   $OUTPUT_BASE/external/bazel_tools/tools/build_defs/repo/http.bzl:392:31 in <toplevel>\n\n## @@rules_kotlin+:\n# <builtin>\nhttp_archive(\n  name = \"rules_kotlin+\",\n  urls = [\"https://github.com/bazelbuild/rules_kotlin/releases/download/v2.1.3/rules_kotlin-v2.1.3.tar.gz\"],\n  integrity = \"sha256-4USKVrJGJAeyaI3qht9cN1s2oJkb1HjC3dlMlxaBJeI=\",\n  strip_prefix = \"\",\n  remote_file_urls = {},\n  remote_file_integrity = {},\n  remote_patches = {\"https://bcr.bazel.build/modules/rules_kotlin/2.1.3/patches/module_dot_bazel_version.patch\": \"sha256-8+/LYzyPnK8jzkCpdir1iTJRoRO3n7jNG+TNTKMeNnA=\"},\n  remote_patch_strip = 1,\n)\n# Rule rules_kotlin+ instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n# Rule http_archive defined at (most recent call last):\n#   $OUTPUT_BASE/external/bazel_tools/tools/build_defs/repo/http.bzl:392:31 in <toplevel>\n\n## @@rules_python+:\n# <builtin>\nhttp_archive(\n  name = \"rules_python+\",\n  urls = [\"https://github.com/bazel-contrib/rules_python/releases/download/1.4.1/rules_python-1.4.1.tar.gz\"],\n  integrity = \"sha256-n587MAqSZOTHeZkxLOZjvl3umlbjYaH2/n7GDhvu+aM=\",\n  strip_prefix = \"rules_python-1.4.1\",\n  remote_file_urls = {},\n  remote_file_integrity = {},\n  remote_patches = {\"https://bcr.bazel.build/modules/rules_python/1.4.1/patches/module_dot_bazel_version.patch\": \"sha256-jog4iTSLzT5uaLYtQ2JMuD3PDk75GvQ4SxEQaU3cb7o=\"},\n  remote_patch_strip = 1,\n)\n# Rule rules_python+ instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n# Rule http_archive defined at (most recent call last):\n#   $OUTPUT_BASE/external/bazel_tools/tools/build_defs/repo/http.bzl:392:31 in <toplevel>\n\n## @@rules_go+:\n# <builtin>\nhttp_archive(\n  name = \"rules_go+\",\n  urls = [\"https://github.com/bazel-contrib/rules_go/releases/download/v0.54.1/rules_go-v0.54.1.zip\"],\n  integrity = \"sha256-Ewc5cEVAyqFOd8VIELnwHW2a6JfVPu3OtA/Wt178PCM=\",\n  strip_prefix = \"\",\n  remote_file_urls = {},\n  remote_file_integrity = {},\n  remote_patches = {\"https://bcr.bazel.build/modules/rules_go/0.54.1/patches/module_dot_bazel_version.patch\": \"sha256-4GfqIIe6low1vA7I1zi2960kXv84d2Yh/aecQtQoF7g=\"},\n  remote_patch_strip = 1,\n)\n# Rule rules_go+ instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n# Rule http_archive defined at (most recent call last):\n#   $OUTPUT_BASE/external/bazel_tools/tools/build_defs/repo/http.bzl:392:31 in <toplevel>\n\n## @@rules_cc+:\n# <builtin>\nhttp_archive(\n  name = \"rules_cc+\",\n  urls = [\"https://github.com/bazelbuild/rules_cc/releases/download/0.1.1/rules_cc-0.1.1.tar.gz\"],\n  integrity = \"sha256-cS13hosxUt1hjE1k+q3e/MWWX5D13m5t0dXdzQvoLUI=\",\n  strip_prefix = \"rules_cc-0.1.1\",\n  remote_file_urls = {},\n  remote_file_integrity = {},\n  remote_patches = {\"https://bcr.bazel.build/modules/rules_cc/0.1.1/patches/module_dot_bazel_version.patch\": \"sha256-2WyM/DEOM/Dj9MQU0Jl79eQ0Ju3QHGsgIuLO1OIwdt4=\"},\n  remote_patch_strip = 1,\n)\n# Rule rules_cc+ instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n# Rule http_archive defined at (most recent call last):\n#   $OUTPUT_BASE/external/bazel_tools/tools/build_defs/repo/http.bzl:392:31 in <toplevel>\n\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 85,
+  "exit": 0,
+  "writes": []
+}

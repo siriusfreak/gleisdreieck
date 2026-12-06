@@ -1,0 +1,14 @@
+[projectStructure]
+excluded = ["bazel-bin", "bazel-out", "bazel-testlogs", "bazel-ws", ".bazelbsp"]
+
+[languages.java]
+jdk = "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64"
+
+[languages.python]
+interpreter = "/ob/external/rules_python++python+python_3_12/bin/python3"
+
+[languages.pluginFormatters]
+starlark = "gleisdreieck.bazel"
+
+[languageServers.gopls.settings]
+directoryFilters = ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-ws"]

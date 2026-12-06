@@ -1,0 +1,8 @@
+//extra:BUILD.bazel
+//extra:c
+//extra:g
+//extra:g.txt
+//extra:s
+//extra:s2
+@bazel_tools//tools/sh:bzl_srcs
+@bazel_tools//tools/sh:toolchain_type

@@ -1,0 +1,49 @@
+{
+  "argv": [
+    "test",
+    "//tests:skipped_test",
+    "--build_event_json_file=$DATA/bep-run-d6427600c24b5ff0.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:skipped_test",
+    "--build_event_json_file=",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov"
+  ],
+  "chunks": [
+    {
+      "after_ms": 481,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\nTarget //tests:skipped_test failed to build\nUse --verbose_failures to see the command lines of failed build steps.\n\u001b[31m\u001b[1mERROR: \u001b[0mAnalysis of target '//tests:skipped_test' failed; build aborted: Target //tests:skipped_test is incompatible and cannot be built, but was explicitly requested.\nDependency chain:\n    //tests:skipped_test (e5d0b4)   <-- target platform (@@platforms//host:host) didn't satisfy constraint //:feature_unavailable\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 58,
+      "stderr": "\u001b[32mINFO: \u001b[0mElapsed time: 0.382s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 internal.\n\u001b[31m\u001b[1mERROR: \u001b[0mBuild did NOT complete successfully\n\u001b[31m\u001b[1mFAILED:\u001b[0m \n\u001b[31m\u001b[1mERROR: \u001b[0mNo test targets were found, yet testing was requested\n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": ""
+    },
+    {
+      "after_ms": 25,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 564,
+  "exit": 1,
+  "writes": [
+    {
+      "file": "bep-12-test.json",
+      "from_arg": "--build_event_json_file"
+    }
+  ]
+}

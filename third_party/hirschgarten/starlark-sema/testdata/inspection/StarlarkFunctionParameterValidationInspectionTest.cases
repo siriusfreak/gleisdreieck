@@ -1,0 +1,66 @@
+#@@ case duplicate parameter name in function should be highlighted
+#@@ main test.bzl
+def f(a, <error descr="Duplicate parameter name 'a'.">a</error>):
+    pass
+#@@ case duplicate parameter name in lambda should be highlighted
+#@@ main test.bzl
+x = lambda a, <error descr="Duplicate parameter name 'a'.">a</error>: a
+#@@ case duplicate parameter across kinds should be highlighted
+#@@ main test.bzl
+def f1(a, <error descr="Duplicate parameter name 'a'.">*a</error>):
+    pass
+def f2(*a, <error descr="Duplicate parameter name 'a'.">a = 1</error>):
+    pass
+#@@ case multiple variadic parameters should be highlighted
+#@@ main test.bzl
+def f(*args, <error descr="Function can have at most one *args parameter.">*more</error>):
+    pass
+#@@ case mandatory after optional before variadic in function should be highlighted
+#@@ main test.bzl
+def f(a = 1, <error descr="Mandatory parameter cannot follow an optional parameter.">b</error>):
+    pass
+#@@ case mandatory after optional before variadic in lambda should be highlighted
+#@@ main test.bzl
+x = lambda a = 1, <error descr="Mandatory parameter cannot follow an optional parameter.">b</error>: b
+#@@ case mandatory parameter after keyword variadic should be highlighted
+#@@ main test.bzl
+def f(**kwargs, <error descr="Function can have at most one **kwargs parameter, and no other parameters are allowed after **kwargs.">a</error>):
+    pass
+#@@ case optional parameter after keyword variadic should be highlighted
+#@@ main test.bzl
+def f(**kwargs, <error descr="Function can have at most one **kwargs parameter, and no other parameters are allowed after **kwargs.">a=1</error>):
+    pass
+#@@ case variadic parameter after keyword variadic should be highlighted
+#@@ main test.bzl
+def f(**kwargs, <error descr="Function can have at most one **kwargs parameter, and no other parameters are allowed after **kwargs.">*args</error>):
+    pass
+#@@ case multiple keyword variadic should be highlighted
+#@@ main test.bzl
+def f(**kwargs, <error descr="Function can have at most one **kwargs parameter, and no other parameters are allowed after **kwargs.">**more</error>):
+    pass
+#@@ case correct parameter order should not be highlighted
+#@@ main test.bzl
+def f(a, b = 1, *args, c, d = 2, **kwargs):
+    pass
+x = lambda p, q = 1, *args, r, **kwargs: p
+#@@ case bare star followed by keyword variadic should be highlighted
+#@@ main test.bzl
+def e8(a, <error descr="Bare * must be followed by keyword-only parameters.">*</error>, **k):
+    pass
+#@@ case bare star at the end should be highlighted
+#@@ main test.bzl
+def f(a, <error descr="Bare * must be followed by keyword-only parameters.">*</error>):
+    pass
+#@@ case bare star followed by variadic should be highlighted
+#@@ main test.bzl
+def f(a, <error descr="Bare * must be followed by keyword-only parameters.">*</error>, <error descr="Function can have at most one *args parameter.">*more</error>):
+    pass
+#@@ case bare star followed by keyword-only mandatory should not be highlighted
+#@@ main test.bzl
+def f(a, *, b):
+    pass
+#@@ case bare star followed by keyword-only optional should not be highlighted
+#@@ main test.bzl
+def f(a, *, b = 1):
+    pass
+#@@ end

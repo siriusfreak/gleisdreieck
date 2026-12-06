@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-go-binary.sh",
+    "--curses=no",
+    "--color=no",
+    "//go:binary"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 207,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //go:binary (0 packages loaded, 0 targets configured)\nAnalyzing: target //go:binary (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //go:binary (0 packages loaded, 4824 targets configured).\nINFO: Found 1 target...\nTarget //go:binary up-to-date:\n  bazel-bin/go/binary_/binary\nINFO: Elapsed time: 0.183s, Critical Path: 0.01s\nINFO: 1 process: 11 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 5,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 212,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/go-binary.sh"
+    }
+  ]
+}

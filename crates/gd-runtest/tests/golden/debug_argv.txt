@@ -1,0 +1,29 @@
+JavaTest { port: 5005 }
+  test
+  //java:test
+  --build_event_json_file=$DATA/bep-run-0123456789abcdef.json
+  --curses=no
+  --color=yes
+  --remote_download_regex=.*/test\.log
+  --remote_download_regex=.*/test\.xml
+  --remote_download_regex=.*/test\.lcov
+  --config=ci
+  --extra
+  --test_arg=a
+  --test_arg=--wrapper_script_flag=--debug=5005
+  --test_output=streamed
+  --test_strategy=exclusive
+  --test_timeout=9999
+  --nocache_test_results
+  --test_sharding_strategy=disabled
+JavaBinary { port: 5006 }
+  run
+  //java:binary
+  --build_event_json_file=$DATA/bep-run-0123456789abcdef.json
+  --curses=no
+  --color=yes
+  --config=ci
+  --extra
+  --
+  --wrapper_script_flag=--debug=5006
+  a

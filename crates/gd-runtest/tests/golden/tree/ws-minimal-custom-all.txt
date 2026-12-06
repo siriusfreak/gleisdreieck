@@ -1,0 +1,5 @@
+S //tests:pass_test — PASSED 100ms @/ws/tests/BUILD.bazel:0   [T://tests:pass_test]
+S //tests:sharded_test — PASSED 100ms @/ws/tests/BUILD.bazel:0   [T://tests:sharded_test]
+S //tests:noide_test — PASSED 200ms @/ws/tests/BUILD.bazel:0   [T://tests:noide_test]
+S //tests:flaky_test — PASSED 100ms (+2 output) @/ws/tests/BUILD.bazel:0   [T://tests:flaky_test]
+S //tests:skipped_test — SKIPPED: SKIPPED @/ws/tests/BUILD.bazel:0   [T://tests:skipped_test]

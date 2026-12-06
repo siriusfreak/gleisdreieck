@@ -1,0 +1,74 @@
+[
+  {
+    "path": "/WS/ccerr/BUILD.bazel",
+    "line": 2,
+    "column": 11,
+    "severity": "Error",
+    "message": "Compiling ccerr/bad.cc failed: (Exit 1): cc_wrapper.sh failed: error executing CppCompile command (from target //ccerr:bad) external/rules_cc++cc_configure_extension+local_config_cc/cc_wrapper.sh -U_FORTIFY_SOURCE -fstack-protector -Wall -Wthread-safety -Wself-assign -Wunused-but-set-parameter -Wno-free-nonheap-object ... (remaining 23 arguments skipped)",
+    "label": null
+  },
+  {
+    "path": "/WS/ccerr/bad.cc",
+    "line": 5,
+    "column": 10,
+    "severity": "Error",
+    "message": "use of undeclared identifier 'y'\n    5 |   return y + x;\n      |          ^",
+    "label": null
+  },
+  {
+    "path": "/WS/ccerr/bad.cc",
+    "line": 9,
+    "column": 3,
+    "severity": "Error",
+    "message": "no matching function for call to 'helper'\n    9 |   helper(\"str\");\n      |   ^~~~~~",
+    "label": null
+  },
+  {
+    "path": "/WS/ccerr/bad.cc",
+    "line": 3,
+    "column": 5,
+    "severity": "Info",
+    "message": "candidate function not viable: no known conversion from 'const char[4]' to 'int' for 1st argument\n    3 | int helper(int x) {\n      |     ^      ~~~~~",
+    "label": null
+  },
+  {
+    "path": "/WS/goerr/BUILD.bazel",
+    "line": 2,
+    "column": 11,
+    "severity": "Error",
+    "message": "GoCompilePkg goerr/bad.a failed: (Exit 1): builder failed: error executing GoCompilePkg command (from target //goerr:bad) bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_go++go_sdk+main___download_0/builder_reset/builder compilepkg -sdk external/rules_go++go_sdk+main___download_0 -goroot ... (remaining 23 arguments skipped)",
+    "label": null
+  },
+  {
+    "path": "/WS/goerr/bad.go",
+    "line": 3,
+    "column": 8,
+    "severity": "Error",
+    "message": "\"fmt\" imported and not used",
+    "label": null
+  },
+  {
+    "path": "/WS/goerr/bad.go",
+    "line": 6,
+    "column": 13,
+    "severity": "Error",
+    "message": "undefined: undefinedThing",
+    "label": null
+  },
+  {
+    "path": "/WS/goerr/bad.go",
+    "line": 10,
+    "column": 17,
+    "severity": "Error",
+    "message": "cannot use 5 (untyped int constant) as string value in variable declaration",
+    "label": null
+  },
+  {
+    "path": "/WS/goerr/bad.go",
+    "line": 11,
+    "column": 9,
+    "severity": "Error",
+    "message": "cannot use s (variable of type string) as int value in return statement",
+    "label": null
+  }
+]

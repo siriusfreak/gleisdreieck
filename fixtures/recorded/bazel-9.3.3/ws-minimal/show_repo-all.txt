@@ -1,0 +1,3 @@
+## @@bazel_tools:
+Builtin or overridden repo located at: $OUTPUT_USER_ROOT/install/25b359c75a0031ec25335ab093dbd48b/embedded_tools
+

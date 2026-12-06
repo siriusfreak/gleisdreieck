@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="python/test" tests="1" failures="0" errors="0">
+    <testcase name="python/test" status="run" duration="0" time="0"></testcase>
+      <system-out>
+Generated test.log (if the file is not UTF-8, then this may be unreadable):
+<![CDATA[exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from //python:test
+-----------------------------------------------------------------------------
+test_add (__main__.LibTest.test_add) ... ok
+test_add_negative (__main__.LibTest.test_add_negative) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+OK
+library!
+test!]]>
+      </system-out>
+    </testsuite>
+</testsuites>

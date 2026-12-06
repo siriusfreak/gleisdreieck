@@ -1,0 +1,4 @@
+common:bad <info descr="'--experimental_allow_unresolved_symlinks' is deprecated. use '--allow_unresolved_symlinks' instead.">--experimental_allow_unresolved_symlinks</info>
+common:bad <info descr="'--noexperimental_allow_unresolved_symlinks' is deprecated. use '--noallow_unresolved_symlinks' instead.">--noexperimental_allow_unresolved_symlinks</info>
+common:good --allow_analysis_cache_discard
+common:good --noallow_analysis_cache_discard

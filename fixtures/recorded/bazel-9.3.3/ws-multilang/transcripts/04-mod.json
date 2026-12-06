@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "mod",
+    "dump_repo_mapping",
+    ""
+  ],
+  "argv_prefix": [
+    "mod",
+    "dump_repo_mapping"
+  ],
+  "chunks": [
+    {
+      "after_ms": 81,
+      "stderr": "",
+      "stdout": "{\"maven\":\"rules_jvm_external++maven+maven\",\"pip\":\"rules_python++pip+pip\",\"\":\"\",\"ws_multilang\":\"\",\"platforms\":\"platforms\",\"rules_java\":\"rules_java+\",\"rules_jvm_external\":\"rules_jvm_external+\",\"rules_kotlin\":\"rules_kotlin+\",\"rules_python\":\"rules_python+\",\"rules_go\":\"rules_go+\",\"rules_cc\":\"rules_cc+\",\"googletest\":\"googletest+\",\"bazel_tools\":\"bazel_tools\"}\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 84,
+  "exit": 0,
+  "writes": []
+}

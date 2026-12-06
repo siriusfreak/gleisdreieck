@@ -1,0 +1,13 @@
+# Starlark (BUILD, WORKSPACE, MODULE.bazel, .bzl) — docs/DESIGN.md §3.10, verified snippet of
+# docs/research/verify-starlark-plumbing.md §1.3 without the language servers (D6). No `ui-mode` (it would disable the
+# syntax-provider highlights), no `tree-sitter` (ignored for plugin languages), no `formatter` (buildifier runs through
+# the plugin's `formatting` provider).
+id = "starlark"
+name = "Starlark"
+# `bazel` covers BUILD.bazel, MODULE.bazel, WORKSPACE.bazel, REPO.bazel, VENDOR.bazel; `bzlmod` covers WORKSPACE.bzlmod.
+extensions = ["bzl", "bazel", "bzlmod", "star", "sky"]
+# Exact (case-sensitive) names, plus a `*`/`?` pattern.
+filenames = ["BUILD", "WORKSPACE", "*.bzl.template"]
+line-comment = "#"
+indent = { tab-size = 4, insert-spaces = true }
+scratch-template = "load(\"@rules_cc//cc:defs.bzl\", \"cc_library\")\n\n$END$\n"

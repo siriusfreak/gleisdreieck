@@ -1,0 +1,12 @@
+warning: some JAR files in the classpath have the Kotlin Runtime library bundled into them
+src/main/kotlin/com/example/App.kt:5:16: error: unresolved reference 'undefinedThing'.
+        return undefinedThing + 1
+               ^^^^^^^^^^^^^^
+src/main/kotlin/com/example/App.kt:9:9: warning: variable 'unused' is never used
+    val unused = 3
+        ^^^^^^
+src/main/kotlin/com/example/Util.kt:12:18: error: type mismatch: inferred type is String but Int was expected
+SEVERE: Compilation failure: compile phase failed:
+src/main/kotlin/com/example/App.kt:5:16: error: unresolved reference 'undefinedThing'.
+        return undefinedThing + 1
+               ^^^^^^^^^^^^^^

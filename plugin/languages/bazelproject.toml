@@ -1,0 +1,8 @@
+# Bazel project views (.bazelproject, *.bazelproject) — docs/DESIGN.md §3.10, verified snippet of
+# docs/research/verify-starlark-plumbing.md §1.3. Section items are indented by two spaces (hirschgarten's format).
+id = "bazelproject"
+name = "Bazel Project View"
+extensions = ["bazelproject"]
+filenames = [".bazelproject"]
+line-comment = "#"
+indent = { tab-size = 2, insert-spaces = true }

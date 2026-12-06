@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bazel_targets",
+  "description": "List Bazel targets known to the IDE (from the last sync).",
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Substring of the label or target name (case-insensitive), e.g. \"server\" or \"//app:\"."
+    },
+    "package": {
+      "type": "string",
+      "description": "Only targets in this package or below it, e.g. \"//app\" or \"java/com/example\"."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["test", "binary", "any"],
+      "default": "any",
+      "description": "Only tests, only binaries, or any rule."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 100,
+      "description": "Most targets returned."
+    }
+  },
+  "additionalProperties": false
+}

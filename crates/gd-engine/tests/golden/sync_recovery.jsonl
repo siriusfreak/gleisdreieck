@@ -1,0 +1,3 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: not synced","tooltip":"This Bazel project has not been synced yet"}}
+{"Notify":{"root":"$WORKSPACE","level":"Warning","title":"The last Bazel sync was interrupted","body":"\"Sync\" did not finish (the IDE or the plugin stopped while it ran). Sync again to update the targets.","actions":[{"label":"Sync","command":"sync","arg":null}]}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: out of date","tooltip":"Bazel files changed since the last sync"}}

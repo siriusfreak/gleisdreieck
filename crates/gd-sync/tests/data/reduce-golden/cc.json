@@ -1,0 +1,62 @@
+[
+  {
+    "label": "//cpp:library",
+    "kind": "cc_library",
+    "build_file": "cpp/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "@@rules_cc+//cc:current_cc_toolchain",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "cpp/lib.cpp"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": false,
+    "external": false,
+    "generator_name": "library"
+  },
+  {
+    "label": "//cpp:binary",
+    "kind": "cc_binary",
+    "build_file": "cpp/BUILD",
+    "tags": [],
+    "testonly": false,
+    "deps": [
+      {
+        "label": "//cpp:library",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_cc+//:link_extra_lib",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@rules_cc+//cc:current_cc_toolchain",
+        "kind": "Compile"
+      },
+      {
+        "label": "@@bazel_tools//tools/cpp:malloc",
+        "kind": "Compile"
+      }
+    ],
+    "srcs": [
+      {
+        "Workspace": "cpp/main.cpp"
+      }
+    ],
+    "jvm": null,
+    "python": null,
+    "go": null,
+    "executable": true,
+    "external": false,
+    "generator_name": "binary"
+  }
+]

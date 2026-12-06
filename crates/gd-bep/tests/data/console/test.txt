@@ -1,0 +1,63 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: 4 targets (0 packages loaded, 0 targets configured)
+Analyzing: 4 targets (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed 4 targets (0 packages loaded, 4 targets configured).
+FAIL: //tests:fail_test (run 2 of 2) (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/run_2_of_2/test.log)
+INFO: From Testing //tests:fail_test (run 2 of 2):
+==================== Test output for //tests:fail_test (run 2 of 2):
+case a ... ok
+case b ... FAIL
+ran shard 0 of 1 (total cases: 2)
+================================================================================
+FAIL: //tests:flaky_test (run 2 of 2) (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/run_2_of_2/test_attempts/attempt_1.log)
+FAIL: //tests:flaky_test (run 1 of 2) (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/run_1_of_2/test_attempts/attempt_1.log)
+FAIL: //tests:fail_test (run 1 of 2) (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/run_1_of_2/test.log)
+
+FAILED: //tests:fail_test (Summary)
+      /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/run_2_of_2/test.log
+      /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/run_1_of_2/test.log
+INFO: From Testing //tests:fail_test (run 1 of 2):
+==================== Test output for //tests:fail_test (run 1 of 2):
+case a ... ok
+case b ... FAIL
+ran shard 0 of 1 (total cases: 2)
+================================================================================
+INFO: From Testing //tests:flaky_test (run 2 of 2):
+==================== Test output for //tests:flaky_test (run 2 of 2):
+case a ... ok
+flaky: first attempt fails
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+
+FLAKY: //tests:flaky_test (Summary)
+      /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/run_2_of_2/test_attempts/attempt_1.log
+      /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/run_1_of_2/test_attempts/attempt_1.log
+INFO: From Testing //tests:flaky_test (run 1 of 2):
+==================== Test output for //tests:flaky_test (run 1 of 2):
+case a ... ok
+flaky: first attempt fails
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+INFO: Found 4 test targets...
+INFO: Elapsed time: 0.830s, Critical Path: 0.69s
+INFO: 27 processes: 3 internal, 16 darwin-sandbox, 8 local.
+INFO: Build completed, 1 test FAILED, 27 total actions
+INFO: 
+//tests:pass_test                                                        PASSED in 0.4s
+  Stats over 2 runs: max = 0.4s, min = 0.4s, avg = 0.4s, dev = 0.0s
+//tests:fail_test                                                        FAILED in 2 out of 2 in 0.4s
+  Stats over 2 runs: max = 0.4s, min = 0.3s, avg = 0.3s, dev = 0.0s
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/run_2_of_2/test.log
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/run_1_of_2/test.log
+//tests:sharded_test                                                     PASSED in 0.4s
+  Stats over 4 runs: max = 0.4s, min = 0.4s, avg = 0.4s, dev = 0.0s
+//tests:flaky_test                                                        FLAKY, failed in 2 out of 4 in 0.3s
+  Stats over 4 runs: max = 0.3s, min = 0.1s, avg = 0.2s, dev = 0.1s
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/run_2_of_2/test_attempts/attempt_1.log
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/run_1_of_2/test_attempts/attempt_1.log
+
+Executed 4 out of 4 tests: 3 tests pass and 1 fails locally.
+INFO: Build Event Protocol files produced successfully.

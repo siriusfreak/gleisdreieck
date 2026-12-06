@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-go-test.sh",
+    "--curses=no",
+    "--color=no",
+    "//go:test"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 145,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //go:test (0 packages loaded, 0 targets configured)\nAnalyzing: target //go:test (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //go:test (0 packages loaded, 10 targets configured).\nINFO: Found 1 target...\nTarget //go:test up-to-date:\n  bazel-bin/go/test_/test\nINFO: Elapsed time: 0.119s, Critical Path: 0.00s\nINFO: 1 process: 11 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 5,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 150,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/go-test.sh"
+    }
+  ]
+}

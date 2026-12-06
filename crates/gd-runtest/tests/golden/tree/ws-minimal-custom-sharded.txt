@@ -1,0 +1,1 @@
+S //tests:sharded_test — PASSED 100ms @/ws/tests/BUILD.bazel:0   [T://tests:sharded_test]

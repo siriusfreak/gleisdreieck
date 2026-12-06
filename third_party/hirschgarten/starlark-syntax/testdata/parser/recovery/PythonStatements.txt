@@ -1,0 +1,72 @@
+FILE
+  PsiErrorElement:Statement expected, found class
+    PsiElement(class)('class')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'C' unexpected
+    PsiElement(identifier)('C')
+  PsiElement(:)(':')
+  PsiWhiteSpace('\n    ')
+  PsiErrorElement:Unexpected indent
+    <empty list>
+  StarlarkPassStatement(PASS_STATEMENT)
+    PsiElement(pass)('pass')
+  PsiWhiteSpace('\n')
+  PsiErrorElement:Statement expected, found while
+    PsiElement(while)('while')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'x' unexpected
+    PsiElement(identifier)('x')
+  PsiElement(:)(':')
+  PsiWhiteSpace('\n    ')
+  PsiErrorElement:Unexpected indent
+    <empty list>
+  StarlarkPassStatement(PASS_STATEMENT)
+    PsiElement(pass)('pass')
+  PsiWhiteSpace('\n')
+  PsiErrorElement:Statement expected, found try
+    PsiElement(try)('try')
+  PsiErrorElement:':' unexpected
+    PsiElement(:)(':')
+  PsiWhiteSpace('\n    ')
+  PsiErrorElement:Unexpected indent
+    <empty list>
+  StarlarkPassStatement(PASS_STATEMENT)
+    PsiElement(pass)('pass')
+  PsiWhiteSpace('\n')
+  PsiErrorElement:Statement expected, found except
+    PsiElement(except)('except')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'E' unexpected
+    PsiElement(identifier)('E')
+  PsiWhiteSpace(' ')
+  PsiElement(as)('as')
+  PsiWhiteSpace(' ')
+  PsiElement(identifier)('e')
+  PsiElement(:)(':')
+  PsiWhiteSpace('\n    ')
+  PsiErrorElement:Unexpected indent
+    <empty list>
+  StarlarkPassStatement(PASS_STATEMENT)
+    PsiElement(pass)('pass')
+  PsiWhiteSpace('\n')
+  PsiErrorElement:Statement expected, found import
+    PsiElement(import)('import')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'foo' unexpected
+    PsiElement(identifier)('foo')
+  PsiWhiteSpace('\n')
+  PsiErrorElement:Statement expected, found from
+    PsiElement(from)('from')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'foo' unexpected
+    PsiElement(identifier)('foo')
+  PsiWhiteSpace(' ')
+  PsiElement(import)('import')
+  PsiWhiteSpace(' ')
+  PsiElement(identifier)('bar')
+  PsiWhiteSpace('\n')
+  PsiErrorElement:Statement expected, found raise
+    PsiElement(raise)('raise')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'"error"' unexpected
+    PsiElement(string)('"error"')

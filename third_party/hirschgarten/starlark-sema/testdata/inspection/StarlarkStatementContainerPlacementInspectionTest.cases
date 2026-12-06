@@ -1,0 +1,52 @@
+#@@ case top-level if statement in bzl file should be highlighted
+#@@ main file.bzl
+a = 1
+<error descr="'if' statement is not allowed at the top-level. You may move it inside a function or use an `if` expression.">if True:
+  a += 1</error>
+#@@ case top-level if statement in build file should be highlighted
+#@@ main BUILD
+a = 1
+<error descr="`if` statements are not allowed in BUILD files. You may move conditional logic to a function definition (in a .bzl file) or use an `if` expression.">if True:
+  a += 1</error>
+#@@ case top-level if statement in workspace file should be highlighted
+#@@ main WORKSPACE
+a = 1
+<error descr="`if` statements are not allowed in WORKSPACE files. You may move conditional logic to a function definition (in a .bzl file) or use an `if` expression.">if True:
+  a += 1</error>
+#@@ case top-level for statement in bzl file should be highlighted
+#@@ main file.bzl
+a = 1
+<error descr="'for' statement is not allowed at the top-level. You may move it inside a function or use a comprehension.">for i in range(10):
+  a += 1</error>
+#@@ case top-level for statement in build file should be highlighted
+#@@ main BUILD
+a = 1
+<error descr="'for' statement is not allowed in BUILD files. You may inline the loop, move it to a function definition (in a .bzl file), or use a list comprehension.">for i in range(10):
+  a += 1</error>
+#@@ case top-level for statement in workspace file should be highlighted
+#@@ main WORKSPACE
+a = 1
+<error descr="'for' statement is not allowed in WORKSPACE files. You may inline the loop, move it to a function definition (in a .bzl file), or use a list comprehension.">for i in range(10):
+  a += 1</error>
+#@@ case if statement inside a function should not be highlighted
+#@@ main file.bzl
+def func(a):
+  if a:
+    return "yes"
+  return "no"
+x = func(0)
+#@@ case if expression should not be highlighted
+#@@ main file.bzl
+a = 1
+x = "yes" if a else "no"
+#@@ case for statement inside a function should not be highlighted
+#@@ main file.bzl
+def func(a):
+  for i in range(10):
+    a += i
+  return a
+x = func(0)
+#@@ case comprehension using for or if should not be highlighted
+#@@ main file.bzl
+list = [x*x for x in range(5) if x%2 == 0]
+#@@ end

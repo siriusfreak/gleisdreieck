@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "mod",
+    "show_repo",
+    "@@bazel_tools",
+    "@@local_config_platform"
+  ],
+  "argv_prefix": [
+    "mod",
+    "show_repo"
+  ],
+  "chunks": [
+    {
+      "after_ms": 73,
+      "stderr": "",
+      "stdout": "## @@bazel_tools:\n# <builtin>\nlocal_repository(\n  name = \"bazel_tools\",\n  path = \"$OUTPUT_USER_ROOT/install/55c7f07a5faee0ad203bf30ee6ff4fe1/embedded_tools\",\n)\n# Rule bazel_tools instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n\n## @@local_config_platform:\n# <builtin>\nlocal_config_platform(\n  name = \"local_config_platform\",\n)\n# Rule local_config_platform instantiated at (most recent call last):\n#   <builtin> in <toplevel>\n\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 76,
+  "exit": 0,
+  "writes": []
+}

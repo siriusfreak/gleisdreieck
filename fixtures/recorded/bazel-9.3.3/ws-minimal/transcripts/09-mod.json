@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "mod",
+    "show_repo",
+    "@@bazel_tools"
+  ],
+  "argv_prefix": [
+    "mod",
+    "show_repo"
+  ],
+  "chunks": [
+    {
+      "after_ms": 95,
+      "stderr": "",
+      "stdout": "## @@bazel_tools:\nBuiltin or overridden repo located at: $OUTPUT_USER_ROOT/install/25b359c75a0031ec25335ab093dbd48b/embedded_tools\n\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 98,
+  "exit": 0,
+  "writes": []
+}

@@ -1,0 +1,3 @@
+FILE
+  StarlarkPassStatement(PASS_STATEMENT)
+    PsiElement(pass)('pass')

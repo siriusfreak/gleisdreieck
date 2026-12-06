@@ -1,0 +1,18 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //tests:skipped_test (0 packages loaded, 0 targets configured).
+[32mINFO: [0mFound 1 test target...
+Target //tests:skipped_test was skipped
+[32mINFO: [0mElapsed time: 0.085s, Critical Path: 0.00s
+[32mINFO: [0m1 process: 1 internal.
+[32mINFO: [0mBuild completed successfully, 1 total action
+[32mINFO:[0m 
+//tests:skipped_test                                                    [0m[35mSKIPPED[0m
+
+Executed 0 out of 1 test: [0m[35m1 was skipped[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

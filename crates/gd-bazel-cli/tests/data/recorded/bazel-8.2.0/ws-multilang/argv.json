@@ -1,0 +1,414 @@
+[
+ {
+  "file": "01-info.json",
+  "argv": [
+   "info",
+   "release",
+   "execution_root",
+   "output_base",
+   "workspace",
+   "bazel-bin",
+   "bazel-testlogs",
+   "output_path",
+   "starlark-semantics"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "02-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--nobuild",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--build_event_json_file=$DATA/bep-probe.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "03-query.json",
+  "argv": [
+   "query",
+   "--query_file=$DATA/query.txt",
+   "--output=streamed_jsonproto",
+   "--keep_going",
+   "--consistent_labels",
+   "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name",
+   "--proto:default_values=false",
+   "--noproto:rule_inputs_and_outputs"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "04-mod.json",
+  "argv": [
+   "mod",
+   "dump_repo_mapping",
+   ""
+  ],
+  "exit": 0
+ },
+ {
+  "file": "05-mod.json",
+  "argv": [
+   "mod",
+   "graph",
+   "--output=json"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "06-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "@@rules_java+",
+   "@@rules_kotlin+",
+   "@@rules_python+",
+   "@@rules_go+",
+   "@@rules_cc+"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "07-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+   "--output_groups=intellij-info",
+   "--keep_going",
+   "--norun_validations",
+   "--skip_incompatible_explicit_targets",
+   "--build_tag_filters=-no-ide",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--remote_download_regex=.*\\.intellij-info\\.txt$",
+   "--build_event_json_file=$DATA/bep-sync.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete",
+   "--target_pattern_file=$DATA/targets.txt"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "08-query.json",
+  "argv": [
+   "query",
+   "--query_file=$DATA/query.txt",
+   "--output=streamed_jsonproto",
+   "--keep_going",
+   "--consistent_labels",
+   "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name",
+   "--proto:default_values=false",
+   "--noproto:rule_inputs_and_outputs"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "09-mod.json",
+  "argv": [
+   "mod",
+   "dump_repo_mapping",
+   "",
+   "bazel_tools",
+   "googletest+",
+   "local_config_platform"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "10-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "@@bazel_tools",
+   "@@googletest+",
+   "@@local_config_platform",
+   "@@platforms",
+   "@@rules_cc+",
+   "@@rules_go+",
+   "@@rules_java+",
+   "@@rules_jvm_external+",
+   "@@rules_jvm_external++maven+maven",
+   "@@rules_kotlin+",
+   "@@rules_python+",
+   "@@rules_python++pip+pip"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "11-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--keep_going",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--build_event_json_file=$DATA/bep-build.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete",
+   "--",
+   "//...",
+   "-//broken/..."
+  ],
+  "exit": 0
+ },
+ {
+  "file": "12-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--keep_going",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--build_event_json_file=$DATA/bep-build-error.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete",
+   "//broken:java",
+   "//broken:kotlin",
+   "//broken:cpp",
+   "//broken:go"
+  ],
+  "exit": 1
+ },
+ {
+  "file": "13-test.json",
+  "argv": [
+   "test",
+   "//java:test",
+   "//java:failing_test",
+   "--build_event_json_file=$DATA/bep-test-java.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "14-test.json",
+  "argv": [
+   "test",
+   "//kotlin:test",
+   "--build_event_json_file=$DATA/bep-test-kotlin.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "15-test.json",
+  "argv": [
+   "test",
+   "//python:test",
+   "//python:failing_test",
+   "//python:pytest_test",
+   "--build_event_json_file=$DATA/bep-test-python.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "16-test.json",
+  "argv": [
+   "test",
+   "//go:test",
+   "//go:failing_test",
+   "--build_event_json_file=$DATA/bep-test-go.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "17-test.json",
+  "argv": [
+   "test",
+   "//go:test",
+   "//go:failing_test",
+   "--build_event_json_file=$DATA/bep-test-go-testv.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--test_env=GO_TEST_WRAP_TESTV=1",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "18-test.json",
+  "argv": [
+   "test",
+   "//cpp:failing_test",
+   "--build_event_json_file=$DATA/bep-test-cpp.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "19-test.json",
+  "argv": [
+   "test",
+   "//cpp:test",
+   "--build_event_json_file=$DATA/bep-test-cpp-sharded.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "20-test.json",
+  "argv": [
+   "test",
+   "//broken:cpp_test",
+   "//cpp:failing_test",
+   "--build_event_json_file=$DATA/bep-test-cpp-failed-to-build.json",
+   "--test_output=all",
+   "--curses=no",
+   "--color=yes",
+   "--keep_going",
+   "--remote_download_regex=.*/test\\.log",
+   "--remote_download_regex=.*/test\\.xml",
+   "--remote_download_regex=.*/test\\.lcov",
+   "--nocache_test_results"
+  ],
+  "exit": 1
+ },
+ {
+  "file": "21-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-java-binary.sh",
+   "--curses=no",
+   "--color=no",
+   "//java:binary"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "22-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-java-test.sh",
+   "--curses=no",
+   "--color=no",
+   "//java:test"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "23-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-kotlin-binary.sh",
+   "--curses=no",
+   "--color=no",
+   "//kotlin:binary"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "24-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-python-main.sh",
+   "--curses=no",
+   "--color=no",
+   "//python/main:main"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "25-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-go-binary.sh",
+   "--curses=no",
+   "--color=no",
+   "//go:binary"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "26-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-go-test.sh",
+   "--curses=no",
+   "--color=no",
+   "//go:test"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "27-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-cpp-binary.sh",
+   "--curses=no",
+   "--color=no",
+   "//cpp:binary"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "28-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-cpp-test.sh",
+   "--curses=no",
+   "--color=no",
+   "--test_sharding_strategy=disabled",
+   "//cpp:test"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "29-run.json",
+  "argv": [
+   "run",
+   "--script_path=$DATA/run-cpp-test-sharded.sh",
+   "--curses=no",
+   "--color=no",
+   "//cpp:test"
+  ],
+  "exit": 2
+ }
+]

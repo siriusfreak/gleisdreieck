@@ -1,0 +1,10 @@
+"""Bazel module ${MODULE_NAME} (https://bazel.build/external/module)."""
+
+module(
+    name = "${MODULE_NAME}",
+    version = "0.1.0",
+)
+
+# Dependencies from the Bazel Central Registry (https://registry.bazel.build), for example:
+# bazel_dep(name = "rules_java", version = "8.11.0")
+$END$

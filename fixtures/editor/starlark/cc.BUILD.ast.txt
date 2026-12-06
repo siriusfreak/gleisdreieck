@@ -1,0 +1,115 @@
+Load "@rules_cc//cc:defs.bzl" ["cc_binary", "cc_library", "cc_test"] 53..121
+Load ":defs.bzl" [gen="generate_sources"] 122..165
+ExprStmt 179..232
+  Call 179..232 ( 186..187 ) 231..232
+    Ident package 179..186
+    Named default_visibility 187..231
+      List 208..231
+        Str "//visibility:public" 209..230 content 210..229
+Assign 234..326
+  target:
+    Ident COPTS 234..239
+  value:
+    Binary + 242..326
+      List 242..251
+        Str "-Wall" 243..250 content 244..249
+      Call 254..326 ( 260..261 ) 325..326
+        Ident select 254..260
+        Arg 261..325
+          Dict 261..325
+            Entry 267..293
+              Str "//conditions:default" 267..289 content 268..288
+              List 291..293
+            Entry 299..322
+              Str ":debug" 299..307 content 300..306
+              List 309..322
+                Str "-g" 310..314 content 311..313
+                Str "-O0" 316..321 content 317..320
+ExprStmt 328..571
+  Call 328..571 ( 338..339 ) 570..571
+    Ident cc_library 328..338
+    Named name 344..356
+      Str "lib" 351..356 content 352..355
+    Named srcs 362..445
+      Call 369..445 ( 373..374 ) 444..445
+        Ident glob 369..373
+        Arg 383..398
+          List 383..398
+            Str "src/**/*.cc" 384..397 content 385..396
+        Named exclude 408..438
+          List 418..438
+            Str "src/**/*_test.cc" 419..437 content 420..436
+    Named hdrs 451..482
+      Call 458..482 ( 462..463 ) 481..482
+        Ident glob 458..462
+        Arg 463..481
+          List 463..481
+            Str "include/**/*.h" 464..480 content 465..479
+    Named copts 488..501
+      Ident COPTS 496..501
+    Named deps 507..568
+      List 514..568
+        Str ":base" 524..531 content 525..530
+        Str "//third_party:absl" 541..561 content 542..560
+ExprStmt 573..649
+  Call 573..649 ( 582..583 ) 648..649
+    Ident cc_binary 573..582
+    Named name 588..601
+      Str "main" 595..601 content 596..600
+    Named srcs 607..625
+      List 614..625
+        Str "main.cc" 615..624 content 616..623
+    Named deps 631..646
+      List 638..646
+        Str ":lib" 639..645 content 640..644
+ExprStmt 651..790
+  Call 651..790 ( 658..659 ) 789..790
+    Ident cc_test 651..658
+    Named name 664..681
+      Str "lib_test" 671..681 content 672..680
+    Named size 687..701
+      Str "small" 694..701 content 695..700
+    Named srcs 707..729
+      List 714..729
+        Str "lib_test.cc" 715..728 content 716..727
+    Named tags 735..766
+      List 742..766
+        Str "manual" 743..751 content 744..750
+        Str "no-sandbox" 753..765 content 754..764
+    Named deps 772..787
+      List 779..787
+        Str ":lib" 780..786 content 781..785
+ExprStmt 792..831
+  Call 792..831 ( 795..796 ) 830..831
+    Ident gen 792..795
+    Named name 796..814
+      Str "generated" 803..814 content 804..813
+    Named out 816..830
+      Str "gen.cc" 822..830 content 823..829
+ExprStmt 833..922
+  ListComp 833..922
+    element:
+      Call 834..901 ( 841..842 ) 900..901
+        Ident cc_test 834..841
+        Named name 847..867
+          Binary % 854..867
+            Str "test_%s" 854..863 content 855..862
+            Ident n 866..867
+        Named srcs 873..898
+          List 880..898
+            Binary % 881..897
+              Str "%s_test.cc" 881..893 content 882..892
+              Ident n 896..897
+    for 902..921
+      target:
+        Ident n 906..907
+      iter:
+        List 911..921
+          Str "a" 912..915 content 913..914
+          Str "b" 917..920 content 918..919
+ExprStmt 924..950
+  Call 924..950 ( 937..938 ) 949..950
+    Ident exports_files 924..937
+    Arg 938..949
+      List 938..949
+        Str "LICENSE" 939..948 content 940..947

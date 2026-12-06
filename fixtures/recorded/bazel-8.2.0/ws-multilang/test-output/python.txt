@@ -1,0 +1,83 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m 3 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 3 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 3 targets (0 packages loaded, 35 targets configured).
+[31m[1mFAIL: [0m//python:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/failing_test/test.log)
+==================== Test output for //python:test:
+test_add (__main__.LibTest.test_add) ... ok
+test_add_negative (__main__.LibTest.test_add_negative) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+OK
+library!
+test!
+================================================================================
+[32mINFO: [0mFrom Testing //python:test:
+[32mINFO: [0mFrom Testing //python:failing_test:
+==================== Test output for //python:failing_test:
+test_fails (__main__.FailingTest.test_fails) ... FAIL
+test_passes (__main__.FailingTest.test_passes) ... ok
+
+======================================================================
+FAIL: test_fails (__main__.FailingTest.test_fails)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "$OUTPUT_BASE/sandbox/darwin-sandbox/96/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/failing_test.runfiles/_main/python/failing_test.py", line 11, in test_fails
+    self.assertEqual(add(1, 1), 3, "deliberate failure")
+AssertionError: 2 != 3 : deliberate failure
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+FAILED (failures=1)
+library!
+================================================================================
+[31m[1mFAIL: [0m//python:pytest_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.log)
+[32mINFO: [0mFrom Testing //python:pytest_test:
+==================== Test output for //python:pytest_test:
+library!
+============================= test session starts ==============================
+platform darwin -- Python 3.12.9, pytest-8.3.5, pluggy-1.5.0 -- $OUTPUT_BASE/sandbox/darwin-sandbox/98/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/pytest_test.runfiles/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3
+rootdir: $OUTPUT_BASE/sandbox/darwin-sandbox/98/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/pytest_test.runfiles/_main
+collecting ... collected 5 items
+
+python/pytest_test.py::test_add PASSED                                   [ 20%]
+python/pytest_test.py::test_add_param[1-1-2] PASSED                      [ 40%]
+python/pytest_test.py::test_add_param[2-2-4] PASSED                      [ 60%]
+python/pytest_test.py::test_fails FAILED                                 [ 80%]
+python/pytest_test.py::test_skipped SKIPPED (skipped on purpose)         [100%]
+
+=================================== FAILURES ===================================
+__________________________________ test_fails __________________________________
+
+    def test_fails():
+>       assert add(1, 1) == 3, "deliberate failure"
+E       AssertionError: deliberate failure
+E       assert 2 == 3
+E        +  where 2 = add(1, 1)
+
+python/pytest_test.py:19: AssertionError
+- generated xml file: $OUTPUT_BASE/sandbox/darwin-sandbox/98/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.xml -
+=========================== short test summary info ============================
+FAILED python/pytest_test.py::test_fails - AssertionError: deliberate failure
+==================== 1 failed, 3 passed, 1 skipped in 0.02s ====================
+================================================================================
+[32mINFO: [0mFound 3 test targets...
+[32mINFO: [0mElapsed time: 0.999s, Critical Path: 0.84s
+[32mINFO: [0m4 processes: 15 action cache hit, 5 darwin-sandbox.
+[32mINFO: [0mBuild completed, 2 tests FAILED, 4 total actions
+[32mINFO:[0m 
+//python:test                                                            [0m[32mPASSED[0m in 0.3s
+//python:failing_test                                                    [0m[31m[1mFAILED[0m in 0.3s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/failing_test/test.log
+//python:pytest_test                                                     [0m[31m[1mFAILED[0m in 0.6s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.log
+
+Executed 3 out of 3 tests: 1 test passes and [0m[31m[1m2 fail locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

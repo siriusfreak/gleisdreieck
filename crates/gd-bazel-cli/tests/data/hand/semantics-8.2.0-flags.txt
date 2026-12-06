@@ -1,0 +1,1 @@
+StarlarkSemantics{enable_bzlmod=false, incompatible_disallow_empty_glob=false, enable_workspace=true, incompatible_disable_autoloads_in_main_repo=true, internal_bazel_only_utf_8_byte_strings=true, incompatible_autoload_externally=[+@rules_python, -java_binary, rules_java]}

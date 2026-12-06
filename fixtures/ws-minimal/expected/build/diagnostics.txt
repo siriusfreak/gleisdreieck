@@ -1,0 +1,2 @@
+$WORKSPACE/broken/BUILD.bazel:5:8: Error: Executing genrule //broken:fails failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:fails) /bin/bash -c 'source external/bazel_tools/tools/genrule/genrule-setup.sh; echo '\''broken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures'\'' >&2; exit 1'
+$WORKSPACE/broken/input.txt:2:5: Error: deliberate failure for gleisdreieck fixtures

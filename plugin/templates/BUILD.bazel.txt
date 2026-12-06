@@ -1,0 +1,7 @@
+# BUILD file of this package (https://bazel.build/concepts/build-files).
+# Rules are loaded from their rule sets, for example:
+#   load("@rules_java//java:defs.bzl", "java_library")
+
+package(default_visibility = ["//visibility:private"])
+
+$END$

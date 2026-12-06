@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "mod",
+    "show_repo",
+    "--output=streamed_jsonproto",
+    "@@bazel_tools"
+  ],
+  "argv_prefix": [
+    "mod",
+    "show_repo"
+  ],
+  "chunks": [
+    {
+      "after_ms": 79,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 79,
+  "exit": 0,
+  "writes": []
+}

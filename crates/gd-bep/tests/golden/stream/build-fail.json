@@ -1,0 +1,42 @@
+[
+  {
+    "path": "/WS/broken/BUILD.bazel",
+    "line": 22,
+    "column": 8,
+    "severity": "Error",
+    "message": "no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.\n - nope and referenced by '//broken:missing_dep'",
+    "label": null
+  },
+  {
+    "path": "/WS/broken/BUILD.bazel",
+    "line": 9,
+    "column": 8,
+    "severity": "Error",
+    "message": "Executing genrule //broken:silent_fail failed: (Exit 2): bash failed: error executing Genrule command (from target //broken:silent_fail) /bin/bash -c 'source external/bazel_tools/tools/genrule/genrule-setup.sh; exit 2'",
+    "label": null
+  },
+  {
+    "path": "/WS/broken/BUILD.bazel",
+    "line": 2,
+    "column": 8,
+    "severity": "Error",
+    "message": "Executing genrule //broken:compile_err failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:compile_err) /bin/bash -c ... (remaining 1 argument skipped)",
+    "label": null
+  },
+  {
+    "path": "/WS/broken/src.c",
+    "line": 3,
+    "column": 5,
+    "severity": "Error",
+    "message": "use of undeclared identifier 'y'\n    y = 1;\n    ^",
+    "label": null
+  },
+  {
+    "path": "/WS/broken/src.c",
+    "line": 4,
+    "column": 1,
+    "severity": "Warning",
+    "message": "unused variable",
+    "label": null
+  }
+]

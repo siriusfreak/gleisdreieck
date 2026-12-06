@@ -26,3 +26,12 @@ alias(
     name = "upper",
     actual = "//lib:upper",
 )
+
+# A constraint no platform provides: targets requiring it are incompatible everywhere, so `bazel test //...`
+# reports them as SKIPPED (and BEP `aborted.reason = SKIPPED`) without any download (WP12a recording).
+constraint_setting(name = "feature")
+
+constraint_value(
+    name = "feature_unavailable",
+    constraint_setting = ":feature",
+)

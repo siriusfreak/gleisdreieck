@@ -1,0 +1,75 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m target //cpp:test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //cpp:test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //cpp:test (0 packages loaded, 2 targets configured).
+==================== Test output for //cpp:test (shard 2 of 2):
+Running main() from gmock_main.cc
+Note: This is test shard 2 of 2.
+[==========] Running 3 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from Add
+[ RUN      ] Add.Large
+[       OK ] Add.Large (0 ms)
+[----------] 1 test from Add (0 ms total)
+
+[----------] 1 test from TypedAdd/0, where TypeParam = int
+[ RUN      ] TypedAdd/0.Zero
+[       OK ] TypedAdd/0.Zero (0 ms)
+[----------] 1 test from TypedAdd/0 (0 ms total)
+
+[----------] 1 test from Vals/AddParam
+[ RUN      ] Vals/AddParam.Positive/0
+[       OK ] Vals/AddParam.Positive/0 (0 ms)
+[----------] 1 test from Vals/AddParam (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 3 tests from 3 test suites ran. (0 ms total)
+[  PASSED  ] 3 tests.
+================================================================================
+==================== Test output for //cpp:test (shard 1 of 2):
+Running main() from gmock_main.cc
+Note: This is test shard 1 of 2.
+[==========] Running 4 tests from 4 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from Add
+[ RUN      ] Add.Small
+[       OK ] Add.Small (0 ms)
+[----------] 1 test from Add (0 ms total)
+
+[----------] 1 test from AddFixture
+[ RUN      ] AddFixture.AddsBase
+[       OK ] AddFixture.AddsBase (0 ms)
+[----------] 1 test from AddFixture (0 ms total)
+
+[----------] 1 test from TypedAdd/1, where TypeParam = long
+[ RUN      ] TypedAdd/1.Zero
+[       OK ] TypedAdd/1.Zero (0 ms)
+[----------] 1 test from TypedAdd/1 (0 ms total)
+
+[----------] 1 test from Vals/AddParam
+[ RUN      ] Vals/AddParam.Positive/1
+[       OK ] Vals/AddParam.Positive/1 (0 ms)
+[----------] 1 test from Vals/AddParam (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 4 tests from 4 test suites ran. (0 ms total)
+[  PASSED  ] 4 tests.
+================================================================================
+[32mINFO: [0mFrom Testing //cpp:test (shard 2 of 2):
+[32mINFO: [0mFrom Testing //cpp:test (shard 1 of 2):
+[32mINFO: [0mFound 1 test target...
+Target //cpp:test up-to-date:
+  bazel-bin/cpp/test
+[32mINFO: [0mElapsed time: 0.256s, Critical Path: 0.14s
+[32mINFO: [0m3 processes: 7 action cache hit, 1 internal, 2 darwin-sandbox.
+[32mINFO: [0mBuild completed successfully, 3 total actions
+[32mINFO:[0m 
+//cpp:test                                                               [0m[32mPASSED[0m in 0.1s
+  Stats over 2 runs: max = 0.1s, min = 0.1s, avg = 0.1s, dev = 0.0s
+
+Executed 1 out of 1 test: 1 test passes.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

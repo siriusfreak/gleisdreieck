@@ -1,0 +1,18 @@
+[
+  {
+    "path": "/WS/src/Foo.java",
+    "line": 106,
+    "column": 26,
+    "severity": "Error",
+    "message": "cannot find symbol\n  symbol:   variable bar\n  location: class Bar",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/Foo.kt",
+    "line": 3,
+    "column": 7,
+    "severity": "Warning",
+    "message": "deprecated API",
+    "label": "//pkg:target"
+  }
+]

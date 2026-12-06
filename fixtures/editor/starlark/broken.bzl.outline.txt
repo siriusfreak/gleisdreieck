@@ -1,0 +1,4 @@
+function f [(a, b)] 32..71 name 36..37
+variable y 124..133 name 124..125
+variable z 134..139 name 134..135
+variable w 160..165 name 160..161

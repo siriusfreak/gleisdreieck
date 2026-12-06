@@ -1,0 +1,62 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m 5 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 5 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 5 targets (0 packages loaded, 4 targets configured).
+[31m[1mFAIL: [0m//tests:flaky_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log)
+==================== Test output for //tests:pass_test:
+case a ... ok
+case b ... ok
+ran shard 0 of 1 (total cases: 2)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:pass_test:
+==================== Test output for //tests:sharded_test (shard 2 of 2):
+case b ... ok
+case d ... ok
+ran shard 1 of 2 (total cases: 4)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:sharded_test (shard 2 of 2):
+==================== Test output for //tests:sharded_test (shard 1 of 2):
+case a ... ok
+case c ... ok
+ran shard 0 of 2 (total cases: 4)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:sharded_test (shard 1 of 2):
+==================== Test output for //tests:noide_test:
+case a ... ok
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:noide_test:
+
+[35mFLAKY: [0m//tests:flaky_test (Summary)
+      $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log
+==================== Test output for //tests:flaky_test:
+case a ... ok
+flaky: first attempt fails
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+==================== Test output for //tests:flaky_test:
+case a ... ok
+flaky: second attempt passes
+ran shard 0 of 1 (total cases: 1)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:flaky_test:
+[32mINFO: [0mFound 5 test targets...
+[32mINFO: [0mElapsed time: 0.356s, Critical Path: 0.27s
+[32mINFO: [0m6 processes: 20 action cache hit, 8 darwin-sandbox, 4 local.
+[32mINFO: [0mBuild completed successfully, 6 total actions
+[32mINFO:[0m 
+//tests:skipped_test                                                    [0m[35mSKIPPED[0m
+//tests:noide_test                                                       [0m[32mPASSED[0m in 0.2s
+//tests:pass_test                                                        [0m[32mPASSED[0m in 0.1s
+//tests:sharded_test                                                     [0m[32mPASSED[0m in 0.1s
+  Stats over 2 runs: max = 0.1s, min = 0.1s, avg = 0.1s, dev = 0.0s
+//tests:flaky_test                                                        [0m[35mFLAKY[0m, failed in 1 out of 2 in 0.1s
+  Stats over 2 runs: max = 0.1s, min = 0.1s, avg = 0.1s, dev = 0.0s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log
+
+Executed 4 out of 5 tests: 4 tests pass and [0m[35m1 was skipped[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

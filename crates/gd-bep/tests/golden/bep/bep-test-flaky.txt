@@ -1,0 +1,61 @@
+Started test 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 5 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=67
+Other workspace
+Progress out=0 err=0
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+TargetConfigured //tests:flaky_test Some("script_test") ["local"]
+TargetConfigured //tests:sharded_test Some("script_test") []
+TargetConfigured //tests:fail_test Some("script_test") ["manual"]
+TargetConfigured //tests:pass_test Some("script_test") []
+Progress out=0 err=127
+Progress out=0 err=0
+NamedSet 0 files=["tests/sharded_test.sh"] sets=[]
+NamedSet 1 files=["tests/flaky_test.sh"] sets=[]
+TargetCompleted //tests:flaky_test aspect=None success=true groups=[("default", ["1"], false)]
+TargetCompleted //tests:sharded_test aspect=None success=true groups=[("default", ["0"], false)]
+Progress out=0 err=0
+NamedSet 2 files=["tests/fail_test.sh"] sets=[]
+TargetCompleted //tests:fail_test aspect=None success=true groups=[("default", ["2"], false)]
+Progress out=0 err=69
+NamedSet 3 files=["tests/pass_test.sh"] sets=[]
+TargetCompleted //tests:pass_test aspect=None success=true groups=[("default", ["3"], false)]
+TestResult //tests:sharded_test run=1 shard=2 attempt=1 Passed cached=false outputs=["test.log", "test.xml"]
+TestResult //tests:fail_test run=1 shard=1 attempt=1 Failed cached=false outputs=["test.log", "test.xml"]
+TestResult //tests:sharded_test run=1 shard=1 attempt=1 Passed cached=false outputs=["test.log", "test.xml"]
+TestResult //tests:flaky_test run=1 shard=1 attempt=1 Failed cached=false outputs=["test.log", "test.xml"]
+TestResult //tests:pass_test run=1 shard=1 attempt=1 Passed cached=false outputs=["test.log", "test.xml"]
+TestSummary //tests:pass_test Passed runs=1 failed=0 passed=1
+TestSummary //tests:fail_test Failed runs=1 failed=1 passed=0
+TestSummary //tests:sharded_test Passed runs=2 failed=0 passed=2
+Progress out=217 err=327
+Progress out=199 err=38
+Progress out=201 err=38
+TestResult //tests:flaky_test run=1 shard=1 attempt=2 Passed cached=false outputs=["test.log", "test.xml"]
+Progress out=217 err=56
+TestSummary //tests:flaky_test Flaky runs=2 failed=1 passed=1
+Progress out=428 err=188
+Progress out=0 err=30
+Other convenienceSymlinksIdentified
+Finished 3 TESTS_FAILED
+Other buildToolLogs
+Progress out=768 err=191
+Other buildMetrics
+--- model
+exit: Some((3, "TESTS_FAILED"))
+roots: ["//tests:fail_test", "//tests:flaky_test", "//tests:pass_test", "//tests:sharded_test"]
+intellij-info: []
+default: ["/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/flaky_test.sh", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/sharded_test.sh", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/fail_test.sh", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/pass_test.sh"]
+test.xml: ("//tests:fail_test", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/fail_test/test.xml")
+test.xml: ("//tests:flaky_test", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.xml")
+test.xml: ("//tests:flaky_test", 1, 1, 2, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test.xml")
+test.xml: ("//tests:pass_test", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.xml")
+test.xml: ("//tests:sharded_test", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_1_of_2/test.xml")
+test.xml: ("//tests:sharded_test", 2, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_2_of_2/test.xml")

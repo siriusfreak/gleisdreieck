@@ -1,0 +1,2 @@
+S //tests:fail_test — FAILED: FAILED in 0.1s @/ws/tests/BUILD.bazel:0   [T://tests:fail_test]
+S //tests:pass_test — PASSED 100ms @/ws/tests/BUILD.bazel:0   [T://tests:pass_test]

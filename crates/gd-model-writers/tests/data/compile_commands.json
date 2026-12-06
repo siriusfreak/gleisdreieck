@@ -1,0 +1,17 @@
+[
+  {
+    "directory": "/ob/execroot/_main",
+    "file": "cpp/lib.cpp",
+    "arguments": [
+      "clang",
+      "-Iexternal/x",
+      "-c",
+      "cpp/lib.cpp"
+    ]
+  },
+  {
+    "directory": "/ob/execroot/_main",
+    "file": "cpp/\"q\".cpp",
+    "arguments": []
+  }
+]

@@ -1,0 +1,29 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: reading bazel info","tooltip":"Sync\n$ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics"}}
+{"Output":{"channel":"Bazel","text":"Starting local Bazel server (8.2.0) and connecting to it...\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] info source: output base ($OUTPUT_BASE)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: querying targets","tooltip":"Sync\n$ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs"}}
+{"Output":{"channel":"Bazel","text":"Loading: 0 packages loaded\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync: 16 targets\n"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod dump_repo_mapping ''\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync\n$ bazel mod dump_repo_mapping ''"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod graph --output=json\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync\n$ bazel mod graph --output=json"}}
+{"Output":{"channel":"Bazel","text":" no actions running\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] aspect: 0 of 43 files written; rule sets: [JAVA, PYTHON]\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-<h>-1.json --build_event_json_file_upload_mode=wait_for_upload_complete --target_pattern_file=$DATA/targets-<h>.txt\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: syncing","tooltip":"Sync\n$ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-<h>-1.json …"}}
+{"Output":{"channel":"Bazel","text":"FATAL: bazel crashed due to an internal error\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 37 (Fatal) after <T>\n"}}
+{"Notify":{"root":"$WORKSPACE","level":"Error","title":"Bazel sync failed","body":"Bazel failed: bazel crashed due to an internal error","actions":[{"label":"Show log","command":"show-log","arg":null},{"label":"Retry","command":"sync","arg":null}]}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: sync failed","tooltip":"Bazel failed: bazel crashed due to an internal error"}}
+{"JobFinished":{"root":"$WORKSPACE","job":2,"kind":"Sync","ok":false}}

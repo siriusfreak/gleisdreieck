@@ -1,0 +1,57 @@
+{
+  "argv": [
+    "test",
+    "//python:test",
+    "//python:failing_test",
+    "//python:pytest_test",
+    "--build_event_json_file=$DATA/bep-test-python.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//python:test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 176,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 3 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 3 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 3 targets (0 packages loaded, 35 targets configured).\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 889,
+      "stderr": "\u001b[31m\u001b[1mFAIL: \u001b[0m//python:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/failing_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //python:test:\n\u001b[32mINFO: \u001b[0mFrom Testing //python:failing_test:\n\u001b[31m\u001b[1mFAIL: \u001b[0m//python:pytest_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //python:pytest_test:\n\u001b[32mINFO: \u001b[0mFound 3 test targets...\n\u001b[32mINFO: \u001b[0mElapsed time: 0.999s, Critical Path: 0.84s\n\u001b[32mINFO: \u001b[0m4 processes: 15 action cache hit, 5 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed, 2 tests FAILED, 4 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //python:test:\ntest_add (__main__.LibTest.test_add) ... ok\ntest_add_negative (__main__.LibTest.test_add_negative) ... ok\n\n----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nOK\nlibrary!\ntest!\n================================================================================\n==================== Test output for //python:failing_test:\ntest_fails (__main__.FailingTest.test_fails) ... FAIL\ntest_passes (__main__.FailingTest.test_passes) ... ok\n\n======================================================================\nFAIL: test_fails (__main__.FailingTest.test_fails)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"$OUTPUT_BASE/sandbox/darwin-sandbox/96/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/failing_test.runfiles/_main/python/failing_test.py\", line 11, in test_fails\n    self.assertEqual(add(1, 1), 3, \"deliberate failure\")\nAssertionError: 2 != 3 : deliberate failure\n\n----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nFAILED (failures=1)\nlibrary!\n================================================================================\n==================== Test output for //python:pytest_test:\nlibrary!\n============================= test session starts ==============================\nplatform darwin -- Python 3.12.9, pytest-8.3.5, pluggy-1.5.0 -- $OUTPUT_BASE/sandbox/darwin-sandbox/98/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/pytest_test.runfiles/rules_python++python+python_3_12_aarch64-apple-darwin/bin/python3\nrootdir: $OUTPUT_BASE/sandbox/darwin-sandbox/98/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/python/pytest_test.runfiles/_main\ncollecting ... collected 5 items\n\npython/pytest_test.py::test_add PASSED                                   [ 20%]\npython/pytest_test.py::test_add_param[1-1-2] PASSED                      [ 40%]\npython/pytest_test.py::test_add_param[2-2-4] PASSED                      [ 60%]\npython/pytest_test.py::test_fails FAILED                                 [ 80%]\npython/pytest_test.py::test_skipped SKIPPED (skipped on purpose)         [100%]\n\n=================================== FAILURES ===================================\n__________________________________ test_fails __________________________________\n\n    def test_fails():\n>       assert add(1, 1) == 3, \"deliberate failure\"\nE       AssertionError: deliberate failure\nE       assert 2 == 3\nE        +  where 2 = add(1, 1)\n\npython/pytest_test.py:19: AssertionError\n- generated xml file: $OUTPUT_BASE/sandbox/darwin-sandbox/98/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.xml -\n=========================== short test summary info ============================\nFAILED python/pytest_test.py::test_fails - AssertionError: deliberate failure\n==================== 1 failed, 3 passed, 1 skipped in 0.02s ====================\n================================================================================\n//python:test                                                            \u001b[0m\u001b[32mPASSED\u001b[0m in 0.3s\n//python:failing_test                                                    \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.3s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/failing_test/test.log\n//python:pytest_test                                                     \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.6s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.log\n\nExecuted 3 out of 3 tests: 1 test passes and \u001b[0m\u001b[31m\u001b[1m2 fail locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 1068,
+  "exit": 3,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-python.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/failing_test/test.xml",
+      "file": "testlogs/python/python/failing_test/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/pytest_test/test.xml",
+      "file": "testlogs/python/python/pytest_test/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/python/test/test.xml",
+      "file": "testlogs/python/python/test/test.xml"
+    }
+  ]
+}

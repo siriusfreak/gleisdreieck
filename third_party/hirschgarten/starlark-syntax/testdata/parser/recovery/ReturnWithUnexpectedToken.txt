@@ -1,0 +1,6 @@
+FILE
+  StarlarkReturnStatement(RETURN_STATEMENT)
+    PsiElement(return)('return')
+    PsiWhiteSpace(' ')
+    PsiErrorElement:End of statement expected
+      PsiElement())(')')

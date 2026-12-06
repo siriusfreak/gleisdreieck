@@ -1,0 +1,70 @@
+Starting local Bazel server (8.2.0) and connecting to it...
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Loading: 0 packages loaded
+Analyzing: 2 targets (1 packages loaded, 0 targets configured)
+Analyzing: 2 targets (1 packages loaded, 0 targets configured)
+
+Analyzing: 2 targets (72 packages loaded, 1443 targets configured)
+
+Analyzing: 2 targets (76 packages loaded, 3625 targets configured)
+
+INFO: Analyzed 2 targets (82 packages loaded, 3824 targets configured).
+[4 / 13] Creating runfiles tree bazel-out/darwin_arm64-fastbuild/bin/CalcTest.runfiles; 0s local ... (2 actions, 1 running)
+[13 / 18] JavaToolchainCompileBootClasspath external/rules_java+/toolchains/platformclasspath.jar; 0s darwin-sandbox
+[15 / 18] Building FailingTest.jar (1 source file); 0s multiplex-worker ... (3 actions running)
+INFO: From Testing //:CalcTest:
+==================== Test output for //:CalcTest:
+JUnit4 Test Runner
+..stdout from addsNegative
+
+Time: 0.007
+
+OK (2 tests)
+
+
+BazelTestRunner exiting with a return value of 0
+JVM shutdown hooks (if any) will run now.
+The JVM will exit once they complete.
+
+-- JVM shutdown starting at 2026-12-06 12:03:52 --
+
+================================================================================
+FAIL: //:FailingTest (Exit 1) (see /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/FailingTest/test.log)
+INFO: From Testing //:FailingTest:
+==================== Test output for //:FailingTest:
+JUnit4 Test Runner
+..E
+Time: 0.007
+There was 1 failure:
+1) fails(com.example.FailingTest)
+java.lang.AssertionError: expected failure expected:<1> but was:<2>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:647)
+	at com.example.FailingTest.fails(FailingTest.java:6)
+
+FAILURES!!!
+Tests run: 2,  Failures: 1
+
+
+BazelTestRunner exiting with a return value of 1
+JVM shutdown hooks (if any) will run now.
+The JVM will exit once they complete.
+
+-- JVM shutdown starting at 2026-12-06 12:03:52 --
+
+================================================================================
+INFO: Found 2 test targets...
+INFO: Elapsed time: 9.375s, Critical Path: 2.93s
+INFO: 20 processes: 9 internal, 8 darwin-sandbox, 3 worker.
+INFO: Build completed, 1 test FAILED, 20 total actions
+INFO: 
+//:CalcTest                                                              PASSED in 0.4s
+//:FailingTest                                                           FAILED in 0.4s
+  /OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/FailingTest/test.log
+
+Executed 2 out of 2 tests: 1 test passes and 1 fails locally.
+There were tests whose specified size is too big. Use the --test_verbose_timeout_warnings command line option to see which ones these are.
+INFO: Build Event Protocol files produced successfully.

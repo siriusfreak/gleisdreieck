@@ -1,0 +1,36 @@
+Started build 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 4 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=67
+Other workspace
+Progress out=0 err=159
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+Progress out=0 err=127
+Configuration 0de042f7 darwin_arm64-fastbuild tool=false
+TargetConfigured //ccerr:bad Some("cc_library") []
+TargetConfigured //goerr:bad Some("go_library") []
+Progress out=0 err=0
+ActionCompleted Some("//ccerr:bad") Some("bazel-out/darwin_arm64-fastbuild/bin/ccerr/_objs/bad/bad.o") success=false exit=Some(1) stderr=Some("stderr") Some("CppCompile")
+TargetCompleted //ccerr:bad aspect=None success=false groups=[]
+Progress out=0 err=979
+ActionCompleted Some("//goerr:bad") Some("bazel-out/darwin_arm64-fastbuild/bin/goerr/bad.a") success=false exit=Some(1) stderr=Some("stderr") Some("GoCompilePkg")
+TargetCompleted //goerr:bad aspect=None success=false groups=[]
+Progress out=0 err=919
+Other convenienceSymlinksIdentified
+Finished 1 BUILD_FAILURE
+Progress out=0 err=223
+Other buildToolLogs
+Other buildMetrics
+--- model
+exit: Some((1, "BUILD_FAILURE"))
+roots: ["//ccerr:bad", "//goerr:bad"]
+intellij-info: []
+default: []
+note: (Some("//ccerr:bad"), "//ccerr:bad: action failure for bazel-out/darwin_arm64-fastbuild/bin/ccerr/_objs/bad/bad.o")
+note: (Some("//goerr:bad"), "//goerr:bad: action failure for bazel-out/darwin_arm64-fastbuild/bin/goerr/bad.a")

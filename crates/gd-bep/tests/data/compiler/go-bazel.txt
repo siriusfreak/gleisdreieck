@@ -1,0 +1,5 @@
+goerr/bad.go:3:8: "fmt" imported and not used
+goerr/bad.go:6:13: undefined: undefinedThing
+goerr/bad.go:10:17: cannot use 5 (untyped int constant) as string value in variable declaration
+goerr/bad.go:11:9: cannot use s (variable of type string) as int value in return statement
+compilepkg: error running subcommand external/rules_go++go_sdk+main___download_0/pkg/tool/darwin_arm64/compile: exit status 2

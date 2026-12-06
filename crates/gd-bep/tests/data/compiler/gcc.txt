@@ -1,0 +1,15 @@
+In file included from src/main.c:2:
+src/util.h:5:10: fatal error: missing.h: No such file or directory
+    5 | #include "missing.h"
+      |          ^~~~~~~~~~~
+compilation terminated.
+src/main.c: In function 'main':
+src/main.c:7:5: error: 'y' undeclared (first use in this function)
+    7 |     y = 1;
+      |     ^
+src/main.c:7:5: note: each undeclared identifier is reported only once for each function it appears in
+src/main.c:6:9: warning: unused variable 'x' [-Wunused-variable]
+    6 |     int x;
+      |         ^
+/proc/self/cwd/src/other.c:3:1: error: expected ';' before '}' token
+bazel-out/k8-fastbuild/bin/src/gen.h:1:1: error: generated header problem

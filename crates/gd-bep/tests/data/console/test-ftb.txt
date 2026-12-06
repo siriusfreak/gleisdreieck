@@ -1,0 +1,32 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: 3 targets (1 packages loaded, 0 targets configured)
+Analyzing: 3 targets (1 packages loaded, 0 targets configured)
+
+ERROR: no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.
+ - nope
+ERROR: /WS/broken/BUILD.bazel:37:12: no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.
+ - nope and referenced by '//broken:analysis_broken_test'
+INFO: Analyzed 3 targets (1 packages loaded, 4 targets configured).
+ERROR: /WS/broken/BUILD.bazel:2:8: Executing genrule //broken:compile_err failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:compile_err) /bin/bash -c ... (remaining 1 argument skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+broken/src.c:3:5: error: use of undeclared identifier 'y'
+    y = 1;
+    ^
+broken/src.c:4:1: warning: unused variable
+WARNING: errors encountered while analyzing target '//broken:analysis_broken_test', it will not be built.
+Analysis failed
+INFO: Build succeeded for only 1 of 3 top-level targets
+INFO: Found 2 test targets...
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 0.220s, Critical Path: 0.10s
+INFO: 7 processes: 5 action cache hit, 5 internal, 2 darwin-sandbox.
+ERROR: Build did NOT complete successfully
+FAILED: 
+//broken:needs_broken_test                                      FAILED TO BUILD
+//tests:pass_test                                                        PASSED in 0.1s
+
+Executed 1 out of 2 tests: 1 test passes and 1 fails to build.
+INFO: Build Event Protocol files produced successfully.

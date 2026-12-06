@@ -1,0 +1,37 @@
+{
+  "argv": [
+    "info",
+    "release",
+    "execution_root",
+    "output_base",
+    "workspace",
+    "bazel-bin",
+    "bazel-testlogs",
+    "output_path",
+    "starlark-semantics"
+  ],
+  "argv_prefix": [
+    "info",
+    "release"
+  ],
+  "chunks": [
+    {
+      "after_ms": 56,
+      "stderr": "Starting local Bazel server (9.3.3) and connecting to it...\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1544,
+      "stderr": "",
+      "stdout": "release: release 9.3.3\nexecution_root: $EXEC_ROOT\noutput_base: $OUTPUT_BASE\nworkspace: $WORKSPACE\nbazel-bin: $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin\nbazel-testlogs: $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs\noutput_path: $EXEC_ROOT/bazel-out\nstarlark-semantics: StarlarkSemantics{internal_bazel_only_utf_8_byte_strings=true}\n"
+    },
+    {
+      "after_ms": 29,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 1629,
+  "exit": 0,
+  "writes": []
+}

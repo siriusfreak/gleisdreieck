@@ -1,0 +1,2 @@
++ //tests:pass_test [passed]
++ //tests:broken_dep_test [FAILED: FAILED TO BUILD]

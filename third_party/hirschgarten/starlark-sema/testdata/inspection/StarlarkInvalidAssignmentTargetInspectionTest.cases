@@ -1,0 +1,102 @@
+#@@ case literal on lhs should be highlighted
+#@@ main test.bzl
+<error descr="Cannot assign to '1'.">1</error> = x
+#@@ case call on lhs should be highlighted
+#@@ main test.bzl
+<error descr="Cannot assign to 'f()'.">f()</error> = 1
+#@@ case binary expr on lhs should be highlighted
+#@@ main test.bzl
+<error descr="Cannot assign to 'a + b'.">a + b</error> = 1
+#@@ case nested sequence with invalid element should be highlighted
+#@@ main test.bzl
+[a, <error descr="Cannot assign to '1'.">1</error>] = [1, 2]
+#@@ case slice lhs should be highlighted
+#@@ main test.bzl
+a = [1, 2, 3]
+<error descr="Cannot assign to 'a[1:2]'.">a[1:2]</error> = [20]
+#@@ case identifier lhs should not be highlighted
+#@@ main test.bzl
+x = 1
+#@@ case index lhs should not be highlighted
+#@@ main test.bzl
+a = [1]
+a[0] = 2
+#@@ case dot lhs should not be highlighted
+#@@ main test.bzl
+x.f = 1
+#@@ case augmented assignment on sequence or tuple lhs should be highlighted
+#@@ main test.bzl
+<error descr="Cannot perform an augmented assignment on a list or tuple expression.">[a, b]</error> += [1, 2]
+<error descr="Cannot perform an augmented assignment on a list or tuple expression.">(c, d)</error> += [1, 2]
+<error descr="Cannot perform an augmented assignment on a list or tuple expression.">e, f</error> += [1, 2]
+#@@ case augmented assignment on parenthesized sequence should be highlighted
+#@@ main test.bzl
+<error descr="Cannot perform an augmented assignment on a list or tuple expression.">([a, b])</error> += [1, 2]
+<error descr="Cannot perform an augmented assignment on a list or tuple expression.">((c, d))</error> += [1, 2]
+(e) += 1
+#@@ case augmented assignment on identifier lhs should not be highlighted
+#@@ main test.bzl
+x += 1
+y += [1]
+#@@ case for loop invalid target should be highlighted
+#@@ main test.bzl
+for <error descr="Cannot assign to '1'.">1</error> in [1,2]:
+  pass
+#@@ case starred targets should not be highlighted
+#@@ main test.bzl
+a, *b = [1, 2, 3]
+for c, *d in [[1, 2, 3]]:
+    pass
+#@@ case starred target with invalid operand should be highlighted
+#@@ main test.bzl
+a, *<error descr="Cannot assign to '1'.">1</error> = [1, 2]
+#@@ case starred target outside a tuple or a list should be highlighted
+#@@ main test.bzl
+<error descr="Cannot assign to '*a'.">*a</error> = [1]
+<error descr="Cannot assign to '*a'.">*a</error> += [1]
+#@@ case for loop unpacking target should not be highlighted
+#@@ main test.bzl
+for [a, b] in [[1,2], [3,4]]:
+  pass
+#@@ case parenthesized single targets should not be highlighted
+#@@ main test.bzl
+(a) = 1
+(b), c = 1, 2
+for (k), v in [(1, 2)]:
+  pass
+for (m) in [1]:
+  pass
+#@@ case parenthesized invalid target should be highlighted
+#@@ main test.bzl
+(<error descr="Cannot assign to '1'.">1</error>) = 1
+#@@ case valid targets in nested parentheses should not be highlighted
+#@@ main test.bzl
+((a)) = 1
+(x.f) = 1
+(a[0]) = 1
+((a, b)) = 1, 2
+([a, (b)]) = 1, 2
+(a), [b, (c)] = 1, [2, 3]
+((a)) += 1
+(x.f) += 1
+(a[0]) += 1
+for ((k), v) in pairs:
+  pass
+for ([a, b]) in pairs:
+  pass
+for ((m)) in items:
+  pass
+#@@ case invalid targets in nested parentheses should be highlighted
+#@@ main test.bzl
+((<error descr="Cannot assign to '1'.">1</error>)) = 1
+(<error descr="Cannot assign to 'f()'.">f()</error>) = 1
+(<error descr="Cannot assign to 'a[1:2]'.">a[1:2]</error>) = 1
+(<error descr="Cannot assign to '*a'.">*a</error>) = [1]
+a, (<error descr="Cannot assign to '1'.">1</error>) = 1, 2
+[a, ((<error descr="Cannot assign to '1'.">1</error>))] = 1, 2
+(<error descr="Cannot assign to '1'.">1</error>) += 1
+(<error descr="Cannot assign to 'a[1:2]'.">a[1:2]</error>) += 1
+(<error descr="Cannot assign to '*a'.">*a</error>) += [1]
+for (<error descr="Cannot assign to '1'.">1</error>), v in pairs:
+  pass
+#@@ end

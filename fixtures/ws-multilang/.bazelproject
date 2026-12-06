@@ -1,0 +1,11 @@
+# Project view of the ws-multilang fixture (adapted from HG simpleMultiLanguageTest/.bazelproject).
+# `broken/` holds deliberately failing `manual` targets used only for build-error recordings.
+
+derive_targets_from_directories: true
+directories:
+  .
+  -broken
+import_depth: -1
+python_code_generator_rule_names:
+  test_codegen_files_py
+  test_codegen_directory_py

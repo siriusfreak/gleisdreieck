@@ -1,0 +1,44 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //tests:sharded_test (0 packages loaded, 1 target configured).
+[32mINFO: [0mFrom Testing //tests:sharded_test (shard 1 of 2, run 1 of 2):
+==================== Test output for //tests:sharded_test (shard 1 of 2, run 1 of 2):
+case a ... ok
+case c ... ok
+ran shard 0 of 2 (total cases: 4)
+================================================================================
+==================== Test output for //tests:sharded_test (shard 2 of 2, run 1 of 2):
+case b ... ok
+case d ... ok
+ran shard 1 of 2 (total cases: 4)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:sharded_test (shard 2 of 2, run 1 of 2):
+==================== Test output for //tests:sharded_test (shard 2 of 2, run 2 of 2):
+case b ... ok
+case d ... ok
+ran shard 1 of 2 (total cases: 4)
+================================================================================
+[32mINFO: [0mFrom Testing //tests:sharded_test (shard 2 of 2, run 2 of 2):
+[32mINFO: [0mFrom Testing //tests:sharded_test (shard 1 of 2, run 2 of 2):
+==================== Test output for //tests:sharded_test (shard 1 of 2, run 2 of 2):
+case a ... ok
+case c ... ok
+ran shard 0 of 2 (total cases: 4)
+================================================================================
+[32mINFO: [0mFound 1 test target...
+Target //tests:sharded_test up-to-date:
+  bazel-bin/tests/sharded_test.sh
+[32mINFO: [0mElapsed time: 0.301s, Critical Path: 0.20s
+[32mINFO: [0m5 processes: 5 action cache hit, 8 darwin-sandbox.
+[32mINFO: [0mBuild completed successfully, 5 total actions
+[32mINFO:[0m 
+//tests:sharded_test                                                     [0m[32mPASSED[0m in 0.1s
+  Stats over 4 runs: max = 0.1s, min = 0.1s, avg = 0.1s, dev = 0.0s
+
+Executed 1 out of 1 test: 1 test passes.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

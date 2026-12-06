@@ -1,0 +1,14 @@
+source file @@//extra:BUILD.bazel
+config_setting rule @@//extra:c
+genrule rule @@//extra:g
+generated file @@//extra:g.txt
+filegroup rule @@//extra:s
+filegroup rule @@//extra:s2
+filegroup rule @@//lib:greetings
+greeting rule @@//lib:greetings_0
+greeting rule @@//lib:greetings_1
+greeting rule @@//lib:lib_greeting
+genrule rule @@//lib:upper
+filegroup rule @@//lib:words
+filegroup rule @@bazel_tools//tools/sh:bzl_srcs
+alias rule @@bazel_tools//tools/sh:toolchain_type

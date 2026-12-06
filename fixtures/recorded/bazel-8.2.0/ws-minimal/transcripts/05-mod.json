@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "mod",
+    "graph",
+    "--output=json"
+  ],
+  "argv_prefix": [
+    "mod",
+    "graph"
+  ],
+  "chunks": [
+    {
+      "after_ms": 241,
+      "stderr": " no actions running\n",
+      "stdout": "{\n  \"key\": \"<root>\",\n  \"name\": \"ws_minimal\",\n  \"version\": \"0.0.0\",\n  \"apparentName\": \"ws_minimal\",\n  \"dependencies\": [],\n  \"indirectDependencies\": [],\n  \"cycles\": [],\n  \"root\": true\n}\n"
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 244,
+  "exit": 0,
+  "writes": []
+}

@@ -1,0 +1,2 @@
+None
+1:0-2:0 Warning bazelversion_empty: The .bazelversion file is empty: bazelisk uses the latest Bazel release

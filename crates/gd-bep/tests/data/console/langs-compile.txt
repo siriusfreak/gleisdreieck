@@ -1,0 +1,36 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+WARNING: Build option --test_env has changed, discarding analysis cache (this can be expensive, see https://bazel.build/advanced/performance/iteration-speed).
+Analyzing: 2 targets (2 packages loaded, 0 targets configured)
+Analyzing: 2 targets (2 packages loaded, 0 targets configured)
+
+ERROR: /WS/ccerr/BUILD.bazel:2:11: Compiling ccerr/bad.cc failed: (Exit 1): cc_wrapper.sh failed: error executing CppCompile command (from target //ccerr:bad) external/rules_cc++cc_configure_extension+local_config_cc/cc_wrapper.sh -U_FORTIFY_SOURCE -fstack-protector -Wall -Wthread-safety -Wself-assign -Wunused-but-set-parameter -Wno-free-nonheap-object ... (remaining 23 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+ccerr/bad.cc:5:10: error: use of undeclared identifier 'y'
+    5 |   return y + x;
+      |          ^
+ccerr/bad.cc:9:3: error: no matching function for call to 'helper'
+    9 |   helper("str");
+      |   ^~~~~~
+ccerr/bad.cc:3:5: note: candidate function not viable: no known conversion from 'const char[4]' to 'int' for 1st argument
+    3 | int helper(int x) {
+      |     ^      ~~~~~
+2 errors generated.
+INFO: Analyzed 2 targets (2 packages loaded, 6118 targets configured).
+ERROR: /WS/goerr/BUILD.bazel:2:11: GoCompilePkg goerr/bad.a failed: (Exit 1): builder failed: error executing GoCompilePkg command (from target //goerr:bad) bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_go++go_sdk+main___download_0/builder_reset/builder compilepkg -sdk external/rules_go++go_sdk+main___download_0 -goroot ... (remaining 23 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+goerr/bad.go:3:8: "fmt" imported and not used
+goerr/bad.go:6:13: undefined: undefinedThing
+goerr/bad.go:10:17: cannot use 5 (untyped int constant) as string value in variable declaration
+goerr/bad.go:11:9: cannot use s (variable of type string) as int value in return statement
+compilepkg: error running subcommand external/rules_go++go_sdk+main___download_0/pkg/tool/darwin_arm64/compile: exit status 2
+INFO: Found 2 targets...
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 0.658s, Critical Path: 0.11s
+INFO: 4 processes: 4 action cache hit, 4 internal.
+ERROR: Build did NOT complete successfully
+FAILED: 
+INFO: Build Event Protocol files produced successfully.

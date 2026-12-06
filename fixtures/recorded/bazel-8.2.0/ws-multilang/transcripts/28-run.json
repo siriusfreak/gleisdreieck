@@ -1,0 +1,34 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-cpp-test.sh",
+    "--curses=no",
+    "--color=no",
+    "--test_sharding_strategy=disabled",
+    "//cpp:test"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 200,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //cpp:test (0 packages loaded, 0 targets configured)\nAnalyzing: target //cpp:test (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //cpp:test (0 packages loaded, 13 targets configured).\nINFO: Found 1 target...\nTarget //cpp:test up-to-date:\n  bazel-bin/cpp/test\nINFO: Elapsed time: 0.164s, Critical Path: 0.00s\nINFO: 1 process: 26 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 17,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 217,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/cpp-test.sh"
+    }
+  ]
+}

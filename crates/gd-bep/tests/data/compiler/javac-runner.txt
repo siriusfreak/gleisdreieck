@@ -1,0 +1,7 @@
+Javac Runner: Error: cannot find symbol
+  symbol:   variable bar
+  location: class Bar
+  /WS/src/Foo.java:106:26
+  code: "bar"
+Kotlinc Runner: Warning: deprecated API
+	/WS/src/Foo.kt:3:7

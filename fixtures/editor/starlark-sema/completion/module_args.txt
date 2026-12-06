@@ -1,0 +1,5 @@
+name | insert="name = '$0'," (snippet) | Property | detail== '' | sort=0_000_name
+version | insert="version = '$0'," (snippet) | Property | detail== '' | sort=0_001_version
+compatibility_level | insert="compatibility_level = $0," (snippet) | Property | detail== -1 | sort=0_002_compatibility_level
+repo_name | insert="repo_name = '$0'," (snippet) | Property | detail== '' | sort=0_003_repo_name
+bazel_compatibility | insert="bazel_compatibility = [$0]," (snippet) | Property | detail== [] | sort=0_004_bazel_compatibility

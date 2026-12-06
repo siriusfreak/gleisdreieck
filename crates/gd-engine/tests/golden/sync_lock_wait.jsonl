@@ -1,0 +1,14 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Quick sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: querying targets","tooltip":"Quick sync\n$ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs"}}
+{"Output":{"channel":"Bazel","text":"Another command (pid=4242) is running. Waiting for it to complete on the server (server_pid=99187)...\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: waiting for another command","tooltip":"Another Bazel command holds the server lock (possibly a cancelled command that the server is still finishing); this job continues when it completes."}}
+{"Output":{"channel":"Bazel","text":"Loading: 0 packages loaded\nERROR: Skipping '//.bazelbsp/...': no targets found beneath '.bazelbsp'\nWARNING: --keep_going specified, ignoring errors. Results may be inaccurate\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 3 (QueryPartial) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] expected: //.bazelbsp/... does not exist yet (the aspect is written by the full sync)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync: 16 targets\n"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: not synced","tooltip":"This Bazel project has not been synced yet"}}
+{"JobFinished":{"root":"$WORKSPACE","job":2,"kind":"QuickSync","ok":true}}

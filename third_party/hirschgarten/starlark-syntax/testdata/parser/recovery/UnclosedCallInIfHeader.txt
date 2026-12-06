@@ -1,0 +1,47 @@
+FILE
+  StarlarkIfStatement(IF_STATEMENT)
+    PsiElement(if)('if')
+    PsiWhiteSpace(' ')
+    StarlarkCallExpression(CALL_EXPRESSION)
+      StarlarkReferenceExpression(REFERENCE_EXPRESSION)
+        PsiElement(identifier)('len')
+      StarlarkArgumentList(ARGUMENT_LIST)
+        PsiElement(()('(')
+        StarlarkArgumentExpression(ARGUMENT_EXPRESSION)
+          StarlarkBinaryExpression(BINARY_EXPRESSION)
+            StarlarkReferenceExpression(REFERENCE_EXPRESSION)
+              PsiElement(identifier)('x')
+            PsiWhiteSpace(' ')
+            PsiElement(>)('>')
+            PsiWhiteSpace(' ')
+            StarlarkIntegerLiteralExpression(INTEGER_LITERAL_EXPRESSION)
+              PsiElement(integer)('1')
+        PsiErrorElement:':' unexpected
+          PsiElement(:)(':')
+        PsiErrorElement:',' expected
+          <empty list>
+        PsiWhiteSpace('\n    ')
+        StarlarkArgumentExpression(ARGUMENT_EXPRESSION)
+          StarlarkCallExpression(CALL_EXPRESSION)
+            StarlarkReferenceExpression(REFERENCE_EXPRESSION)
+              PsiElement(identifier)('fail')
+            StarlarkArgumentList(ARGUMENT_LIST)
+              PsiElement(()('(')
+              StarlarkArgumentExpression(ARGUMENT_EXPRESSION)
+                StarlarkStringLiteralExpression(STRING_LITERAL_EXPRESSION)
+                  PsiElement(string)('"x"')
+              PsiElement())(')')
+    PsiErrorElement:':' expected
+      <empty list>
+    PsiWhiteSpace('\n')
+    StarlarkStatementList(STATEMENT_LIST)
+      PsiErrorElement:Indent expected
+        <empty list>
+  StarlarkAssignmentStatement(ASSIGNMENT_STATEMENT)
+    StarlarkReferenceExpression(REFERENCE_EXPRESSION)('y')
+      PsiElement(identifier)('y')
+    PsiWhiteSpace(' ')
+    PsiElement(=)('=')
+    PsiWhiteSpace(' ')
+    StarlarkIntegerLiteralExpression(INTEGER_LITERAL_EXPRESSION)
+      PsiElement(integer)('1')

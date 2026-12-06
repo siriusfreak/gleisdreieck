@@ -495,6 +495,9 @@ pub mod ast {
     // Expression structs (Literal, ListExpr, TupleExpr, DictExpr, Comp, DotExpr, IndexExpr, SliceExpr, UnaryExpr,
     // BinaryExpr, CondExpr, LambdaExpr, StarExpr) carry their children as `Option<Box<Expr>>` where the parser may have
     // recovered, plus `range`; WP0 writes them in iface-v1 and WP1 may only add fields.
+    // WP1 additions (docs/IFACE-CHANGES.md WP1-1/2): `BinOp::Pow` (`**`, reported by the unsupported-syntax inspection),
+    // `DictEntry::double_star: bool` (`{**d}`: operand in `key`, `value: None`), `AugAssignStmt::ty: Option<Expr>`.
+    // `AssignStmt::targets` holds exactly one entry (the whole left side; no chained assignment in Starlark).
     pub trait Visitor { fn visit_stmt(&mut self, s: &Stmt) {} fn visit_expr(&mut self, e: &Expr) {} }
     pub fn walk_file(f: &File, v: &mut dyn Visitor);
 }
@@ -692,6 +695,11 @@ pub trait World {
     fn glob(&self, package_dir: &str, spec: &gd_label::glob::GlobSpec) -> Option<Vec<String>>; // None = unknown (don't report)
     fn label_display(&self, canonical: &str) -> String;                         // apparent short form
     fn is_loaded_elsewhere(&self, symbol: &str) -> bool { false }               // unused-decl check for top-level .bzl names
+    // WP4 additions (provided methods, docs/IFACE-CHANGES.md):
+    fn document_text(&self) -> Option<&str> { None }      // text of the analysed document (quote char of unterminated
+                                                          // strings, source snippets, escape-exact dict keys)
+    fn file_label(&self, abs_path: &str) -> Option<String> { None } // "@@<repo>//<pkg>:<rel>" from path + BuildIndex only
+                                                          // (§4.7.6); None → no index edges / no cross-file target rename
 }
 pub struct TargetHint { pub label: String, pub kind: String, pub is_test: bool, pub is_executable: bool }
 pub struct DefTarget { pub path: String, pub range: Option<TextRange> /* None = start of file */ }
@@ -720,7 +728,9 @@ pub struct SigParam { pub name: String, pub kind: gd_builtins::ParamKind, pub re
                       pub named: bool, pub aliases: Vec<String> }
 impl CallSignature { pub fn from_builtin(f: &gd_builtins::Function) -> Self; pub fn from_def(d: &gd_starlark_syntax::ast::DefStmt) -> Self; }
 ```
-`World` answers that are unknown (`Resolved::Unknown`, `glob` → `None`) never produce diagnostics.
+`World` answers that are unknown (`Resolved::Unknown`, `glob` → `None`, `read_parsed` → `None`, an empty `Builtins`
+before the warm-up) never produce diagnostics. WP4 additions: `pub mod codes` (the diagnostic codes of §4.7.4, `codes::ALL`);
+`document_links` ranges are the string **contents**.
 Dependencies: `gd-core`, `gd-starlark-syntax`, `gd-label`, `gd-builtins`. Fixtures: `third_party/hirschgarten/starlark-sema/
 testdata/{annotation,inspection,quickFixes,references,completion}/**` inputs (re-expressed as Rust table tests: expected diagnostic
 codes + ranges), `fixtures/editor/starlark/*` with `TestWorld` over `MemVfs`.
@@ -854,13 +864,15 @@ pub enum CliError { TooManyArgs, ArgTooLong(usize), Parse(String) }
 pub const MAX_ARGS: usize = 256; pub const MAX_ARG_BYTES: usize = 4096;
 // Builders (exact flag order = hirschgarten-sync.md §7.1 / hirschgarten-run-ui.md §0, with our BEP JSON instead of binary):
 pub fn info() -> Invocation;
-/// `bazel build --nobuild --build_event_json_file=<bep>` with no targets + build_flags: BEP `OptionsParsed` yields the
-/// effective (rc-expanded) options [U-22]; `parse_effective_options(cmd_line)` reads it.
+/// `bazel build --nobuild --build_event_json_file=<bep>` with no targets + sync_flags + build_flags (the sync build's
+/// configuration, as HG's empty build): BEP `OptionsParsed` yields the effective (rc-expanded) options [U-22];
+/// `parse_effective_options(cmd_line)` reads it.
 pub fn options_probe(c: &Common, bep_json: &str) -> Invocation;
 pub fn parse_effective_options(cmd_line: &[String]) -> EffectiveOptions;
-/// `eff` merges `--build_tag_filters=<existing>,-no-ide` (existing from build_flags, else from the probe) and, on Bazel ≥ 7,
+/// `eff` merges `--build_tag_filters=<existing>,-no-ide` (existing from build_flags, else sync_flags, else the probe; those
+/// flags are dropped from build_flags/sync_flags so a later build_flags value cannot drop `-no-ide`) and, on Bazel ≥ 7,
 /// adds `--remote_download_regex=.*\.intellij-info\.txt$` (+ `--remote_download_outputs=toplevel` if the effective value
-/// is `minimal`).
+/// is `minimal`). Inline lists > 200 targets: `Targets::spill(patterns, file)` → pattern file (WP6, additive).
 pub fn sync_build(c: &Common, eff: &EffectiveOptions, v: &BazelVersion, aspect_label: &str, groups: &[&str],
                   allow_manual: bool, patterns: Targets, bep_json: &str) -> Result<Invocation, CliError>;
 pub fn build(c: &Common, patterns: Targets, bep_json: &str, debug: bool) -> Result<Invocation, CliError>;
@@ -1058,6 +1070,8 @@ pub mod reduce {                                           // D12: a full Target
     /// Compact, serde, persisted per target: label, kind, build_file (resolved, §4.2.2 S8), tags, testonly, deps
     /// (label + compile/runtime), srcs (resolved), jvm {main_class, test_class, jars (class, interface, source),
     /// generated jars, javac_opts, jdk home}, python {imports, main_file}, go {importpath}, executable, external.
+    /// WP8b additions (serde default, IFACE-CHANGES WP8b-1): `generator_name` (alias-root linking),
+    /// python {interpreter, generated_sources}, go {embed, goroot}; `javac_opts` keeps only the language-level options.
     pub struct InfoSummary { /* fields as listed; WP0 writes them in iface-v1 */ }
     pub fn reduce(info: &info::TargetIdeInfo, r: &paths::PathResolver) -> InfoSummary;
 }
@@ -1116,7 +1130,8 @@ pub mod snapshot {
     /// No raw infos are persisted (D12): `summaries` are the reduced records.
     pub struct SyncSnapshot { pub version: u32 /* = 2 */, pub created_ms: u64, pub bazel: gd_bazel_cli::BazelInfo,
         pub repo_mapping: gd_label::RepoMapping, pub rule_sets: Vec<aspect::RuleSet>, pub scope: scope::SyncScope,
-        pub outcome: Outcome, pub model: model::ProjectModel, pub summaries: Vec<reduce::InfoSummary> }   // serde
+        pub outcome: Outcome, pub model: model::ProjectModel, pub summaries: Vec<reduce::InfoSummary>,
+        pub roots: Vec<String> /* graph roots, serde default; WP8b-2: partial-sync merge rebuilds the graph */ }   // serde
         // the TargetIndex is persisted separately (index-<h>.json) and not duplicated here
     pub enum Outcome { Complete, Partial { errors: u32 }, QueryOnly }
     pub fn merge(prev: SyncSnapshot, partial: SyncSnapshot) -> SyncSnapshot;          // newer wins per key
@@ -1146,10 +1161,13 @@ pub struct TargetSummary { pub label: String /* display form "//a:b" or "@@r//a:
     pub kind: String, pub is_test: bool, pub is_executable: bool, pub tags: Vec<String>, pub langs: Vec<Lang>,
     pub srcs: Vec<String> /* workspace-rel source files */, pub main_class: Option<String>, pub test_class: Option<String>,
     pub main_file: Option<String> /* py_binary/py_test: `main` attr, else `<name>.py` (ws-rel) */,
-    pub build_file: Option<String> /* workspace-rel, real file name */, pub build_line: Option<u32> /* from query location */,
+    pub build_file: Option<String> /* workspace-rel, real file name */, pub build_line: Option<u32> /* from query location, 1-based */,
     pub external: bool, pub source: IndexSource }                                         // serde
 pub enum IndexSource { Query, Aspect }
-pub struct TargetIndex { pub targets: Vec<TargetSummary>, /* + maps built by finish() */ }  // serde (targets only)
+pub struct TargetIndex { pub targets: Vec<TargetSummary>,
+    pub deps: std::collections::BTreeMap<String, Vec<String>>, // label → direct deps (display form); edges for
+                                                     // executables_for_file; serde default (IFACE-CHANGES WP2b-1)
+    /* + maps built by finish() */ }                                                 // serde (targets + deps)
 impl TargetIndex {
     pub fn from_query(targets: &[gd_bazel_cli::query_out::QueryTarget], workspace_root: &str) -> Self; // phase 1; keeps `location`
     pub fn merge(&mut self, newer: TargetIndex);               // per label, newer wins; aspect keeps fields the query lacks
@@ -1205,7 +1223,9 @@ pub mod detect {
     pub fn lang_for_path(path: &str) -> Lang;
     pub enum EntryKind { TestClass { fqcn: String }, TestMethod { fqcn: String, method: String }, GoTest { name: String },
         GoSubtest { path: Vec<String> }, PyTestFunc { class: Option<String>, func: String }, PyTestClass { class: String },
-        Gtest { suite: String, name: Option<String> }, Main }
+        Gtest { suite: String, name: Option<String>, kind: GtestKind }, Main,
+        UnittestMethod { class: String, method: String }, UnittestClass { class: String } }   // WP10-1 (IFACE-CHANGES)
+    pub enum GtestKind { Test, TestF, TestP, TypedTest, TypedTestP }  // WP10-1: selects the gtest filter form
     pub struct Entry { pub line: u32 /*0-based*/, pub kind: EntryKind }
     pub fn scan(lang: Lang, text: &str) -> Vec<Entry>;               // regex/line scanners (§4.5.2); gtest entries record
                                                                      // TEST/TEST_F/TEST_P/TYPED_TEST/TYPED_TEST_P
@@ -1247,7 +1267,8 @@ pub mod argv {
 }
 pub mod configs {
     pub struct ConfigSpec { pub id: String, pub name: String, pub args: Vec<String>, pub test: bool, pub plugin_tests: bool }
-    pub struct Prefs { pub max: usize, pub recent: Vec<String>, pub bep_dir: String, pub test_output: argv::TestOutput }
+    pub struct Prefs { pub max: usize, pub recent: Vec<String>, pub bep_dir: String, pub test_output: argv::TestOutput,
+        pub version: Option<gd_core::BazelVersion> /* WP10-2: ≥ 7 → --remote_download_regex (table §4.4.1) */ }
     pub fn export(index: &gd_index::TargetIndex, common: &gd_bazel_cli::Common, prefs: &Prefs) -> Vec<ConfigSpec>;
         // each per-target config gets its own BEP file `<bep_dir>/ids::bep_file_for(id)` (static args, no slot sharing)
         // ad-hoc configs first, then recent, then tests/binaries by label; ≤ prefs.max; all ids valid (§4.4.1)
@@ -1261,7 +1282,11 @@ pub mod testtree {
     /// `test_xml` answers from an in-memory map the plugin fills from the run's BEP (`BepModel::test_xml_locations`,
     /// read in the root's tick, §4.4.4), falling back to the `bazel-testlogs` path guess; it never reads BEP itself.
     pub trait TargetLookup { fn lang_of(&self, label: &str) -> Option<Lang>;
-        fn test_xml(&mut self, label: &str, shard: u32, run: u32) -> Option<String /* XML text ≤ 1 MiB */>; }
+        fn test_xml(&mut self, label: &str, shard: u32, run: u32) -> Option<String /* XML text ≤ 1 MiB */>; // shard/run 1-based
+        /// WP10-3 (defaulted, returns None): (abs path in the project root, 0-based line) of a node; suite None = target,
+        /// case None = suite, Some("") suite = case below the target; hint = test.xml file/line (ws-rel, 1-based).
+        fn location(&mut self, label: &str, suite: Option<&str>, case: Option<&str>, hint: Option<(&str, u32)>)
+            -> Option<(String, u32)> { None } }
     pub struct TestStreamParser { /* partial line, current target block, emitted ids */ }
     impl TestStreamParser { pub fn new() -> Self;
         pub fn feed(&mut self, chunk: &str, lookup: &mut dyn TargetLookup) -> Vec<TestEvent>;  // parents always before children
@@ -1279,6 +1304,9 @@ pub mod script {
 }
 ```
 Dependencies: `gd-core`, `gd-label`, `gd-index`, `gd-bep` (console, junit, BEP test results), `gd-bazel-cli` (Common), `regex-lite`.
+Test-tree ids (WP10): a case without a suite (a Go test without subtests) is `C:<label>::<case>` below `T:<label>`;
+a Go test with subtests is the suite `S:<label>:TestX` with cases `sub`, `sub/deeper` (same shape as rules_go's XML).
+Additive helpers (no frozen item removed): see `docs/IFACE-CHANGES.md` "WP10".
 Fixtures: source snippets per language (`crates/gd-runtest/tests/data/src/*`), console transcripts of `bazel test
 --test_output=all` for Java/Go/Python/C++ (recorded by WP12a), JUnit XML samples, `bazel run --script_path` outputs.
 
@@ -1375,6 +1403,12 @@ impl Engine {
     pub fn project(&self, root: &str) -> Option<&ProjectState>;
     pub fn busy(&self, root: &str) -> bool;                                       // a Bazel job is queued or running
     pub fn recover(&mut self, io: &mut dyn HostIo, root: &str) -> Tick;           // interrupted job (meta) → notify
+    /// WP11c (additive): the exact `+`/`-` line diff `ApplyIdeSettings` would make to `.openidea/settings.toml`, for
+    /// the plugin's `host::confirm`; `Ok(None)` = nothing to change, `Err` = not patchable (nothing would be written).
+    pub fn ide_settings_preview(&self, io: &mut dyn HostIo, root: &str) -> Result<Option<String>, String>;
+    /// WP11c (additive): rewrites `runconfigs-<h>.json` from the in-memory index when settings / MRU / view changed
+    /// it (call after `settings-changed` and MRU updates); `RunConfigsChanged` only when the file changed.
+    pub fn refresh_run_configs(&self, io: &mut dyn HostIo, root: &str, s: &Settings) -> Tick;
 }
 pub struct ProjectState { pub root: String, pub workspace_root: Option<String>, pub info: Option<gd_bazel_cli::BazelInfo>,
     pub view: Option<gd_projectview::LoadedView>, pub index: gd_index::TargetIndex,
@@ -1402,7 +1436,15 @@ file for storage, a temp data dir) + a loop calling `Engine::tick(root)` with re
 Commands: `gd-cli sync <ws> [--build] [--info-source auto|outputBase|query] --out <dir>` (writes snapshot,
 index, generated model files and a normalised `effects.jsonl`), `gd-cli build <ws> <patterns…>`, `gd-cli runconfigs <ws>`,
 `gd-cli testparse <transcript> [--xml-dir d]`, `gd-cli record <ws> --bazel <ver>` (stage-2 recording into
-`fixtures/recorded/bazel-<ver>/<ws>/`, §6.7).
+`fixtures/recorded/bazel-<ver>/<ws>/stage2/`, §6.7 — a subdirectory so the stage-1 files other packages' tests read stay
+untouched; it adds `session.json` (requests after the first open) and `effects.jsonl`, and gd-cli's tests replay it
+through FakeIo). WP12b additions (IFACE-CHANGES "WP12b"): common flags `--state <dir>` (reuse plugin state across
+invocations), `--bazel-bin`, `--startup <opt>`, `--grant/--revoke <cap>`, `--setting key=value`, `--timeout`,
+`--cancel-after <ms>`, `--untrusted`, `--verbose`, `--any-bazel` (the pinned version must otherwise be ≥ 7, D11);
+`sync` writes `effects.jsonl` in a stable e2e form (engine log lines instead of Bazel's console, statuses without
+progress counters) plus `effects-all.jsonl`, `bazel.log`, `index.json`, `runconfigs.json`, `snapshot.json`,
+`meta.json`, `files/<rel>.golden`, `aspect.txt`. `scripts/e2e.sh` runs on a scratch copy (`/tmp/gd-e2e/e2e/<ws>`, its
+`.e2e.bazelrc` is written there, not into `fixtures/<ws>/`), goldens in `fixtures/<ws>/expected/<scenario>/`.
 `xtask` (dispatcher by WP0; one file per subcommand, each owned by its WP): `gen-builtins` (WP3), `gen-flags`,
 `gen-pv-docs` (WP5), `check-third-party` (WP0; verifies copied files against PROVENANCE hashes, run by `scripts/check.sh`).
 

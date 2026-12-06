@@ -1,0 +1,16 @@
+# Sample .bazelrc exercising every WP5 feature.
+import %workspace%/tools/common.bazelrc
+try-import %workspace%/user.bazelrc
+
+common --enable_bzlmod
+startup --watchfs --host_jvm_args=-Xmx4g
+build --keep_going --announce -c opt
+build:ci --remote_cache=grpc://cache:9092 \
+  --experimental_allow_tags_propagation \
+  --noexperimental_allow_unresolved_symlinks
+build:ci --define=ij_product="intellij-2025.1"
+test --test_output=errors --batch
+build --//my:setting=true --@rules_go//go/config:race
+build -- -//experimental/... //...
+query:batch --nosuch_flag_xyz
+"build:quoted config" --keep_going

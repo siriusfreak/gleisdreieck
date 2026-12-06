@@ -1,0 +1,2 @@
+Summary { label: "//broken:needs_broken_test", status: FailedToBuild, cached: false, seconds: None, failed_of: None }
+Summary { label: "//tests:pass_test", status: Passed, cached: false, seconds: Some(0.1), failed_of: None }

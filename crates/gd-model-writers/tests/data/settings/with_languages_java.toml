@@ -1,0 +1,18 @@
+[languages.java]
+jdk = "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64" # picked by hand
+languageLevel = "17"
+
+[languages.java.maven]
+offline = true
+
+[languages.python]
+interpreter = "/ob/external/rules_python++python+python_3_12/bin/python3"
+
+[languages.pluginFormatters]
+starlark = "gleisdreieck.bazel"
+
+[projectStructure]
+excluded = ["bazel-bin", "bazel-out", "bazel-testlogs", "bazel-ws", ".bazelbsp"]
+
+[languageServers.gopls.settings]
+directoryFilters = ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-ws"]

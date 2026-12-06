@@ -1,0 +1,9 @@
+# scripts/e2e.sh / scripts/record-fixtures.sh write .e2e.bazelrc (gitignored), e.g.
+#   startup --output_user_root=/tmp/gd-e2e-bazel
+try-import %workspace%/.e2e.bazelrc
+
+common --enable_platform_specific_config
+
+# HG simpleMultiLanguageTest registers hermetic zig C++ toolchains here; this fixture uses the auto-configured local
+# toolchain instead (smaller download, see PROVENANCE.md).
+try-import %workspace%/user.bazelrc

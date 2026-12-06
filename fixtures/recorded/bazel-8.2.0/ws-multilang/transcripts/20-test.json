@@ -1,0 +1,44 @@
+{
+  "argv": [
+    "test",
+    "//broken:cpp_test",
+    "//cpp:failing_test",
+    "--build_event_json_file=$DATA/bep-test-cpp-failed-to-build.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--keep_going",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//broken:cpp_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 217,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 2 targets (0 packages loaded, 4 targets configured).\n\u001b[31m\u001b[1mERROR: \u001b[0m$WORKSPACE/broken/BUILD:20:11: Compiling broken/cpp/broken.cpp failed: (Exit 1): cc_wrapper.sh failed: error executing CppCompile command (from target //broken:cpp) external/rules_cc++cc_configure_extension+local_config_cc/cc_wrapper.sh -U_FORTIFY_SOURCE -fstack-protector -Wall -Wthread-safety -Wself-assign -Wunused-but-set-parameter -Wno-free-nonheap-object ... (remaining 22 arguments skipped)\n\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\n\u001b[1mbroken/cpp/broken.cpp:1:2: \u001b[0m\u001b[0;1;35mwarning: \u001b[0m\u001b[1m\"deliberate warning for gleisdreieck fixtures\" [-W#warnings]\u001b[0m\n    1 | #warning \u001b[0;32m\"deliberate warning for gleisdreieck fixtures\"\u001b[0m\n      | \u001b[0;1;32m ^\n\u001b[0m\u001b[1mbroken/cpp/broken.cpp:5:10: \u001b[0m\u001b[0;1;31merror: \u001b[0m\u001b[1muse of undeclared identifier 'undefined_symbol'\u001b[0m\n    5 |   \u001b[0;34mreturn\u001b[0m undefined_symbol + \u001b[0;32m1\u001b[0m;\u001b[0m\n      | \u001b[0;1;32m         ^~~~~~~~~~~~~~~~\n\u001b[0m1 warning and 1 error generated.\n\u001b[31m\u001b[1mFAIL: \u001b[0m//cpp:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //cpp:failing_test:\n\u001b[32mINFO: \u001b[0mBuild succeeded for only 1 of 2 top-level targets\n\u001b[32mINFO: \u001b[0mFound 2 test targets...\nUse --verbose_failures to see the command lines of failed build steps.\n\u001b[32mINFO: \u001b[0mElapsed time: 0.190s, Critical Path: 0.08s\n\u001b[32mINFO: \u001b[0m8 processes: 1 action cache hit, 6 internal, 2 darwin-sandbox.\n\u001b[31m\u001b[1mERROR: \u001b[0mBuild did NOT complete successfully\n\u001b[31m\u001b[1mFAILED:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //cpp:failing_test:\nRunning main() from gmock_main.cc\n[==========] Running 2 tests from 1 test suite.\n[----------] Global test environment set-up.\n[----------] 2 tests from Failing\n[ RUN      ] Failing.Passes\n[       OK ] Failing.Passes (0 ms)\n[ RUN      ] Failing.Fails\ncpp/failing_test.cpp:7: Failure\nExpected equality of these values:\n  multilang::Add(1, 1)\n    Which is: 2\n  3\ndeliberate failure\n\n[  FAILED  ] Failing.Fails (0 ms)\n[----------] 2 tests from Failing (0 ms total)\n\n[----------] Global test environment tear-down\n[==========] 2 tests from 1 test suite ran. (0 ms total)\n[  PASSED  ] 1 test.\n[  FAILED  ] 1 test, listed below:\n[  FAILED  ] Failing.Fails\n\n 1 FAILED TEST\n================================================================================\n//broken:cpp_test                                               \u001b[0m\u001b[31m\u001b[1mFAILED TO BUILD\u001b[0m\n//cpp:failing_test                                                       \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.1s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log\n\nExecuted 1 out of 2 tests: \u001b[0m\u001b[31m\u001b[1m1 fails to build\u001b[0m and \u001b[0m\u001b[31m\u001b[1m1 fails locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 219,
+  "exit": 1,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-cpp-failed-to-build.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.xml",
+      "file": "testlogs/cpp-failed-to-build/cpp/failing_test/test.xml"
+    }
+  ]
+}

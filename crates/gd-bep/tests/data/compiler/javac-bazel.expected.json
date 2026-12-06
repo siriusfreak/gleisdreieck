@@ -1,0 +1,26 @@
+[
+  {
+    "path": "/WS/src/main/java/com/example/Calc.java",
+    "line": 12,
+    "column": 85,
+    "severity": "Warning",
+    "message": "[unchecked] unchecked call to add(E) as a member of the raw type List\n  public static void usesOld() { java.util.List l = new java.util.ArrayList(); l.add(\"x\"); }\n                                                                                    ^\n  where E is a type-variable:\n    E extends Object declared in interface List",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main/java/com/example/Calc.java",
+    "line": 5,
+    "column": 18,
+    "severity": "Error",
+    "message": "incompatible types: int cannot be converted to String\n    String s = a + b;\n                 ^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main/java/com/example/Calc.java",
+    "line": 6,
+    "column": 12,
+    "severity": "Error",
+    "message": "cannot find symbol\n    return undefinedVar;\n           ^\n  symbol:   variable undefinedVar\n  location: class Calc",
+    "label": "//pkg:target"
+  }
+]

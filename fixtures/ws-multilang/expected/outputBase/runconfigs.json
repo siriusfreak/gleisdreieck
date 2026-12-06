@@ -1,0 +1,276 @@
+[
+  {
+    "args": [],
+    "id": "bz-adhoc-test",
+    "name": "Bazel test (plugin)",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [],
+    "id": "bz-adhoc-run",
+    "name": "Bazel run (plugin)",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [],
+    "id": "bz-adhoc-build",
+    "name": "Bazel build (plugin)",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "test",
+      "//cpp:failing_test",
+      "--build_event_json_file=$DATA/bep-run-9e47cdd04c6df1dc.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-9658ce2216ecd7f3",
+    "name": "test //cpp:failing_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//cpp:test",
+      "--build_event_json_file=$DATA/bep-run-0d7d3f0427730cc3.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-dca34db39f8c0956",
+    "name": "test //cpp:test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//go:failing_test",
+      "--build_event_json_file=$DATA/bep-run-6b1eb14448b26aea.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--test_env=GO_TEST_WRAP_TESTV=1",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-c9fb3dad0f082c64",
+    "name": "test //go:failing_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//go:test",
+      "--build_event_json_file=$DATA/bep-run-b82af1a6fe34aebc.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--test_env=GO_TEST_WRAP_TESTV=1",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-090c45ae546c3111",
+    "name": "test //go:test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//java:failing_test",
+      "--build_event_json_file=$DATA/bep-run-5463ee5dcb2bb47d.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-40914165579b1b42",
+    "name": "test //java:failing_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//java:test",
+      "--build_event_json_file=$DATA/bep-run-23f40c929ba73c5e.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-b3aecae4bcc7e487",
+    "name": "test //java:test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//kotlin:test",
+      "--build_event_json_file=$DATA/bep-run-a696dbca6eb52534.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-b846585c20c26610",
+    "name": "test //kotlin:test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//python:failing_test",
+      "--build_event_json_file=$DATA/bep-run-399491ed69acb818.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--test_env=PYTEST_ADDOPTS=--junitxml=${XML_OUTPUT_FILE} -o junit_family=xunit1",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-b4e60afad95168c8",
+    "name": "test //python:failing_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//python:pytest_test",
+      "--build_event_json_file=$DATA/bep-run-42e6f1b52d641234.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--test_env=PYTEST_ADDOPTS=--junitxml=${XML_OUTPUT_FILE} -o junit_family=xunit1",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-d93f138ef767057b",
+    "name": "test //python:pytest_test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "test",
+      "//python:test",
+      "--build_event_json_file=$DATA/bep-run-51794be3226ceeb4.json",
+      "--test_output=all",
+      "--curses=no",
+      "--color=yes",
+      "--test_env=PYTEST_ADDOPTS=--junitxml=${XML_OUTPUT_FILE} -o junit_family=xunit1",
+      "--remote_download_regex=.*/test\\.log",
+      "--remote_download_regex=.*/test\\.xml",
+      "--remote_download_regex=.*/test\\.lcov"
+    ],
+    "id": "bz-t-5abc4aff21389e5d",
+    "name": "test //python:test",
+    "plugin_tests": true,
+    "test": true
+  },
+  {
+    "args": [
+      "run",
+      "//cpp:binary",
+      "--build_event_json_file=$DATA/bep-run-4741d6676dea7214.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-8e105440042ea5d7",
+    "name": "run //cpp:binary",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "run",
+      "//go:binary",
+      "--build_event_json_file=$DATA/bep-run-a142a78bfacaecfa.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-a107089a48dcdd38",
+    "name": "run //go:binary",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "run",
+      "//java:binary",
+      "--build_event_json_file=$DATA/bep-run-2899095a4d6f14f8.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-485864920e3d63ae",
+    "name": "run //java:binary",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "run",
+      "//kotlin:binary",
+      "--build_event_json_file=$DATA/bep-run-a7c4964679c3b711.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-e9a43dfab1e87921",
+    "name": "run //kotlin:binary",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "run",
+      "//python/main:main",
+      "--build_event_json_file=$DATA/bep-run-1a2af0c01020b32f.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-6b4eb782a76bbb26",
+    "name": "run //python/main:main",
+    "plugin_tests": false,
+    "test": false
+  },
+  {
+    "args": [
+      "run",
+      "//python:binary",
+      "--build_event_json_file=$DATA/bep-run-cb54e8034d5db17a.json",
+      "--curses=no",
+      "--color=yes"
+    ],
+    "id": "bz-r-021d460b46a7e4c4",
+    "name": "run //python:binary",
+    "plugin_tests": false,
+    "test": false
+  }
+]

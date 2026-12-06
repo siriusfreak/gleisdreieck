@@ -1,0 +1,52 @@
+{
+  "argv": [
+    "test",
+    "//java:test",
+    "//java:failing_test",
+    "--build_event_json_file=$DATA/bep-test-java.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//java:test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 564,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 2 targets (0 packages loaded, 5 targets configured).\n\u001b[31m\u001b[1mFAIL: \u001b[0m//java:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/java/failing_test/test.log)\n\u001b[32mINFO: \u001b[0mFrom Testing //java:failing_test:\n",
+      "stdout": "==================== Test output for //java:failing_test:\nJUnit4 Test Runner\n.stdout from passes\n.E\nTime: 0.008\nThere was 1 failure:\n1) fails(com.example.multilang.FailingTest)\njava.lang.AssertionError: deliberate failure expected:<5> but was:<4>\n\tat org.junit.Assert.fail(Assert.java:89)\n\tat org.junit.Assert.failNotEquals(Assert.java:835)\n\tat org.junit.Assert.assertEquals(Assert.java:647)\n\tat com.example.multilang.FailingTest.fails(FailingTest.java:16)\n\nFAILURES!!!\nTests run: 2,  Failures: 1\n\n\nBazelTestRunner exiting with a return value of 1\nJVM shutdown hooks (if any) will run now.\nThe JVM will exit once they complete.\n\n-- JVM shutdown starting at 2026-12-06 12:24:40 --\n\n================================================================================\n"
+    },
+    {
+      "after_ms": 90,
+      "stderr": "\u001b[32mINFO: \u001b[0mFrom Testing //java:test:\n\u001b[32mINFO: \u001b[0mFound 2 test targets...\n\u001b[32mINFO: \u001b[0mElapsed time: 0.589s, Critical Path: 0.32s\n\u001b[32mINFO: \u001b[0m3 processes: 12 action cache hit, 1 internal, 2 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed, 1 test FAILED, 3 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //java:test:\nJUnit4 Test Runner\n..\nTime: 0.008\n\nOK (2 tests)\n\n\nBazelTestRunner exiting with a return value of 0\nJVM shutdown hooks (if any) will run now.\nThe JVM will exit once they complete.\n\n-- JVM shutdown starting at 2026-12-06 12:24:40 --\n\n================================================================================\n//java:test                                                              \u001b[0m\u001b[32mPASSED\u001b[0m in 0.3s\n//java:failing_test                                                      \u001b[0m\u001b[31m\u001b[1mFAILED\u001b[0m in 0.3s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/java/failing_test/test.log\n\nExecuted 2 out of 2 tests: 1 test passes and \u001b[0m\u001b[31m\u001b[1m1 fails locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 656,
+  "exit": 3,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-java.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/java/failing_test/test.xml",
+      "file": "testlogs/java/java/failing_test/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/java/test/test.xml",
+      "file": "testlogs/java/java/test/test.xml"
+    }
+  ]
+}

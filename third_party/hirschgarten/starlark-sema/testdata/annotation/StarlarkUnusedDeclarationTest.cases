@@ -1,0 +1,70 @@
+#@@ case testUnusedDeclaration
+#@@ main UnusedDeclarationTestData.bzl <- UnusedDeclarationTestData.bzl
+#@@ case testUnusedComprehensionVariable
+#@@ main UnusedComprehensionVariableTestData.bzl <- UnusedComprehensionVariableTestData.bzl
+#@@ case testUnusedForLoopVariable
+#@@ main UnusedForLoopVariableTestData.bzl <- UnusedForLoopVariableTestData.bzl
+#@@ case testUnusedReassignment
+#@@ main UnusedReassignmentTestData.bzl <- UnusedReassignmentTestData.bzl
+#@@ case testUnusedTypeDeclaration
+#@@ main UnusedTypeDeclarationTestData.bzl <- UnusedTypeDeclarationTestData.bzl
+#@@ case testTopLevelFunctionLoadedFromAnotherFileIsNotUnused
+#@@ file MODULE.bazel
+module(name = "test")
+#@@ file BUILD.bazel
+
+#@@ file consumer.bzl <- TopLevelFunctionLoadedFromAnotherFileTestDataConsumer.bzl
+#@@ main TopLevelFunctionLoadedFromAnotherFileTestData.bzl <- TopLevelFunctionLoadedFromAnotherFileTestData.bzl
+#@@ case testTopLevelVariableLoadedFromAnotherFileIsNotUnused
+#@@ file MODULE.bazel
+module(name = "test")
+#@@ file BUILD.bazel
+
+#@@ file consumer.bzl <- TopLevelVariableLoadedFromAnotherFileTestDataConsumer.bzl
+#@@ main TopLevelVariableLoadedFromAnotherFileTestData.bzl <- TopLevelVariableLoadedFromAnotherFileTestData.bzl
+#@@ case testLoadOfTypeDeclarationIsUsageAndLoadOfTypeAliasIsNot
+#@@ file MODULE.bazel
+module(name = "test")
+#@@ file BUILD.bazel
+
+#@@ file consumer.bzl <- TopLevelTypesLoadedFromAnotherFileTestDataConsumer.bzl
+#@@ main TopLevelTypesLoadedFromAnotherFileTestData.bzl <- TopLevelTypesLoadedFromAnotherFileTestData.bzl
+#@@ case testUnusedTypeNames
+#@@ file MODULE.bazel
+module(name = "test")
+#@@ file BUILD.bazel
+
+#@@ main UnusedTypeNamesTestData.bzl <- UnusedTypeNamesTestData.bzl
+#@@ case testPrivateFunctionNotLoadedIsStillUnused
+#@@ file MODULE.bazel
+module(name = "test")
+#@@ file BUILD.bazel
+
+#@@ main PrivateFunctionNotLoadedTestData.bzl <- PrivateFunctionNotLoadedTestData.bzl
+#@@ case testPublicFunctionNotLoadedIsStillUnused
+#@@ file MODULE.bazel
+module(name = "test")
+#@@ file BUILD.bazel
+
+#@@ main PublicFunctionNotLoadedTestData.bzl <- PublicFunctionNotLoadedTestData.bzl
+#@@ case testPublicDeclarationsInSyntheticFilesAreNotUnused
+#@@ unsupported SyntheticPsiFileSupport
+#@@ case testLocalDeclarationsInSyntheticFilesAreUnused
+#@@ unsupported SyntheticPsiFileSupport
+#@@ case testAugmentedAssignmentIsARead
+#@@ main test.bzl
+def f():
+    x = 1
+    x += 1
+
+f()
+#@@ case testUnusedVariableWarningGoesAwayWhenTheTargetBecomesQualified
+#@@ unsupported myFixture.type(
+#@@ case testQualifiedAssignmentIsNotUnusedVariable
+#@@ main test.bzl
+def f():
+    foo = struct()
+    foo.bar = 1
+
+f()
+#@@ end

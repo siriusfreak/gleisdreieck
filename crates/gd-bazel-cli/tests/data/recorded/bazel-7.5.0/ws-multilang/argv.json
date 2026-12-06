@@ -1,0 +1,222 @@
+[
+ {
+  "file": "01-info.json",
+  "argv": [
+   "info",
+   "release",
+   "execution_root",
+   "output_base",
+   "workspace",
+   "bazel-bin",
+   "bazel-testlogs",
+   "output_path",
+   "starlark-semantics"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "02-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--nobuild",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--build_event_json_file=$DATA/bep-probe.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "03-query.json",
+  "argv": [
+   "query",
+   "--query_file=$DATA/query.txt",
+   "--output=streamed_jsonproto",
+   "--keep_going",
+   "--consistent_labels",
+   "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name",
+   "--proto:default_values=false",
+   "--noproto:rule_inputs_and_outputs"
+  ],
+  "exit": 3
+ },
+ {
+  "file": "04-mod.json",
+  "argv": [
+   "mod",
+   "dump_repo_mapping",
+   ""
+  ],
+  "exit": 0
+ },
+ {
+  "file": "05-mod.json",
+  "argv": [
+   "mod",
+   "graph",
+   "--output=json"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "06-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "@@rules_java~",
+   "@@rules_kotlin~",
+   "@@rules_python~",
+   "@@rules_go~",
+   "@@rules_cc~"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "07-build.json",
+  "argv": [
+   "build",
+   "--tool_tag=gleisdreieck:0.1.0",
+   "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+   "--output_groups=intellij-info",
+   "--keep_going",
+   "--norun_validations",
+   "--skip_incompatible_explicit_targets",
+   "--build_tag_filters=-no-ide",
+   "--curses=no",
+   "--color=no",
+   "--noprogress_in_terminal_title",
+   "--remote_download_regex=.*\\.intellij-info\\.txt$",
+   "--build_event_json_file=$DATA/bep-sync.json",
+   "--build_event_json_file_upload_mode=wait_for_upload_complete",
+   "--target_pattern_file=$DATA/targets.txt"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "08-query.json",
+  "argv": [
+   "query",
+   "--query_file=$DATA/query.txt",
+   "--output=streamed_jsonproto",
+   "--keep_going",
+   "--consistent_labels",
+   "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name",
+   "--proto:default_values=false",
+   "--noproto:rule_inputs_and_outputs"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "09-mod.json",
+  "argv": [
+   "mod",
+   "dump_repo_mapping",
+   "",
+   "android_gmaven_r8",
+   "android_tools",
+   "bazel_skylib"
+  ],
+  "exit": 0
+ },
+ {
+  "file": "10-mod.json",
+  "argv": [
+   "mod",
+   "show_repo",
+   "@@android_gmaven_r8",
+   "@@android_tools",
+   "@@bazel_skylib",
+   "@@bazel_tools",
+   "@@googletest~",
+   "@@host_platform",
+   "@@internal_platforms_do_not_use",
+   "@@local_config_cc",
+   "@@local_config_cc_toolchains",
+   "@@local_config_platform",
+   "@@local_config_sh",
+   "@@local_config_xcode",
+   "@@local_jdk",
+   "@@platforms",
+   "@@remote_coverage_tools",
+   "@@remote_java_tools",
+   "@@remote_java_tools_darwin_arm64",
+   "@@remote_java_tools_darwin_x86_64",
+   "@@remote_java_tools_linux",
+   "@@remote_java_tools_windows",
+   "@@remote_jdk8_linux",
+   "@@remote_jdk8_linux_aarch64",
+   "@@remote_jdk8_linux_aarch64_toolchain_config_repo",
+   "@@remote_jdk8_linux_s390x",
+   "@@remote_jdk8_linux_s390x_toolchain_config_repo",
+   "@@remote_jdk8_linux_toolchain_config_repo",
+   "@@remote_jdk8_macos",
+   "@@remote_jdk8_macos_aarch64",
+   "@@remote_jdk8_macos_aarch64_toolchain_config_repo",
+   "@@remote_jdk8_macos_toolchain_config_repo",
+   "@@remote_jdk8_windows",
+   "@@remote_jdk8_windows_toolchain_config_repo",
+   "@@remotejdk11_linux",
+   "@@remotejdk11_linux_aarch64",
+   "@@remotejdk11_linux_aarch64_toolchain_config_repo",
+   "@@remotejdk11_linux_ppc64le",
+   "@@remotejdk11_linux_ppc64le_toolchain_config_repo",
+   "@@remotejdk11_linux_s390x",
+   "@@remotejdk11_linux_s390x_toolchain_config_repo",
+   "@@remotejdk11_linux_toolchain_config_repo",
+   "@@remotejdk11_macos",
+   "@@remotejdk11_macos_aarch64",
+   "@@remotejdk11_macos_aarch64_toolchain_config_repo",
+   "@@remotejdk11_macos_toolchain_config_repo",
+   "@@remotejdk11_win",
+   "@@remotejdk11_win_arm64",
+   "@@remotejdk11_win_arm64_toolchain_config_repo",
+   "@@remotejdk11_win_toolchain_config_repo",
+   "@@remotejdk17_linux",
+   "@@remotejdk17_linux_aarch64",
+   "@@remotejdk17_linux_aarch64_toolchain_config_repo",
+   "@@remotejdk17_linux_ppc64le",
+   "@@remotejdk17_linux_ppc64le_toolchain_config_repo",
+   "@@remotejdk17_linux_s390x",
+   "@@remotejdk17_linux_s390x_toolchain_config_repo",
+   "@@remotejdk17_linux_toolchain_config_repo",
+   "@@remotejdk17_macos",
+   "@@remotejdk17_macos_aarch64",
+   "@@remotejdk17_macos_aarch64_toolchain_config_repo",
+   "@@remotejdk17_macos_toolchain_config_repo",
+   "@@remotejdk17_win",
+   "@@remotejdk17_win_arm64",
+   "@@remotejdk17_win_arm64_toolchain_config_repo",
+   "@@remotejdk17_win_toolchain_config_repo",
+   "@@remotejdk21_linux",
+   "@@remotejdk21_linux_aarch64",
+   "@@remotejdk21_linux_aarch64_toolchain_config_repo",
+   "@@remotejdk21_linux_ppc64le",
+   "@@remotejdk21_linux_ppc64le_toolchain_config_repo",
+   "@@remotejdk21_linux_s390x",
+   "@@remotejdk21_linux_s390x_toolchain_config_repo",
+   "@@remotejdk21_linux_toolchain_config_repo",
+   "@@remotejdk21_macos",
+   "@@remotejdk21_macos_aarch64",
+   "@@remotejdk21_macos_aarch64_toolchain_config_repo",
+   "@@remotejdk21_macos_toolchain_config_repo",
+   "@@remotejdk21_win",
+   "@@remotejdk21_win_arm64",
+   "@@remotejdk21_win_arm64_toolchain_config_repo",
+   "@@remotejdk21_win_toolchain_config_repo",
+   "@@rules_cc~",
+   "@@rules_go~",
+   "@@rules_java_builtin",
+   "@@rules_java~",
+   "@@rules_jvm_external~",
+   "@@rules_jvm_external~~maven~maven",
+   "@@rules_kotlin~",
+   "@@rules_license",
+   "@@rules_proto",
+   "@@rules_python~",
+   "@@rules_python~~pip~pip"
+  ],
+  "exit": 2
+ }
+]

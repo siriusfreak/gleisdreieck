@@ -1,0 +1,44 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m target //kotlin:test (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m target //kotlin:test (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed target //kotlin:test (0 packages loaded, 80 targets configured).
+[31m[1mFAIL: [0m//kotlin:test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/kotlin/test/test.log)
+==================== Test output for //kotlin:test:
+JUnit4 Test Runner
+.E.
+Time: 0.007
+There was 1 failure:
+1) fails on purpose(com.example.kotlin.LibTest)
+org.junit.ComparisonFailure: deliberate failure expected:<Hello, [you]> but was:<Hello, [me]>
+	at org.junit.Assert.assertEquals(Assert.java:117)
+	at com.example.kotlin.LibTest.fails on purpose(Test.kt:14)
+
+FAILURES!!!
+Tests run: 2,  Failures: 1
+
+
+BazelTestRunner exiting with a return value of 1
+JVM shutdown hooks (if any) will run now.
+The JVM will exit once they complete.
+
+-- JVM shutdown starting at 2026-12-06 12:24:41 --
+
+================================================================================
+[32mINFO: [0mFrom Testing //kotlin:test:
+[32mINFO: [0mFound 1 test target...
+Target //kotlin:test up-to-date:
+  bazel-bin/kotlin/test.jar
+  bazel-bin/kotlin/test.jdeps
+[32mINFO: [0mElapsed time: 0.530s, Critical Path: 0.32s
+[32mINFO: [0m3 processes: 22 action cache hit, 2 internal, 1 darwin-sandbox.
+[32mINFO: [0mBuild completed, 1 test FAILED, 3 total actions
+[32mINFO:[0m 
+//kotlin:test                                                            [0m[31m[1mFAILED[0m in 0.3s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/kotlin/test/test.log
+
+Executed 1 out of 1 test: [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

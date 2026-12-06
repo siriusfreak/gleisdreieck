@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="4" failures="1" disabled="0" errors="0" time="0." timestamp="2026-12-06T12:04:03.052" name="AllTests">
+  <testsuite name="Calc" tests="2" failures="1" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-12-06T12:04:03.052">
+    <testcase name="Add" file="cc/calc_test.cc" line="2" status="run" result="completed" time="0." timestamp="2026-12-06T12:04:03.052" classname="Calc" />
+    <testcase name="Fails" file="cc/calc_test.cc" line="3" status="run" result="completed" time="0." timestamp="2026-12-06T12:04:03.052" classname="Calc">
+      <failure message="cc/calc_test.cc:3&#x0A;Expected equality of these values:&#x0A;  1&#x0A;  2&#x0A;expected failure&#x0A;" type=""><![CDATA[cc/calc_test.cc:3
+Expected equality of these values:
+  1
+  2
+expected failure
+]]></failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="Vals/P" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-12-06T12:04:03.052">
+    <testcase name="Positive/0" value_param="1" file="cc/calc_test.cc" line="5" status="run" result="completed" time="0." timestamp="2026-12-06T12:04:03.052" classname="Vals/P" />
+    <testcase name="Positive/1" value_param="2" file="cc/calc_test.cc" line="5" status="run" result="completed" time="0." timestamp="2026-12-06T12:04:03.052" classname="Vals/P" />
+  </testsuite>
+</testsuites>

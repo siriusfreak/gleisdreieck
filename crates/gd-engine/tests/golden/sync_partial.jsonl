@@ -1,0 +1,17 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Partial sync //lib/..."}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] info source: output base ($OUTPUT_BASE)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] aspect: 0 of 43 files written; rule sets: [JAVA, PYTHON]\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-<h>-1.json --build_event_json_file_upload_mode=wait_for_upload_complete --target_pattern_file=$DATA/targets-<h>.txt\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: syncing","tooltip":"Partial sync //lib/...\n$ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-ccdfe2…"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] sync build: 2 info files (Success)\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: loading previous sync 1/2","tooltip":""}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: loading previous sync 2/2","tooltip":""}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] target graph: 7 targets, 7 imported\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (1)","tooltip":"Writing the snapshot (one file per tick)"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (2)","tooltip":"Writing the snapshot (one file per tick)"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now · Info source: output base ($OUTPUT_BASE)"}}
+{"JobFinished":{"root":"$WORKSPACE","job":2,"kind":"PartialSync","ok":true}}

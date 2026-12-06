@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-tools-hello.sh",
+    "--curses=no",
+    "--color=no",
+    "//tools:hello"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 109,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //tools:hello (0 packages loaded, 0 targets configured)\nAnalyzing: target //tools:hello (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //tools:hello (0 packages loaded, 1 target configured).\nINFO: Found 1 target...\nTarget //tools:hello up-to-date:\n  bazel-bin/tools/hello.sh\nINFO: Elapsed time: 0.085s, Critical Path: 0.00s\nINFO: 1 process: 5 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 8,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 117,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/tools-hello.sh"
+    }
+  ]
+}

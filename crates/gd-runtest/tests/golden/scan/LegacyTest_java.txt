@@ -1,0 +1,3 @@
+# LegacyTest.java (Java)
+  5: TestClass { fqcn: "com.example.legacy.LegacyTest" }    | public class LegacyTest extends TestCase {
+  6: TestMethod { fqcn: "com.example.legacy.LegacyTest", method: "testOne" }    | public void testOne() {}

@@ -1,0 +1,4 @@
+Some(BazelVersionFile { fork: None, spec: Other("8.2.0 # pinned"), range: TextRange { start: 0, end: 14 } })
+1:0-1:14 string `8.2.0 # pinned`
+1:0-1:14 Error bazelversion_invalid: '8.2.0 # pinned' is not a Bazel version bazelisk understands ([fork/]version)
+2:0-2:11 Info bazelversion_extra_lines: bazelisk reads only the first line of .bazelversion; the rest is ignored

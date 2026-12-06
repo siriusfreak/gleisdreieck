@@ -1,0 +1,13 @@
+src/main/scala/com/example/Main.scala:11: error: type mismatch;
+  found   : String("sd")
+  required: Int
+    val x: Int = "sd"
+                 ^
+src/main/scala/com/example/Main.scala:11: warning: local val x in method promote is never used
+  val x: Int = "sd"
+      ^
+one warning found
+one error found
+Build failed
+java.lang.RuntimeException: Build failed
+	at io.bazel.rulesscala.scalac.ScalacWorker.compileScalaSources(ScalacWorker.java:280)

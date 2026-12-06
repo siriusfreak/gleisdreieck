@@ -1,0 +1,10 @@
+<testsuites>
+	<testsuite errors="0" failures="2" skipped="0" tests="2" time="0.000" name="example.com/multilang/go/lib.TestFailing">
+		<testcase classname="lib" name="TestFailing" time="0.000">
+			<failure message="Failed" type="">--- FAIL: TestFailing (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="lib" name="TestFailing/big_one" time="0.000">
+			<failure message="Failed" type="">    --- FAIL: TestFailing/big_one (0.00s)&#xA;        failing_test.go:9: deliberate failure&#xA;</failure>
+		</testcase>
+	</testsuite>
+</testsuites>

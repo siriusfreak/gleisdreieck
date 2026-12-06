@@ -1,0 +1,37 @@
+```starlark
+kt_jvm_library(
+    name,
+    java_stub_template="//third_party:java_stub_template.txt",
+    associates=[],
+    data=[],
+    deps=[],
+    javac_opts=None,
+    kotlinc_opts=None,
+    module_name="",
+    plugins=[],
+    resource_jars=[],
+    resource_strip_prefix=None,
+    resources=[],
+    runtime_deps=[],
+    srcs=[],
+    exported_compiler_plugins=[],
+    exports=[],
+    neverlink=False,
+    aspect_hints=[],
+    compatible_with=[],
+    deprecation=None,
+    exec_compatible_with=[],
+    exec_group_compatible_with={},
+    exec_properties={},
+    features=[],
+    package_metadata,
+    restricted_to=[],
+    tags=[],
+    target_compatible_with=[],
+    testonly=False,
+    toolchains=[],
+    visibility,
+)
+```
+
+This rule compiles and links Kotlin and Java sources into a .jar file.

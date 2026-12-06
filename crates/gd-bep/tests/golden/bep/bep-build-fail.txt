@@ -1,0 +1,46 @@
+Started build 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 5 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=67
+Other workspace
+Progress out=0 err=0
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Progress out=0 err=63
+Configuration 0de042f7 darwin_arm64-fastbuild tool=false
+TargetConfigured //lib:upper Some("genrule") []
+Other workspaceStatus
+TargetConfigured //broken:silent_fail Some("genrule") []
+TargetConfigured //broken:compile_err Some("genrule") []
+TargetConfigured //broken:depends_on_failure Some("genrule") []
+Progress out=0 err=442
+Aborted Some("//nope:missing") ANALYSIS_FAILURE "no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package."
+Progress out=0 err=68
+Progress out=0 err=0
+ActionCompleted Some("//broken:silent_fail") Some("bazel-out/darwin_arm64-fastbuild/bin/broken/silent_fail.txt") success=false exit=Some(1) stderr=None Some("Genrule")
+ActionCompleted Some("//broken:compile_err") Some("bazel-out/darwin_arm64-fastbuild/bin/broken/compile_err.o") success=false exit=Some(1) stderr=Some("stderr") Some("Genrule")
+TargetCompleted //broken:compile_err aspect=None success=false groups=[]
+TargetCompleted //broken:silent_fail aspect=None success=false groups=[]
+TargetCompleted //broken:depends_on_failure aspect=None success=false groups=[]
+Progress out=0 err=812
+NamedSet 0 files=["lib/upper.txt"] sets=[]
+TargetCompleted //lib:upper aspect=None success=true groups=[("default", ["0"], false)]
+Aborted Some("//broken:missing_dep") ANALYSIS_FAILURE ""
+Progress out=0 err=194
+Other convenienceSymlinksIdentified
+Finished 1 BUILD_FAILURE
+Progress out=0 err=221
+Other buildToolLogs
+Other buildMetrics
+--- model
+exit: Some((1, "BUILD_FAILURE"))
+roots: ["//broken:compile_err", "//broken:depends_on_failure", "//broken:silent_fail", "//lib:upper"]
+intellij-info: []
+default: ["/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/lib/upper.txt"]
+note: (Some("//nope:missing"), "ANALYSIS_FAILURE: //nope:missing\nno such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.\n - nope")
+note: (Some("//broken:silent_fail"), "//broken:silent_fail: action failure for bazel-out/darwin_arm64-fastbuild/bin/broken/silent_fail.txt")
+note: (Some("//broken:compile_err"), "//broken:compile_err: action failure for bazel-out/darwin_arm64-fastbuild/bin/broken/compile_err.o")

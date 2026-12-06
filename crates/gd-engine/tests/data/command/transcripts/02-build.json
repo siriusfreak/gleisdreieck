@@ -1,0 +1,8 @@
+{
+  "argv_prefix": ["build", "--build_event_json_file="],
+  "chunks": [
+    {"stdout": "", "stderr": "ERROR: $WORKSPACE/lib/BUILD.bazel:3:8: Executing genrule //lib:upper failed\n", "after_ms": 0}
+  ],
+  "exit": 1,
+  "writes": [{"from_arg": "--build_event_json_file", "file": "bep-build.json"}]
+}

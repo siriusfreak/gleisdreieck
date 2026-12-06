@@ -1,0 +1,5 @@
+# symbols
+public_macro | insert="public_macro" | Function | replace=""
+# paths
+//pkg:defs.bzl | insert="//pkg:defs.bzl" | File | replace="//"
+//tools:rules.bzl | insert="//tools:rules.bzl" | File | replace="//"

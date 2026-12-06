@@ -1,0 +1,20 @@
+{
+  "key": "<root>",
+  "name": "ws2",
+  "version": "",
+  "apparentName": "ws2",
+  "dependencies": [
+    {
+      "key": "mylib@_",
+      "name": "mylib",
+      "version": "1.0",
+      "apparentName": "mylib",
+      "dependencies": [],
+      "indirectDependencies": [],
+      "cycles": []
+    }
+  ],
+  "indirectDependencies": [],
+  "cycles": [],
+  "root": true
+}

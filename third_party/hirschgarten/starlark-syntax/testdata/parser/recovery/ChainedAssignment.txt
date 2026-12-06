@@ -1,0 +1,14 @@
+FILE
+  StarlarkAssignmentStatement(ASSIGNMENT_STATEMENT)
+    StarlarkReferenceExpression(REFERENCE_EXPRESSION)('a')
+      PsiElement(identifier)('a')
+    PsiWhiteSpace(' ')
+    PsiElement(=)('=')
+    PsiWhiteSpace(' ')
+    StarlarkReferenceExpression(REFERENCE_EXPRESSION)
+      PsiElement(identifier)('b')
+    PsiWhiteSpace(' ')
+    PsiErrorElement:End of statement expected
+      PsiElement(=)('=')
+      PsiWhiteSpace(' ')
+      PsiElement(integer)('1')

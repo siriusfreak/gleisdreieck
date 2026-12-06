@@ -1,0 +1,13 @@
+{
+  "bazel": "8.2.0",
+  "requests": [
+    {
+      "kind": "build",
+      "patterns": [
+        "//..."
+      ],
+      "title": "Build //..."
+    }
+  ],
+  "workspace": "ws-multilang"
+}

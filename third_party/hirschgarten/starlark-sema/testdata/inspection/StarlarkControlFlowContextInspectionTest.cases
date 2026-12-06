@@ -1,0 +1,41 @@
+#@@ case break outside a for loop should be highlighted
+#@@ main file.bzl
+<error descr="Break statement must be inside a for loop.">break</error>
+if True:
+  <error descr="Break statement must be inside a for loop.">break</error>
+def func():
+  <error descr="Break statement must be inside a for loop.">break</error>
+#@@ case break inside a for loop should not be highlighted
+#@@ main file.bzl
+for i in [1, 2, 3]:
+  break
+for i in ["a", "b", "c"]:
+  if i == "b":
+    break
+#@@ case continue outside a for loop should be highlighted
+#@@ main file.bzl
+<error descr="Continue statement must be inside a for loop.">continue</error>
+if True:
+  <error descr="Continue statement must be inside a for loop.">continue</error>
+def func():
+  <error descr="Continue statement must be inside a for loop.">continue</error>
+#@@ case continue inside a for loop should not be highlighted
+#@@ main file.bzl
+for i in [1, 2, 3]:
+  continue
+for i in ["a", "b", "c"]:
+  if i == "b":
+    continue
+#@@ case return outside a function should be highlighted
+#@@ main file.bzl
+<error descr="Return statements must be inside a function.">return</error>
+if True:
+  <error descr="Return statements must be inside a function.">return</error>
+#@@ case return inside a function should not be highlighted
+#@@ main file.bzl
+def func():
+  return
+def func2():
+  if True:
+    return
+#@@ end

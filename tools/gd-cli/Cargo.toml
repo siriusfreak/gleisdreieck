@@ -16,3 +16,7 @@ unused_dependencies = "allow"
 gd-engine = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# FakeIo for the stage-2 replay tests (docs/DESIGN.md §5.0 allows the `gd-engine/fake` feature).
+gd-engine = { workspace = true, features = ["fake"] }

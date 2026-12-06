@@ -1,0 +1,28 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: not synced","tooltip":"This Bazel project has not been synced yet"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Quick sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] no project view; using the default (.bazelbsp/.bazelproject is not written without project.write)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: reading bazel info","tooltip":"Quick sync\n$ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics"}}
+{"Output":{"channel":"Bazel","text":"Starting local Bazel server (8.2.0) and connecting to it...\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: querying targets","tooltip":"Quick sync\n$ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs"}}
+{"Output":{"channel":"Bazel","text":"Loading: 0 packages loaded\nERROR: Skipping '//.bazelbsp/...': no targets found beneath '.bazelbsp'\nWARNING: --keep_going specified, ignoring errors. Results may be inaccurate\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 3 (QueryPartial) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] expected: //.bazelbsp/... does not exist yet (the aspect is written by the full sync)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync: 16 targets\n"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
+{"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"QuickSync","ok":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] no project view; using the default (.bazelbsp/.bazelproject is not written without project.write)\n"}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Full Bazel sync needs write access","body":"Full sync writes the IntelliJ aspect into .bazelbsp/ — grant 'project.write' for libraries, Python paths and test data.","actions":[{"label":"Grant access","command":"open-permissions","arg":null}]}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] Info source: query (grant 'project.write' for the aspect sync)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync ran 1 s ago: S4 skipped\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (1)","tooltip":"Writing the snapshot (one file per tick)"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: synced (query only)","tooltip":"Info source: query (grant 'project.write' for the aspect sync)"}}
+{"JobFinished":{"root":"$WORKSPACE","job":2,"kind":"Sync","ok":true}}

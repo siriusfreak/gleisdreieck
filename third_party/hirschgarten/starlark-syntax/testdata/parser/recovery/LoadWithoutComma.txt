@@ -1,0 +1,14 @@
+FILE
+  StarlarkLoadStatement(LOAD_STATEMENT)
+    PsiElement(load)('load')
+    PsiElement(()('(')
+    StarlarkFilenameLoadValue(FILENAME_LOAD_VALUE)
+      StarlarkStringLiteralExpression(STRING_LITERAL_EXPRESSION)
+        PsiElement(string)('"a.bzl"')
+    PsiErrorElement:',' expected
+      <empty list>
+    PsiWhiteSpace(' ')
+    StarlarkStringLoadValue(STRING_LOAD_VALUE)
+      StarlarkStringLiteralExpression(STRING_LITERAL_EXPRESSION)
+        PsiElement(string)('"b"')
+    PsiElement())(')')

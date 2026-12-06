@@ -1,0 +1,5 @@
++ //tests:pass_test [passed]
++ //tests:sharded_test [passed]
++ //tests:noide_test [passed]
++ //tests:flaky_test [passed] (44 bytes output)
++ //tests:skipped_test [skipped: SKIPPED]

@@ -1,0 +1,10 @@
+[1mccerr/bad.cc:5:10: [0m[0;1;31merror: [0m[1muse of undeclared identifier 'y'[0m
+    5 |   [0;34mreturn[0m y + x;[0m
+      | [0;1;32m         ^
+[0m[1mccerr/bad.cc:9:3: [0m[0;1;31merror: [0m[1mno matching function for call to 'helper'[0m
+    9 |   helper([0;32m"str"[0m);[0m
+      | [0;1;32m  ^~~~~~
+[0m[1mccerr/bad.cc:3:5: [0m[0;1;36mnote: [0mcandidate function not viable: no known conversion from 'const char[4]' to 'int' for 1st argument[0m
+    3 | [0;34mint[0m helper([0;34mint[0m x) {[0m
+      | [0;1;32m    ^      ~~~~~
+[0m2 errors generated.

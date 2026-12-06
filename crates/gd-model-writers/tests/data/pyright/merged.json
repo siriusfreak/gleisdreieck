@@ -1,0 +1,32 @@
+{
+  "typeCheckingMode": "strict",
+  "venvPath": ".",
+  "venv": ".venv",
+  "extraPaths": [
+    "src",
+    "bazel-bin",
+    "python/libs",
+    "bazel-bin/python/generated",
+    "/ob/external/rules_python++pip+pip_312_packaging/site-packages"
+  ],
+  "executionEnvironments": [
+    {
+      "root": "tools",
+      "pythonVersion": "3.11",
+      "extraPaths": []
+    }
+  ],
+  "reportMissingImports": false,
+  "pythonPlatform": null,
+  "x": 1.5e3,
+  "include": [
+    "."
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    "bazel-*",
+    ".bazelbsp"
+  ]
+}

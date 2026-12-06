@@ -1,0 +1,10 @@
+# Bazel RC files (.bazelrc, user.bazelrc, ci.bazelrc, …) — docs/DESIGN.md §3.10, verified snippet of
+# docs/research/verify-starlark-plumbing.md §1.3. No `ui-mode` (it would disable the syntax-provider highlights).
+id = "bazelrc"
+name = "Bazel RC"
+# Matches `.bazelrc` (detection takes the text after any dot), `user.bazelrc`, `ci.bazelrc`.
+extensions = ["bazelrc"]
+# Duplicates `extensions`; makes Settings › File Types show the name.
+filenames = [".bazelrc"]
+line-comment = "#"
+indent = { tab-size = 4, insert-spaces = true }

@@ -1,0 +1,62 @@
+{
+  "argv": [
+    "test",
+    "//tests:flaky_test",
+    "--build_event_json_file=$DATA/bep-run-867e6c662061c8eb.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:flaky_test",
+    "--build_event_json_file=",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov"
+  ],
+  "chunks": [
+    {
+      "after_ms": 793,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:flaky_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:flaky_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:flaky_test (0 packages loaded, 0 targets configured).\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 637,
+      "stderr": "\u001b[31m\u001b[1mFAIL: \u001b[0m//tests:flaky_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log)\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 548,
+      "stderr": "\n\u001b[35mFLAKY: \u001b[0m//tests:flaky_test (Summary)\n      $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:flaky_test:\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:flaky_test up-to-date:\n  bazel-bin/tests/flaky_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 1.817s, Critical Path: 1.11s\n\u001b[32mINFO: \u001b[0m2 processes: 4 local.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 2 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //tests:flaky_test:\ncase a ... ok\nflaky: first attempt fails\nran shard 0 of 1 (total cases: 1)\n================================================================================\n==================== Test output for //tests:flaky_test:\ncase a ... ok\nflaky: second attempt passes\nran shard 0 of 1 (total cases: 1)\n================================================================================\n//tests:flaky_test                                                        \u001b[0m\u001b[35mFLAKY\u001b[0m, failed in 1 out of 2 in 0.4s\n  Stats over 2 runs: max = 0.4s, min = 0.3s, avg = 0.4s, dev = 0.1s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log\n\nExecuted 1 out of 1 test: 1 test passes.\n"
+    },
+    {
+      "after_ms": 8,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 1986,
+  "exit": 0,
+  "writes": [
+    {
+      "file": "bep-09-test.json",
+      "from_arg": "--build_event_json_file"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.xml",
+      "file": "testlogs/09/tests/flaky_test/test_attempts/attempt_1.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test.xml",
+      "file": "testlogs/09/tests/flaky_test/test.xml"
+    }
+  ]
+}

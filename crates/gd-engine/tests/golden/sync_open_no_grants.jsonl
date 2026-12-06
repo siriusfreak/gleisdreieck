@@ -1,0 +1,2 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: no permission","tooltip":"Allow running bazel or bazelisk"}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel workspace detected","body":"Allow running bazel to import targets.","actions":[{"label":"Grant access","command":"open-permissions","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}

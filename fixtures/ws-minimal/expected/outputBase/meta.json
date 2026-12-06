@@ -1,0 +1,15 @@
+{
+  "bazel_release": "8.2.0",
+  "execution_root": "$EXEC_ROOT",
+  "job_in_progress": null,
+  "last_sync_ms": 0,
+  "onboarding": {
+    "first-sync-notified": true,
+    "formatter-hint": true
+  },
+  "outcome": "Complete",
+  "root": "$WORKSPACE",
+  "snapshot_shards": 2,
+  "snapshot_version": 2,
+  "written": {}
+}

@@ -1,0 +1,6 @@
+TestOutputHeader { label: "//:CalcTest", shard: None, run: None }
+TestOutputFooter
+TestOutputHeader { label: "//:FailingTest", shard: None, run: None }
+TestOutputFooter
+Summary { label: "//:CalcTest", status: Passed, cached: false, seconds: Some(0.4), failed_of: None }
+Summary { label: "//:FailingTest", status: Failed, cached: false, seconds: Some(0.4), failed_of: None }

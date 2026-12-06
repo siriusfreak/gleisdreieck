@@ -1,0 +1,19 @@
+# Deliberately failing actions (all `manual`, so `//...` builds stay green). Used by scripts/record-fixtures.sh for
+# BEP failure samples (failed actions with stderr, aborted targets) and FAILED TO BUILD test summaries.
+package(default_visibility = ["//visibility:public"])
+
+genrule(
+    name = "fails",
+    srcs = ["input.txt"],
+    outs = ["fails.txt"],
+    cmd = "echo 'broken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures' >&2; exit 1",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "depends_on_failure",
+    srcs = [":fails"],
+    outs = ["depends_on_failure.txt"],
+    cmd = "cp $< $@",
+    tags = ["manual"],
+)

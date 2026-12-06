@@ -1,0 +1,55 @@
+{
+  "argv": [
+    "test",
+    "//tests:sharded_test",
+    "--build_event_json_file=$DATA/bep-test-custom-sharded.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--runs_per_test=2",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:sharded_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 330,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:sharded_test (0 packages loaded, 1 target configured).\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test (shard 1 of 2, run 1 of 2):\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test (shard 2 of 2, run 1 of 2):\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test (shard 2 of 2, run 2 of 2):\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test (shard 1 of 2, run 2 of 2):\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:sharded_test up-to-date:\n  bazel-bin/tests/sharded_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.301s, Critical Path: 0.20s\n\u001b[32mINFO: \u001b[0m5 processes: 5 action cache hit, 8 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 5 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //tests:sharded_test (shard 1 of 2, run 1 of 2):\ncase a ... ok\ncase c ... ok\nran shard 0 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:sharded_test (shard 2 of 2, run 1 of 2):\ncase b ... ok\ncase d ... ok\nran shard 1 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:sharded_test (shard 2 of 2, run 2 of 2):\ncase b ... ok\ncase d ... ok\nran shard 1 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:sharded_test (shard 1 of 2, run 2 of 2):\ncase a ... ok\ncase c ... ok\nran shard 0 of 2 (total cases: 4)\n================================================================================\n//tests:sharded_test                                                     \u001b[0m\u001b[32mPASSED\u001b[0m in 0.1s\n  Stats over 4 runs: max = 0.1s, min = 0.1s, avg = 0.1s, dev = 0.0s\n\nExecuted 1 out of 1 test: 1 test passes.\n"
+    },
+    {
+      "after_ms": 4,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 334,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-custom-sharded.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_1_of_2_run_1_of_2/test.xml",
+      "file": "testlogs/custom-sharded/tests/sharded_test/shard_1_of_2_run_1_of_2/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_1_of_2_run_2_of_2/test.xml",
+      "file": "testlogs/custom-sharded/tests/sharded_test/shard_1_of_2_run_2_of_2/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_2_of_2_run_1_of_2/test.xml",
+      "file": "testlogs/custom-sharded/tests/sharded_test/shard_2_of_2_run_1_of_2/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_2_of_2_run_2_of_2/test.xml",
+      "file": "testlogs/custom-sharded/tests/sharded_test/shard_2_of_2_run_2_of_2/test.xml"
+    }
+  ]
+}

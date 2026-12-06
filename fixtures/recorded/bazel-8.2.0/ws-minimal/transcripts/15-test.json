@@ -1,0 +1,48 @@
+{
+  "argv": [
+    "test",
+    "//tests:timeout_test",
+    "--build_event_json_file=$DATA/bep-test-custom-timeout.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--test_timeout=2",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov",
+    "--nocache_test_results"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:timeout_test"
+  ],
+  "chunks": [
+    {
+      "after_ms": 117,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:timeout_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:timeout_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:timeout_test (0 packages loaded, 1 target configured).\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 2191,
+      "stderr": "\u001b[32m[5 / 6]\u001b[0m Testing //tests:timeout_test; 2s darwin-sandbox\n\n\u001b[31m\u001b[1mTIMEOUT: \u001b[0m//tests:timeout_test (Summary)\n      $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/timeout_test/test.log\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:timeout_test:\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:timeout_test up-to-date:\n  bazel-bin/tests/timeout_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 2.279s, Critical Path: 2.18s\n\u001b[32mINFO: \u001b[0m6 processes: 4 internal, 2 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed, 1 test FAILED, 6 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //tests:timeout_test:\ncase a ... ok\nsleeping 30s\n-- Test timed out at 2026-12-06 12:24:06 UTC --\n================================================================================\n//tests:timeout_test                                                    \u001b[0m\u001b[31m\u001b[1mTIMEOUT\u001b[0m in 2.1s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/timeout_test/test.log\n\nExecuted 1 out of 1 test: \u001b[0m\u001b[31m\u001b[1m1 fails locally\u001b[0m.\n"
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 2310,
+  "exit": 3,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-test-custom-timeout.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/timeout_test/test.xml",
+      "file": "testlogs/custom-timeout/tests/timeout_test/test.xml"
+    }
+  ]
+}

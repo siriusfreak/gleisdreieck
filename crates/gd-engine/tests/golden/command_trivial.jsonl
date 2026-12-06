@@ -1,0 +1,10 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"bazel query"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query 'kind(\"genrule\", //...)'\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"bazel query\n$ bazel query 'kind(\"genrule\", //...)'"}}
+{"Output":{"channel":"Bazel","text":"Loading: 0 packages loaded\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: Loading","tooltip":"bazel query\n$ bazel query 'kind(\"genrule\", //...)'"}}
+{"Output":{"channel":"Bazel","text":"INFO: Elapsed time: 0.112s\n"}}
+{"Output":{"channel":"Bazel","text":"//lib:upper\n//lib:words\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: not synced","tooltip":"This Bazel project has not been synced yet"}}
+{"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"Command","ok":true}}

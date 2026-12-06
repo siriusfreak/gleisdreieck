@@ -1,0 +1,2 @@
++ //tests:fail_test [FAILED: FAILED in 0.1s]
++ //tests:pass_test [passed]

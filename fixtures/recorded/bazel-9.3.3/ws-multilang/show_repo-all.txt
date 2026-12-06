@@ -1,0 +1,160 @@
+## @@bazel_tools:
+Builtin or overridden repo located at: $OUTPUT_USER_ROOT/install/25b359c75a0031ec25335ab093dbd48b/embedded_tools
+
+## @@googletest+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "googletest+",
+  urls = ["https://github.com/google/googletest/releases/download/v1.17.0/googletest-1.17.0.tar.gz"],
+  integrity = "sha256-Zfq3AdmCnTjLd8FKzcQx0hCL/b+JeeQOuK5Wft8Qsnw=",
+  strip_prefix = "googletest-1.17.0",
+  remote_patches = {},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/googletest/1.17.0/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-2+x1gXFZSnBZM6Kfz2kpPSRoxJ7B8uvKZcNvUE1y30Y=",
+  remote_patch_strip = 0,
+)
+
+## @@platforms:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "platforms",
+  urls = ["https://github.com/bazelbuild/platforms/releases/download/1.0.0/platforms-1.0.0.tar.gz"],
+  integrity = "sha256-M4TrHDB2JwT7445EAgThFBVAhsj8iowuPihEECjAGag=",
+  strip_prefix = "",
+  remote_patches = {},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/platforms/1.0.0/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-8F/rQrSPGzwiXkzPNR82e+A3FBGoAxmOw0o4n7IqpYA=",
+  remote_patch_strip = 0,
+)
+
+## @@rules_cc+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "rules_cc+",
+  urls = ["https://github.com/bazelbuild/rules_cc/releases/download/0.2.17/rules_cc-0.2.17.tar.gz"],
+  integrity = "sha256-KD+hzarxcjN4mHSc9Lmx716iadpZVAlU5R+6DnuPJ3o=",
+  strip_prefix = "rules_cc-0.2.17",
+  remote_patches = {"https://bcr.bazel.build/modules/rules_cc/0.2.17/patches/module_dot_bazel_version.patch": "sha256-qJhFrVLLA4ReXFfrdKUNH7S8NON3VVrW3AjQC0YL95k="},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/rules_cc/0.2.17/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-GElgLIbLYNqGE9LeiH+VZqbTVKbfbXAJ+dBKFEAvmoQ=",
+  remote_patch_strip = 1,
+)
+
+## @@rules_go+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "rules_go+",
+  urls = ["https://github.com/bazel-contrib/rules_go/releases/download/v0.54.1/rules_go-v0.54.1.zip"],
+  integrity = "sha256-Ewc5cEVAyqFOd8VIELnwHW2a6JfVPu3OtA/Wt178PCM=",
+  strip_prefix = "",
+  remote_patches = {"https://bcr.bazel.build/modules/rules_go/0.54.1/patches/module_dot_bazel_version.patch": "sha256-4GfqIIe6low1vA7I1zi2960kXv84d2Yh/aecQtQoF7g="},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/rules_go/0.54.1/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-FzT3G2UHQmFmoBx22P7apCDoE7qgiDnJCsHoVvK6elA=",
+  remote_patch_strip = 1,
+)
+
+## @@rules_java+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "rules_java+",
+  urls = ["https://github.com/bazelbuild/rules_java/releases/download/9.1.0/rules_java-9.1.0.tar.gz"],
+  integrity = "sha256-Thooolwu+lNQDJKNIs7/vFBd2VszWi0CWDaik7WSIS8=",
+  strip_prefix = "",
+  remote_patches = {},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/rules_java/9.1.0/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-7mPyfjaj+tqANChpNhGC8SCpgZx0Mg6OZbHgS6DNep0=",
+  remote_patch_strip = 0,
+)
+
+## @@rules_jvm_external+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "rules_jvm_external+",
+  urls = ["https://github.com/bazel-contrib/rules_jvm_external/releases/download/6.7/rules_jvm_external-6.7.tar.gz"],
+  integrity = "sha256-oeNRYH8E/tKWujPEl30/4qYV7VDfeJZna2eqyZPFPBg=",
+  strip_prefix = "rules_jvm_external-6.7",
+  remote_patches = {},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/rules_jvm_external/6.7/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-5xe+q8TQkeyyyAPC00G4hZDpEWuL95R5Fe6zOqtPlt0=",
+  remote_patch_strip = 0,
+)
+
+## @@rules_jvm_external++maven+maven:
+load("@@rules_jvm_external+//private/rules:coursier.bzl", "coursier_fetch")
+coursier_fetch(
+  name = "rules_jvm_external++maven+maven",
+  _original_name = "maven",
+  user_provided_name = "maven",
+  repositories = ["{ \"repo_url\": \"https://repo1.maven.org/maven2\" }"],
+  artifacts = ["{ \"group\": \"com.google.guava\", \"artifact\": \"guava\", \"version\": \"32.0.1-jre\" }", "{ \"group\": \"junit\", \"artifact\": \"junit\", \"version\": \"4.13.2\" }", "{ \"group\": \"com.google.code.findbugs\", \"artifact\": \"jsr305\", \"version\": \"3.0.2\" }", "{ \"group\": \"com.google.code.gson\", \"artifact\": \"gson\", \"version\": \"2.8.9\" }", "{ \"group\": \"com.google.errorprone\", \"artifact\": \"error_prone_annotations\", \"version\": \"2.5.1\" }", "{ \"group\": \"com.google.j2objc\", \"artifact\": \"j2objc-annotations\", \"version\": \"2.8\" }", "{ \"group\": \"com.google.guava\", \"artifact\": \"guava\", \"version\": \"32.0.1-jre\" }"],
+  boms = [],
+  fail_on_missing_checksum = True,
+  fetch_sources = True,
+  fetch_javadoc = False,
+  excluded_artifacts = [],
+  generate_compat_repositories = False,
+  override_targets = {},
+  strict_visibility = False,
+  strict_visibility_value = [Label("//visibility:private")],
+  use_credentials_from_home_netrc_file = False,
+  resolve_timeout = 600,
+  use_starlark_android_rules = False,
+  ignore_empty_files = False,
+  additional_coursier_options = [],
+)
+
+## @@rules_kotlin+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "rules_kotlin+",
+  urls = ["https://github.com/bazelbuild/rules_kotlin/releases/download/v2.1.3/rules_kotlin-v2.1.3.tar.gz"],
+  integrity = "sha256-4USKVrJGJAeyaI3qht9cN1s2oJkb1HjC3dlMlxaBJeI=",
+  strip_prefix = "",
+  remote_patches = {"https://bcr.bazel.build/modules/rules_kotlin/2.1.3/patches/module_dot_bazel_version.patch": "sha256-8+/LYzyPnK8jzkCpdir1iTJRoRO3n7jNG+TNTKMeNnA="},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/rules_kotlin/2.1.3/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-zn3vbVdqqNOpxtEOE7TRVyliKWdDcfZ9v3iNrgr649U=",
+  remote_patch_strip = 1,
+)
+
+## @@rules_python+:
+load("@@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+  name = "rules_python+",
+  urls = ["https://github.com/bazel-contrib/rules_python/releases/download/1.7.0/rules_python-1.7.0.tar.gz"],
+  integrity = "sha256-9gnzQdbpCQuYGz9FMk0FqBn9elpWQ0+EnHYZcc4sR9o=",
+  strip_prefix = "rules_python-1.7.0",
+  remote_patches = {"https://bcr.bazel.build/modules/rules_python/1.7.0/patches/module_dot_bazel_version.patch": "sha256-qf+2K6HY6eutUiW9LN5uj/IGiAYP/40UEzypuyN/tIs="},
+  remote_file_urls = {},
+  remote_file_integrity = {},
+  remote_module_file_urls = ["https://bcr.bazel.build/modules/rules_python/1.7.0/MODULE.bazel"],
+  remote_module_file_integrity = "sha256-0B+ZXs0Ter8wI4rZzpf4/DrFconIskvQv1MyTZN6FPg=",
+  remote_patch_strip = 1,
+)
+
+## @@rules_python++pip+pip:
+load("@@rules_python+//python/private/pypi:hub_repository.bzl", "hub_repository")
+hub_repository(
+  name = "rules_python++pip+pip",
+  _original_name = "pip",
+  repo_name = "pip",
+  extra_hub_aliases = {},
+  whl_map = {"iniconfig": "{\"pip_312_iniconfig\":[{\"version\":\"3.12\"}]}", "packaging": "{\"pip_312_packaging\":[{\"version\":\"3.12\"}]}", "pluggy": "{\"pip_312_pluggy\":[{\"version\":\"3.12\"}]}", "pytest": "{\"pip_312_pytest\":[{\"version\":\"3.12\"}]}"},
+  packages = ["iniconfig", "packaging", "pluggy", "pytest"],
+  platform_config_settings = {"linux_x86_64": ["@@platforms//cpu:x86_64", "@@platforms//os:linux", "@@rules_python+//python/config_settings:_is_py_freethreaded_no"], "linux_x86_64_freethreaded": ["@@platforms//cpu:x86_64", "@@platforms//os:linux", "@@rules_python+//python/config_settings:_is_py_freethreaded_yes"], "linux_aarch64": ["@@platforms//cpu:aarch64", "@@platforms//os:linux", "@@rules_python+//python/config_settings:_is_py_freethreaded_no"], "linux_aarch64_freethreaded": ["@@platforms//cpu:aarch64", "@@platforms//os:linux", "@@rules_python+//python/config_settings:_is_py_freethreaded_yes"], "osx_aarch64": ["@@platforms//cpu:aarch64", "@@platforms//os:osx", "@@rules_python+//python/config_settings:_is_py_freethreaded_no"], "osx_aarch64_freethreaded": ["@@platforms//cpu:aarch64", "@@platforms//os:osx", "@@rules_python+//python/config_settings:_is_py_freethreaded_yes"], "osx_x86_64": ["@@platforms//cpu:x86_64", "@@platforms//os:osx", "@@rules_python+//python/config_settings:_is_py_freethreaded_no"], "osx_x86_64_freethreaded": ["@@platforms//cpu:x86_64", "@@platforms//os:osx", "@@rules_python+//python/config_settings:_is_py_freethreaded_yes"], "windows_x86_64": ["@@platforms//cpu:x86_64", "@@platforms//os:windows", "@@rules_python+//python/config_settings:_is_py_freethreaded_no"], "windows_x86_64_freethreaded": ["@@platforms//cpu:x86_64", "@@platforms//os:windows", "@@rules_python+//python/config_settings:_is_py_freethreaded_yes"], "windows_aarch64": ["@@platforms//cpu:aarch64", "@@platforms//os:windows", "@@rules_python+//python/config_settings:_is_py_freethreaded_no"], "windows_aarch64_freethreaded": ["@@platforms//cpu:aarch64", "@@platforms//os:windows", "@@rules_python+//python/config_settings:_is_py_freethreaded_yes"]},
+  groups = {},
+)
+

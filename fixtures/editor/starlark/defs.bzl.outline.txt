@@ -1,0 +1,8 @@
+variable _DEFAULT_SUFFIX 102..129 name 102..117
+variable MyInfo 131..304 name 131..137
+function _impl [(ctx)] 306..927 name 310..315
+variable generate_sources 929..1108 name 929..945
+function macro [(name, srcs = …, *args, visibility = …, **kwargs)] 1110..1566 name 1114..1119
+type-alias Pair 1568..1594 name 1573..1577
+function swap [(p)] 1596..1655 name 1600..1604
+variable COUNT 1657..1671 name 1657..1662

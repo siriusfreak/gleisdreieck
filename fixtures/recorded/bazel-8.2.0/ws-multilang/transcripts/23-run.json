@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-kotlin-binary.sh",
+    "--curses=no",
+    "--color=no",
+    "//kotlin:binary"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 169,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //kotlin:binary (0 packages loaded, 0 targets configured)\nAnalyzing: target //kotlin:binary (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //kotlin:binary (0 packages loaded, 208 targets configured).\nINFO: Found 1 target...\nTarget //kotlin:binary up-to-date:\n  bazel-bin/kotlin/binary.jar\n  bazel-bin/kotlin/binary.jdeps\nINFO: Elapsed time: 0.142s, Critical Path: 0.00s\nINFO: 1 process: 23 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 5,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 174,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/kotlin-binary.sh"
+    }
+  ]
+}

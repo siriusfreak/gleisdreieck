@@ -1,0 +1,38 @@
+{
+  "argv": [
+    "build",
+    "--tool_tag=gleisdreieck:0.1.0",
+    "--keep_going",
+    "--curses=no",
+    "--color=no",
+    "--noprogress_in_terminal_title",
+    "--build_event_json_file=$DATA/bep-build-error.json",
+    "--build_event_json_file_upload_mode=wait_for_upload_complete",
+    "//broken:fails",
+    "//broken:depends_on_failure"
+  ],
+  "argv_prefix": [
+    "build",
+    "--tool_tag="
+  ],
+  "chunks": [
+    {
+      "after_ms": 145,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 2 targets (0 packages loaded, 0 targets configured)\nAnalyzing: 2 targets (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed 2 targets (0 packages loaded, 3 targets configured).\nERROR: $WORKSPACE/broken/BUILD.bazel:5:8: Executing genrule //broken:fails failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:fails) /bin/bash -c 'source external/bazel_tools/tools/genrule/genrule-setup.sh; echo '\\''broken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures'\\'' >&2; exit 1'\n\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\nbroken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures\nINFO: Found 2 targets...\nUse --verbose_failures to see the command lines of failed build steps.\nINFO: Elapsed time: 0.118s, Critical Path: 0.03s\nINFO: 2 processes: 2 internal.\nERROR: Build did NOT complete successfully\nFAILED: \nINFO: Build Event Protocol files produced successfully.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 3,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 148,
+  "exit": 1,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-build-error.json"
+    }
+  ]
+}

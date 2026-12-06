@@ -1,0 +1,17 @@
+#@@ case testResolvedLoadedSymbolIsNotHighlighted
+#@@ file BUILD.bazel
+
+#@@ file defs.bzl
+value = []
+#@@ main test.bzl
+load(":defs.bzl", "value")
+#@@ case testUnresolvedLoadedSymbolIsHighlighted
+#@@ file BUILD.bazel
+
+#@@ file defs.bzl
+value = []
+#@@ main test.bzl
+load(":defs.bzl", <error descr="Unresolved reference: \"missing\"">"missing"</error>)      
+#@@ case testLoadedSymbolsFromTooLargeFileAreNotHighlightedAsUnresolved
+#@@ unsupported string expected
+#@@ end

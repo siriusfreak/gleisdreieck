@@ -1,0 +1,13 @@
+src/main/java/com/example/Calc.java:12: warning: [unchecked] unchecked call to add(E) as a member of the raw type List
+  public static void usesOld() { java.util.List l = new java.util.ArrayList(); l.add("x"); }
+                                                                                    ^
+  where E is a type-variable:
+    E extends Object declared in interface List
+src/main/java/com/example/Calc.java:5: error: incompatible types: int cannot be converted to String
+    String s = a + b;
+                 ^
+src/main/java/com/example/Calc.java:6: error: cannot find symbol
+    return undefinedVar;
+           ^
+  symbol:   variable undefinedVar
+  location: class Calc

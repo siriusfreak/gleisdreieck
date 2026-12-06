@@ -1,0 +1,12 @@
+FILE
+  PsiErrorElement:Statement expected, found ;
+    PsiElement(;)(';')
+  PsiWhiteSpace(' ')
+  StarlarkAssignmentStatement(ASSIGNMENT_STATEMENT)
+    StarlarkReferenceExpression(REFERENCE_EXPRESSION)('a')
+      PsiElement(identifier)('a')
+    PsiWhiteSpace(' ')
+    PsiElement(=)('=')
+    PsiWhiteSpace(' ')
+    StarlarkIntegerLiteralExpression(INTEGER_LITERAL_EXPRESSION)
+      PsiElement(integer)('1')

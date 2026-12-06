@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-python-main.sh",
+    "--curses=no",
+    "--color=no",
+    "//python/main:main"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 149,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //python/main:main (0 packages loaded, 0 targets configured)\nAnalyzing: target //python/main:main (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //python/main:main (0 packages loaded, 58 targets configured).\nINFO: Found 1 target...\nTarget //python/main:main up-to-date:\n  bazel-bin/python/main/main\nINFO: Elapsed time: 0.126s, Critical Path: 0.00s\nINFO: 1 process: 10 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 41,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 190,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/python-main.sh"
+    }
+  ]
+}

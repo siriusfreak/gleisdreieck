@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bazel_owners",
+  "description": "The Bazel targets that contain a source file, and the runnable/test targets depending on them.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "Source file path, absolute or relative to the workspace root, e.g. \"java/com/example/Foo.java\"."
+    }
+  },
+  "required": ["path"],
+  "additionalProperties": false
+}

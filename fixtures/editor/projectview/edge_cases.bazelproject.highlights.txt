@@ -1,0 +1,13 @@
+2:0-2:7 keyword `targets`
+2:7-2:8 punctuation `:`
+2:9-2:12 string `//a`
+3:2-3:5 string `//b`
+5:0-5:30 keyword `index_all_files_in_directories`
+5:30-5:31 punctuation `:`
+5:32-5:36 constant `true`
+6:0-6:37 keyword `index_additional_files_in_directories`
+6:37-6:38 punctuation `:`
+7:2-7:7 string `*.xml`
+8:0-8:6 keyword `import`
+8:7-8:30 string `../outside.bazelproject`
+9:0-9:6 keyword `import`

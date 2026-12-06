@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bazel run configuration</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px system-ui, sans-serif; margin: 8px 10px; }
+  .row { display: grid; grid-template-columns: 9.5em 1fr; gap: 6px 10px; align-items: start; margin-bottom: 8px; }
+  label { padding-top: 4px; }
+  input, textarea, select { font: 12px ui-monospace, monospace; width: 100%; box-sizing: border-box; padding: 3px 5px; }
+  textarea { resize: vertical; min-height: 3.2em; }
+  .hint { grid-column: 2; font-size: 11px; opacity: .75; margin-top: -4px; }
+  .warn { grid-column: 2; font-size: 11px; color: #c77d00; margin-top: -4px; }
+  .error { grid-column: 2; font-size: 11px; color: #d0021b; margin-top: -4px; }
+  #preview { grid-column: 1 / span 2; font: 11px ui-monospace, monospace; opacity: .8; white-space: pre-wrap;
+             word-break: break-all; border-top: 1px solid rgba(128,128,128,.3); padding-top: 6px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="row">
+  <label for="mode">Command</label>
+  <select id="mode">
+    <option value="test">test</option>
+    <option value="run">run</option>
+    <option value="build">build</option>
+  </select>
+</div>
+<div class="row">
+  <label for="targets">Targets</label>
+  <input id="targets" placeholder="//app:main //lib/... -//lib/legacy/..." spellcheck="false">
+  <div class="hint">Space-separated labels or patterns; a leading <code>-</code> excludes.</div>
+  <div class="error hidden" id="targets-error"></div>
+</div>
+<div class="row">
+  <label for="bazelFlags">Bazel flags</label>
+  <input id="bazelFlags" placeholder="--config=dev -c dbg" spellcheck="false">
+</div>
+<div class="row" id="row-programArgs">
+  <label for="programArgs">Program arguments</label>
+  <input id="programArgs" placeholder="--port=8080" spellcheck="false">
+  <div class="hint" id="programArgs-hint">Passed after <code>--</code>.</div>
+</div>
+<div class="row" id="row-testFilter">
+  <label for="testFilter">Test filter</label>
+  <input id="testFilter" placeholder="com.example.FooTest.testBar$" spellcheck="false">
+  <div class="hint">Passed as <code>--test_filter</code>.</div>
+</div>
+<div class="row">
+  <label for="env">Environment</label>
+  <textarea id="env" placeholder="KEY=VALUE (one per line)" spellcheck="false"></textarea>
+  <div class="hint" id="env-hint"></div>
+  <div class="warn hidden" id="env-warn">Environment variables are passed with --action_env; changing them may
+    invalidate Bazel caches.</div>
+  <div class="error hidden" id="env-error"></div>
+</div>
+<div class="row" id="row-debugPort">
+  <label for="debugPort">JVM debug port</label>
+  <input id="debugPort" type="number" min="1" max="65535" placeholder="5005">
+  <div class="hint">Used by Debug for Java, Kotlin and Scala targets.</div>
+</div>
+<div class="row"><div id="preview"></div></div>
+<script>
+(function () {
+  "use strict";
+  var rc = window.openidea && window.openidea.runConfig;
+  var FIELDS = ["mode", "targets", "bazelFlags", "programArgs", "testFilter", "env", "debugPort"];
+  var el = {};
+  FIELDS.forEach(function (f) { el[f] = document.getElementById(f); });
+
+  // hirschgarten TargetListParser: split on spaces that precede `[@repo]//` or `:`.
+  function parseTargets(text) {
+    var t = (text || "").trim();
+    if (!t) return [];
+    return t.split(/ +(?=(?:@{1,2}[^@\/ ]*)?\/\/|:)/).filter(function (s) { return s.length > 0; });
+  }
+  // Shell-like words (quotes and backslashes), as gd_core::split_shell_words.
+  function words(text) {
+    var out = [], cur = "", q = null, any = false;
+    for (var i = 0; i < (text || "").length; i++) {
+      var c = text[i];
+      if (q) {
+        if (c === q) { q = null; }
+        else if (c === "\\" && q === '"' && i + 1 < text.length) { cur += text[++i]; }
+        else { cur += c; }
+      } else if (c === "'" || c === '"') { q = c; any = true; }
+      else if (c === "\\" && i + 1 < text.length) { cur += text[++i]; any = true; }
+      else if (/\s/.test(c)) { if (any || cur) { out.push(cur); } cur = ""; any = false; }
+      else { cur += c; }
+    }
+    if (q) return null;
+    if (any || cur) out.push(cur);
+    return out;
+  }
+  function parseEnv(text) {
+    var out = [], bad = null;
+    (text || "").split(/\r?\n/).forEach(function (line) {
+      var l = line.trim();
+      if (!l || l[0] === "#") return;
+      var i = l.indexOf("=");
+      if (i <= 0 || /\s/.test(l.slice(0, i))) { bad = bad || l; return; }
+      out.push([l.slice(0, i), l.slice(i + 1)]);
+    });
+    return { env: out, bad: bad };
+  }
+  // Preview of the argv (run.prepare is the source of truth; it also adds language test env and
+  // project-view build_flags/extraBazelFlags).
+  function preview(p) {
+    var mode = p.mode || "test", labels = parseTargets(p.targets);
+    var flags = words(p.bazelFlags) || [], prog = words(p.programArgs) || [];
+    var env = parseEnv(p.env).env;
+    var trailing = mode !== "run" && labels.some(function (l) { return l[0] === "-"; });
+    var a = [mode].concat(trailing ? [] : labels);
+    if (mode === "test") a.push("--test_output=all");
+    if (mode === "build") a.push("--keep_going");
+    a.push("--curses=no", "--color=yes");
+    if (mode === "test") env.forEach(function (kv) { a.push("--test_env=" + kv[0] + "=" + kv[1]); });
+    a = a.concat(flags);
+    if (mode === "test") {
+      if ((p.testFilter || "").trim()) a.push("--test_filter=" + p.testFilter.trim());
+      prog.forEach(function (x) { a.push("--test_arg=" + x); });
+    }
+    if (mode === "build") env.forEach(function (kv) { a.push("--action_env=" + kv[0] + "=" + kv[1]); });
+    if (trailing) { a.push("--"); a = a.concat(labels); }
+    else if (mode === "run" && prog.length) { a.push("--"); a = a.concat(prog); }
+    return a;
+  }
+  function current() {
+    var p = {};
+    FIELDS.forEach(function (f) { p[f] = el[f].value; });
+    return p;
+  }
+  function show(id, on, text) {
+    var n = document.getElementById(id);
+    if (text !== undefined) n.textContent = text;
+    n.classList.toggle("hidden", !on);
+  }
+  function refresh(p) {
+    var mode = p.mode || "test";
+    show("row-testFilter", mode === "test");
+    show("row-debugPort", mode !== "build");
+    document.getElementById("programArgs-hint").textContent =
+      mode === "test" ? "Passed as --test_arg each." : mode === "run" ? "Passed after --." : "Not used by build.";
+    document.getElementById("env-hint").textContent =
+      mode === "run" ? "Environment of the program." : mode === "test" ? "Passed as --test_env." : "";
+    show("env-warn", mode === "build" && parseEnv(p.env).env.length > 0);
+    var errors = {}, labels = parseTargets(p.targets), env = parseEnv(p.env);
+    if (!labels.length) errors.targets = "Enter at least one target, e.g. //app:main";
+    if (words(p.bazelFlags) === null) errors.bazelFlags = "Unclosed quote";
+    if (words(p.programArgs) === null) errors.programArgs = "Unclosed quote";
+    if (env.bad) errors.env = "Not KEY=VALUE: " + env.bad;
+    var port = (p.debugPort || "").trim();
+    if (port && !(Number(port) >= 1 && Number(port) <= 65535 && /^\d+$/.test(port))) errors.debugPort = "1–65535";
+    show("targets-error", !!errors.targets, errors.targets || "");
+    show("env-error", !!errors.env, errors.env || "");
+    document.getElementById("preview").textContent = "bazel " + preview(p).join(" ");
+    return errors;
+  }
+  function publish() {
+    var p = current(), errors = refresh(p);
+    if (!rc) return;
+    rc.setErrors(errors);
+    rc.patch({ params: p, args: preview(p), isTest: (p.mode || "test") === "test" });
+  }
+  function load(cfg) {
+    var params = (cfg && cfg.params) || {};
+    FIELDS.forEach(function (f) {
+      if (params[f] !== undefined && params[f] !== null) el[f].value = String(params[f]);
+    });
+    if (!el.mode.value) el.mode.value = "test";
+    refresh(current());
+    if (rc) rc.setErrors(refresh(current()));
+  }
+  FIELDS.forEach(function (f) {
+    el[f].addEventListener(f === "mode" ? "change" : "input", publish);
+  });
+  if (rc) {
+    rc.get().then(load);
+    rc.onChange(function (cfg) {
+      var p = (cfg && cfg.params) || {};
+      var same = FIELDS.every(function (f) { return (p[f] || "") === (el[f].value || ""); });
+      if (!same) load(cfg);
+    });
+    rc.setHeight(document.body.scrollHeight + 16);
+  } else {
+    refresh(current());
+  }
+})();
+</script>
+</body>
+</html>

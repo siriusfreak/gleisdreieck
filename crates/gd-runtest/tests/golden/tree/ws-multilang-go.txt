@@ -1,0 +1,4 @@
+S //go:test — PASSED 200ms @/ws/go/BUILD.bazel:0   [T://go:test]
+S //go:failing_test — FAILED: FAILED in 0.2s @/ws/go/BUILD.bazel:0   [T://go:failing_test]
+  S TestFailing — FAILED: Failed (+1 output)   [S://go:failing_test:TestFailing]
+    C big_one — FAILED: failing_test.go:9: deliberate failure (+1 output)   [C://go:failing_test:TestFailing:big_one]

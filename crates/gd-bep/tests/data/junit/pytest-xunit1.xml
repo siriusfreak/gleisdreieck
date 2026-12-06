@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="1" failures="1" skipped="1" tests="5" time="0.052" timestamp="2026-12-06T12:00:00.000000" hostname="host"><testcase classname="py.calc_test.TestCalc" name="test_add" file="py/calc_test.py" line="5" time="0.001" /><testcase classname="py.calc_test.TestCalc" name="test_fail" file="py/calc_test.py" line="8" time="0.002"><failure message="assert 3 == 4&#10; +  where 3 = add(1, 2)">self = &lt;calc_test.TestCalc object at 0x1&gt;
+
+    def test_fail(self):
+&gt;       assert add(1, 2) == 4
+E       assert 3 == 4
+
+py/calc_test.py:10: AssertionError</failure></testcase><testcase classname="py.calc_test" name="test_skip" file="py/calc_test.py" line="12" time="0.000"><skipped type="pytest.skip" message="not on this platform">py/calc_test.py:13: not on this platform</skipped></testcase><testcase classname="py.calc_test" name="test_param[1-2]" file="py/calc_test.py" line="15" time="0.000"><error message="failed on setup with &quot;fixture 'db' not found&quot;">file py/calc_test.py, line 15
+  def test_param(db): ...
+E       fixture 'db' not found</error></testcase><testcase classname="py.calc_test" name="test_output" file="py/calc_test.py" line="20" time="0.003"><system-out>hello from test
+second line</system-out></testcase></testsuite></testsuites>

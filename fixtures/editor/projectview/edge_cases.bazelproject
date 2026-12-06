@@ -1,0 +1,9 @@
+: starts with a colon
+targets: //a
+  //b
+foo bar baz
+index_all_files_in_directories: true
+index_additional_files_in_directories:
+  *.xml
+import ../outside.bazelproject
+import

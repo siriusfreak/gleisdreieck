@@ -1,0 +1,8 @@
+FILE
+  PsiErrorElement:Statement expected, found class
+    PsiElement(class)('class')
+  PsiWhiteSpace(' ')
+  PsiErrorElement:'=' unexpected
+    PsiElement(=)('=')
+  PsiWhiteSpace(' ')
+  PsiElement(integer)('1')

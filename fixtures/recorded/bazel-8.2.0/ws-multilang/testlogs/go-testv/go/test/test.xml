@@ -1,0 +1,10 @@
+<testsuites>
+	<testsuite errors="0" failures="0" skipped="0" tests="3" time="0.000" name="example.com/multilang/go/lib.TestAdd" timestamp="2026-12-06T12:24:43.473Z">
+		<testcase classname="lib" name="TestAdd" time="0.000"></testcase>
+		<testcase classname="lib" name="TestAdd/big_one" time="0.000"></testcase>
+		<testcase classname="lib" name="TestAdd/small" time="0.000"></testcase>
+	</testsuite>
+	<testsuite errors="0" failures="0" skipped="0" tests="1" time="0.000" name="example.com/multilang/go/lib.TestOther" timestamp="2026-12-06T12:24:43.474Z">
+		<testcase classname="lib" name="TestOther" time="0.000"></testcase>
+	</testsuite>
+</testsuites>

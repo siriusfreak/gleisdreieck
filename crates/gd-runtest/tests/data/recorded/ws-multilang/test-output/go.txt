@@ -1,0 +1,31 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 2 targets (0 packages loaded, 1348 targets configured).
+[31m[1mFAIL: [0m//go:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.log)
+==================== Test output for //go:test:
+PASS
+================================================================================
+[32mINFO: [0mFrom Testing //go:test:
+[32mINFO: [0mFrom Testing //go:failing_test:
+==================== Test output for //go:failing_test:
+--- FAIL: TestFailing (0.00s)
+    --- FAIL: TestFailing/big_one (0.00s)
+        failing_test.go:9: deliberate failure
+FAIL
+================================================================================
+[32mINFO: [0mFound 2 test targets...
+[32mINFO: [0mElapsed time: 0.415s, Critical Path: 0.18s
+[32mINFO: [0m3 processes: 24 action cache hit, 1 internal, 2 darwin-sandbox.
+[32mINFO: [0mBuild completed, 1 test FAILED, 3 total actions
+[32mINFO:[0m 
+//go:test                                                                [0m[32mPASSED[0m in 0.2s
+//go:failing_test                                                        [0m[31m[1mFAILED[0m in 0.2s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/go/failing_test/test.log
+
+Executed 2 out of 2 tests: 1 test passes and [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

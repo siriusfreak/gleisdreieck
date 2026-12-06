@@ -1,0 +1,30 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+WARNING: Build option --javacopt has changed, discarding analysis cache (this can be expensive, see https://bazel.build/advanced/performance/iteration-speed).
+Analyzing: target //:calc (0 packages loaded, 0 targets configured)
+Analyzing: target //:calc (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //:calc (0 packages loaded, 3759 targets configured).
+ERROR: /WS/BUILD.bazel:2:13: Building libcalc.jar (1 source file) failed: (Exit 1): java failed: error executing Javac command (from target //:calc) external/rules_java++toolchains+remotejdk21_macos_aarch64/bin/java '--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED' '--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED' ... (remaining 19 arguments skipped)
+src/main/java/com/example/Calc.java:12: warning: [unchecked] unchecked call to add(E) as a member of the raw type List
+  public static void usesOld() { java.util.List l = new java.util.ArrayList(); l.add("x"); }
+                                                                                    ^
+  where E is a type-variable:
+    E extends Object declared in interface List
+src/main/java/com/example/Calc.java:5: error: incompatible types: int cannot be converted to String
+    String s = a + b;
+                 ^
+src/main/java/com/example/Calc.java:6: error: cannot find symbol
+    return undefinedVar;
+           ^
+  symbol:   variable undefinedVar
+  location: class Calc
+INFO: Found 1 target...
+Target //:calc failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 0.941s, Critical Path: 0.25s
+INFO: 2 processes: 2 action cache hit, 2 internal.
+ERROR: Build did NOT complete successfully
+FAILED: 
+INFO: Build Event Protocol files produced successfully.

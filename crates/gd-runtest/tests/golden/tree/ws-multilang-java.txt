@@ -1,0 +1,8 @@
+S //java:failing_test — FAILED: FAILED in 0.3s @/ws/java/BUILD.bazel:0   [T://java:failing_test]
+  S com.example.multilang.FailingTest — -   [S://java:failing_test:com.example.multilang.FailingTest]
+    C fails — FAILED: deliberate failure expected:<5> but was:<4> [expected "5", actual "4"] (+1 output)   [C://java:failing_test:com.example.multilang.FailingTest:fails]
+    C passes — PASSED 3ms   [C://java:failing_test:com.example.multilang.FailingTest:passes]
+S //java:test — PASSED 300ms @/ws/java/BUILD.bazel:0   [T://java:test]
+  S com.example.multilang.LibTest — -   [S://java:test:com.example.multilang.LibTest]
+    C joinsParts — PASSED 4ms   [C://java:test:com.example.multilang.LibTest:joinsParts]
+    C addsNumbers — PASSED 0ms   [C://java:test:com.example.multilang.LibTest:addsNumbers]

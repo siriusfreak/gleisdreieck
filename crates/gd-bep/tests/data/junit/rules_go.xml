@@ -1,0 +1,14 @@
+<testsuites>
+	<testsuite errors="0" failures="2" skipped="0" tests="3" time="0.000" name="go/calc_test.TestAdd" timestamp="2026-12-06T12:04:25.358Z">
+		<testcase classname="calc_test" name="TestAdd" time="0.000">
+			<failure message="Failed" type="">=== RUN   TestAdd&#xA;--- FAIL: TestAdd (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="calc_test" name="TestAdd/big_one" time="0.000">
+			<failure message="Failed" type="">=== RUN   TestAdd/big_one&#xA;    calc_test.go:7: expected failure&#xA;--- FAIL: TestAdd/big_one (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="calc_test" name="TestAdd/small" time="0.000"></testcase>
+	</testsuite>
+	<testsuite errors="0" failures="0" skipped="0" tests="1" time="0.000" name="go/calc_test.TestOther" timestamp="2026-12-06T12:04:25.358Z">
+		<testcase classname="calc_test" name="TestOther" time="0.000"></testcase>
+	</testsuite>
+</testsuites>

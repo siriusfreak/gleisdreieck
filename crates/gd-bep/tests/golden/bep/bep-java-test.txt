@@ -1,0 +1,40 @@
+Started test 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 9 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=94
+Other workspace
+Progress out=0 err=0
+Configuration 2598ebd1 darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+TargetConfigured //:CalcTest Some("java_test") []
+TargetConfigured //:FailingTest Some("java_test") ["manual"]
+Progress out=0 err=672
+Progress out=0 err=0
+NamedSet 1 files=["CalcTest", "CalcTest.jar"] sets=[]
+NamedSet 0 files=["FailingTest", "FailingTest.jar"] sets=[]
+TargetCompleted //:CalcTest aspect=None success=true groups=[("default", ["1"], false)]
+TargetCompleted //:FailingTest aspect=None success=true groups=[("default", ["0"], false)]
+TestResult //:CalcTest run=1 shard=1 attempt=1 Passed cached=false outputs=["test.log", "test.xml"]
+TestSummary //:CalcTest Passed runs=1 failed=0 passed=1
+TestResult //:FailingTest run=1 shard=1 attempt=1 Failed cached=false outputs=["test.log", "test.xml"]
+Progress out=388 err=32
+TestSummary //:FailingTest Failed runs=1 failed=1 passed=0
+Progress out=715 err=153
+Progress out=0 err=30
+Other convenienceSymlinksIdentified
+Finished 3 TESTS_FAILED
+Other buildToolLogs
+Progress out=462 err=171
+Other buildMetrics
+--- model
+exit: Some((3, "TESTS_FAILED"))
+roots: ["//:CalcTest", "//:FailingTest"]
+intellij-info: []
+default: ["/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/CalcTest", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/CalcTest.jar", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/FailingTest", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/FailingTest.jar"]
+test.xml: ("//:CalcTest", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/CalcTest/test.xml")
+test.xml: ("//:FailingTest", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/FailingTest/test.xml")

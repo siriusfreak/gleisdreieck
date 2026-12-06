@@ -1,0 +1,124 @@
+#@@ case testNoArgsGlobAnnotator
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>(),
+)
+#@@ case testNoArgsGlobAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob,
+)
+#@@ case testEmptyIncludesGlobAnnotator
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>(include = []),
+)
+#@@ case testEmptyIncludesGlobAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob(include = []),
+)
+#@@ case testEmptyUnnamedIncludesGlobAnnotator
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>([]),
+)
+#@@ case testEmptyUnnamedIncludesGlobAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob([]),
+)
+#@@ case testEmptyGlobAnnotator
+#@@ file example1.java
+
+#@@ file example2.java
+
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>(["*.java"], exclude=["example*.java"]),
+)
+#@@ case testEmptyGlobAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ file example1.java
+
+#@@ file example2.java
+
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob(["*.java"], exclude=["example*.java"]),
+)
+#@@ case testUnresolvedGlobPatternsAnnotator
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>([<warning descr="Pattern matches no file. If 'allow_empty' is 'False' (default), each pattern should match at least one file">"**/*.nonexistent"</warning>]),
+)
+#@@ case testGlobAnnotatorIsRevalidatedAfterPatternEdit
+#@@ unsupported myFixture.type(
+#@@ case testUnresolvedGlobPatternsAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob(["**/*.nonexistent"]),
+)
+#@@ case testSomeUnresolvedGlobPatternsAnnotator
+#@@ file example1.java
+
+#@@ file example2.kt
+
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob([<warning descr="Pattern matches no file. If 'allow_empty' is 'False' (default), each pattern should match at least one file">"**/*.nonexistent"</warning>, "*.java"]),
+)
+#@@ case testEmptyGlobAllowedAnnotator
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob(["*.java"], ["example*.java"], allow_empty = True),
+)
+#@@ case testUnresolvedGlobPatternsAllowedAnnotator
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob(["**/*.nonexistent"], allow_empty = True),
+)
+#@@ case testEmptyGlobNotAllowedAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>([<warning descr="Pattern matches no file. If 'allow_empty' is 'False' (default), each pattern should match at least one file">"*.java"</warning>], allow_empty = False),
+)
+#@@ case testUnresolvedGlobPatternsNotAllowedAnnotatorForBazel7
+#@@ version 7.7.0
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = <error descr="Glob expression resolves to an empty set of files">glob</error>([<warning descr="Pattern matches no file. If 'allow_empty' is 'False' (default), each pattern should match at least one file">"**/*.nonexistent"</warning>], allow_empty = False),
+)
+#@@ case testBareGlobNameIsNotAnnotated
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = glob,
+)
+#@@ case testQualifiedGlobIsNotAnnotated
+#@@ main BUILD
+java_library(
+    name = "myLib",
+    srcs = native.glob(["*.missing"]),
+)
+#@@ end

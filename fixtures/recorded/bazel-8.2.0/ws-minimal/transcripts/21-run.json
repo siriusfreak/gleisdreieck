@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "run",
+    "--script_path=$DATA/run-tools-stamp.sh",
+    "--curses=no",
+    "--color=no",
+    "//tools:stamp"
+  ],
+  "argv_prefix": [
+    "run",
+    "--script_path="
+  ],
+  "chunks": [
+    {
+      "after_ms": 95,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //tools:stamp (0 packages loaded, 0 targets configured)\nAnalyzing: target //tools:stamp (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //tools:stamp (0 packages loaded, 1 target configured).\nINFO: Found 1 target...\nTarget //tools:stamp up-to-date:\n  bazel-bin/tools/stamp.sh\nINFO: Elapsed time: 0.072s, Critical Path: 0.00s\nINFO: 1 process: 1 action cache hit, 1 internal.\nINFO: Build completed successfully, 1 total action\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 4,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 99,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--script_path",
+      "file": "run-scripts/tools-stamp.sh"
+    }
+  ]
+}

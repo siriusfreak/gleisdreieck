@@ -1,0 +1,164 @@
+# BUILD.bazel → Build, Bazel 9.3.0
+## statement position (122 items)
+abs	abs($0)	-	-
+action_listener	action_listener($0)	-	-
+alias	alias($0)	-	-
+all	all($0)	-> bool	-
+any	any($0)	-> bool	-
+bool	bool($0)	-> bool	-
+cc_binary	cc_binary($0)	-	-
+cc_import	cc_import($0)	-	-
+cc_library	cc_library($0)	-	-
+cc_proto_library	cc_proto_library($0)	-	-
+cc_shared_library	cc_shared_library($0)	-	-
+cc_static_library	cc_static_library($0)	-	-
+cc_test	cc_test($0)	-	-
+cc_toolchain	cc_toolchain($0)	-	-
+config_feature_flag	config_feature_flag($0)	-	-
+config_setting	config_setting($0)	-	-
+constraint_setting	constraint_setting($0)	-	-
+constraint_value	constraint_value($0)	-	-
+define_kt_toolchain	define_kt_toolchain($0)	rules_kotlin	-
+depset	depset($0)	-> depset	-
+dict	dict($0)	-> dict	-
+dir	dir($0)	-> list	-
+enumerate	enumerate($0)	-> list	-
+environment	environment($0)	-	-
+environment_group	environment_group($0)	-	-
+existing_rule	existing_rule($0)	-	-
+existing_rules	existing_rules($0)	-	-
+exports_files	exports_files(["$0"])	-	-
+extra_action	extra_action($0)	-	-
+fail	fail($0)	-	-
+fdo_prefetch_hints	fdo_prefetch_hints($0)	-	-
+fdo_profile	fdo_profile($0)	-	-
+filegroup	filegroup($0)	-	-
+float	float($0)	-> float	-
+genquery	genquery($0)	-	-
+genrule	genrule($0)	-	-
+getattr	getattr($0)	-	-
+glob	glob(["$0"])	-> sequence	-
+go_binary	go_binary($0)	rules_go	-
+go_cross_binary	go_cross_binary($0)	rules_go	-
+go_library	go_library($0)	rules_go	-
+go_path	go_path($0)	rules_go	-
+go_reset_target	go_reset_target($0)	rules_go	-
+go_source	go_source($0)	rules_go	-
+go_test	go_test($0)	rules_go	-
+hasattr	hasattr($0)	-> bool	-
+hash	hash($0)	-> int	-
+int	int($0)	-> int	-
+java_binary	java_binary($0)	-	-
+java_import	java_import($0)	-	-
+java_library	java_library($0)	-	-
+java_lite_proto_library	java_lite_proto_library($0)	-	-
+java_package_configuration	java_package_configuration($0)	-	-
+java_plugin	java_plugin($0)	-	-
+java_proto_library	java_proto_library($0)	-	-
+java_runtime	java_runtime($0)	-	-
+java_single_jar	java_single_jar($0)	-	-
+java_test	java_test($0)	-	-
+java_toolchain	java_toolchain($0)	-	-
+kotlin_repositories	kotlin_repositories($0)	rules_kotlin	-
+kt_compiler_plugin	kt_compiler_plugin($0)	rules_kotlin	-
+kt_javac_options	kt_javac_options($0)	rules_kotlin	-
+kt_jvm_binary	kt_jvm_binary($0)	rules_kotlin	-
+kt_jvm_import	kt_jvm_import($0)	rules_kotlin	-
+kt_jvm_library	kt_jvm_library($0)	rules_kotlin	-
+kt_jvm_test	kt_jvm_test($0)	rules_kotlin	-
+kt_kotlinc_options	kt_kotlinc_options($0)	rules_kotlin	-
+kt_ksp_plugin	kt_ksp_plugin($0)	rules_kotlin	-
+kt_plugin_cfg	kt_plugin_cfg($0)	rules_kotlin	-
+kt_register_toolchains	kt_register_toolchains($0)	rules_kotlin	-
+ktlint_config	ktlint_config($0)	rules_kotlin	-
+ktlint_fix	ktlint_fix($0)	rules_kotlin	-
+ktlint_test	ktlint_test($0)	rules_kotlin	-
+label_flag	label_flag($0)	-	-
+label_setting	label_setting($0)	-	-
+len	len($0)	-> int	-
+licenses	licenses(["$0"])	-	-
+list	list($0)	-> list	-
+load	load($0)	-	-
+max	max($0)	-	-
+memprof_profile	memprof_profile($0)	-	-
+min	min($0)	-	-
+module_name	module_name($0)	-> string	-
+module_version	module_version($0)	-> string	-
+objc_import	objc_import($0)	-	-
+objc_library	objc_library($0)	-	-
+package	package($0)	-	-
+package_default_visibility	package_default_visibility($0)	-> list	-
+package_group	package_group($0)	-	-
+package_name	package_name($0)	-> string	-
+package_relative_label	package_relative_label($0)	-> Label	-
+platform	platform($0)	-	-
+print	print($0)	-	-
+propeller_optimize	propeller_optimize($0)	-	-
+proto_lang_toolchain	proto_lang_toolchain($0)	-	-
+proto_library	proto_library($0)	-	-
+proto_toolchain	proto_toolchain($0)	-	-
+py_binary	py_binary($0)	-	-
+py_library	py_library($0)	-	-
+py_proto_library	py_proto_library($0)	-	-
+py_runtime	py_runtime($0)	-	-
+py_test	py_test($0)	-	-
+range	range($0)	-> sequence	-
+repo_name	repo_name($0)	-> string	-
+repository_name	repository_name($0)	-> string	-
+repr	repr($0)	-> string	-
+reversed	reversed($0)	-> list	-
+select	select($0)	-	-
+set	set($0)	-> set	-
+sh_binary	sh_binary($0)	-	-
+sh_library	sh_library($0)	-	-
+sh_test	sh_test($0)	-	-
+sorted	sorted($0)	-> list	-
+starlark_doc_extract	starlark_doc_extract($0)	-	-
+str	str($0)	-> string	-
+subpackages	subpackages($0)	-> sequence	-
+test_suite	test_suite($0)	-	-
+toolchain	toolchain($0)	-	-
+toolchain_type	toolchain_type($0)	-	-
+tuple	tuple($0)	-> tuple	-
+type	type($0)	-> string	-
+zip	zip($0)	-> list	-
+## expression position (39 items)
+abs	abs($0)	-	-
+all	all($0)	-> bool	-
+any	any($0)	-> bool	-
+bool	bool($0)	-> bool	-
+depset	depset($0)	-> depset	-
+dict	dict($0)	-> dict	-
+dir	dir($0)	-> list	-
+enumerate	enumerate($0)	-> list	-
+existing_rule	existing_rule($0)	-	-
+existing_rules	existing_rules($0)	-	-
+float	float($0)	-> float	-
+getattr	getattr($0)	-	-
+glob	glob(["$0"])	-> sequence	-
+hasattr	hasattr($0)	-> bool	-
+hash	hash($0)	-> int	-
+int	int($0)	-> int	-
+len	len($0)	-> int	-
+list	list($0)	-> list	-
+max	max($0)	-	-
+min	min($0)	-	-
+module_name	module_name($0)	-> string	-
+module_version	module_version($0)	-> string	-
+package	package($0)	-	-
+package_default_visibility	package_default_visibility($0)	-> list	-
+package_name	package_name($0)	-> string	-
+package_relative_label	package_relative_label($0)	-> Label	-
+range	range($0)	-> sequence	-
+repo_name	repo_name($0)	-> string	-
+repository_name	repository_name($0)	-> string	-
+repr	repr($0)	-> string	-
+reversed	reversed($0)	-> list	-
+select	select($0)	-	-
+set	set($0)	-> set	-
+sorted	sorted($0)	-> list	-
+str	str($0)	-> string	-
+subpackages	subpackages($0)	-> sequence	-
+tuple	tuple($0)	-> tuple	-
+type	type($0)	-> string	-
+zip	zip($0)	-> list	-

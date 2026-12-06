@@ -1,0 +1,6 @@
+# lib_test.go (Go)
+  7: GoTest { name: "TestAdd" }    | func TestAdd(t *testing.T) {
+  8: GoSubtest { path: ["TestAdd", "small"] }    | t.Run("small", func(t *testing.T) {
+ 13: GoSubtest { path: ["TestAdd", "big one"] }    | t.Run("big one", func(t *testing.T) {
+ 14: GoSubtest { path: ["TestAdd", "big one", "nested.case"] }    | t.Run("nested.case", func(t *testing.T) {})
+ 21: GoTest { name: "TestOther" }    | func TestOther(t *testing.T) {

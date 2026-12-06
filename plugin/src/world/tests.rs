@@ -1,0 +1,549 @@
+//! `SdkWorld` over an in-memory [`HostFs`]: knowledge vs. probes, budgets, caches, label resolution, completion
+//! sources, globs and file labels.
+
+use super::*;
+use crate::buildindex::BuildIndex;
+use gd_core::TextRange;
+use gd_index::{IndexSource, TargetSummary};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// An in-memory [`HostFs`] that counts its calls.
+pub(crate) struct MemFs {
+    root: String,
+    files: BTreeMap<String, String>,
+    dirs: BTreeSet<String>,
+    pub reads: Cell<u32>,
+    pub stats: Cell<u32>,
+    pub finds: Cell<u32>,
+    pub generation: Cell<u64>,
+    /// Root-relative directories whose files `find` skips (git-ignored; `read`/`stat` still see them).
+    pub ignored: Vec<String>,
+}
+
+/// Host glob semantics used by the mock (`**/` = any directories, `*`/`?` within a segment).
+pub(crate) fn glob_match(glob: &str, path: &str) -> bool {
+    fn go(p: &[u8], s: &[u8]) -> bool {
+        match p {
+            [] => s.is_empty(),
+            [b'*', b'*', b'/', rest @ ..] => go(rest, s) || (!s.is_empty() && go(p, &s[1..])),
+            [b'*', b'*', rest @ ..] => (0..=s.len()).any(|i| go(rest, &s[i..])),
+            [b'*', rest @ ..] => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != b'/').any(|i| go(rest, &s[i..])),
+            [b'?', rest @ ..] => !s.is_empty() && s[0] != b'/' && go(rest, &s[1..]),
+            // A one-character class (`[*]`, `[]]`: escaped metacharacters).
+            [b'[', c, b']', rest @ ..] => s.first() == Some(c) && go(rest, &s[1..]),
+            [c, rest @ ..] => s.first() == Some(c) && go(rest, &s[1..]),
+        }
+    }
+    go(glob.as_bytes(), path.as_bytes())
+}
+
+impl MemFs {
+    /// Files given relative to `root`, empty text.
+    pub fn new(root: &str, rel_files: &[&str]) -> Self {
+        let files: Vec<(&str, &str)> = rel_files.iter().map(|f| (*f, "")).collect();
+        Self::with_text(root, &files)
+    }
+
+    /// Files given relative to `root` (or absolute) with their text.
+    pub fn with_text(root: &str, files: &[(&str, &str)]) -> Self {
+        let mut fs = MemFs {
+            root: root.to_string(),
+            files: BTreeMap::new(),
+            dirs: BTreeSet::new(),
+            reads: Cell::new(0),
+            stats: Cell::new(0),
+            finds: Cell::new(0),
+            generation: Cell::new(1),
+            ignored: Vec::new(),
+        };
+        fs.dirs.insert(root.to_string());
+        for (f, t) in files {
+            fs.add(f, t);
+        }
+        fs
+    }
+
+    pub fn add(&mut self, f: &str, text: &str) {
+        let abs = if f.starts_with('/') { paths::normalize(f) } else { paths::join(&self.root, f) };
+        let mut d = paths::parent(&abs).map(str::to_string);
+        while let Some(x) = d {
+            self.dirs.insert(x.clone());
+            d = paths::parent(&x).map(str::to_string);
+        }
+        self.files.insert(abs, text.to_string());
+    }
+
+    pub fn calls(&self) -> u32 {
+        self.reads.get() + self.stats.get() + self.finds.get()
+    }
+}
+
+impl HostFs for MemFs {
+    fn root(&self) -> Option<&str> {
+        Some(&self.root)
+    }
+    fn read(&self, abs: &str) -> Result<Option<String>, NoAnswer> {
+        self.reads.set(self.reads.get() + 1);
+        Ok(self.files.get(abs).cloned())
+    }
+    fn stat(&self, abs: &str) -> Result<Option<bool>, NoAnswer> {
+        self.stats.set(self.stats.get() + 1);
+        if self.files.contains_key(abs) {
+            Ok(Some(false))
+        } else if self.dirs.contains(abs) {
+            Ok(Some(true))
+        } else {
+            Ok(None)
+        }
+    }
+    fn find(&self, glob: &str, limit: u32) -> Result<Vec<String>, NoAnswer> {
+        self.finds.set(self.finds.get() + 1);
+        Ok(self
+            .files
+            .keys()
+            .filter(|f| {
+                paths::strip_root(&self.root, f)
+                    .is_some_and(|rel| glob_match(glob, rel) && !self.ignored.iter().any(|i| paths::is_within(i, rel)))
+            })
+            .take(limit as usize)
+            .cloned()
+            .collect())
+    }
+    fn generation(&self) -> Option<u64> {
+        Some(self.generation.get())
+    }
+    fn search_files(&self, word: &str, include: &[&str], _limit: u32) -> Result<Vec<String>, NoAnswer> {
+        let whole = |t: &str| {
+            t.match_indices(word).any(|(i, _)| {
+                let before = t[..i].chars().next_back();
+                let after = t[i + word.len()..].chars().next();
+                let w = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                !w(before) && !w(after)
+            })
+        };
+        Ok(self
+            .files
+            .iter()
+            .filter(|(f, t)| {
+                paths::strip_root(&self.root, f).is_some_and(|rel| include.iter().any(|g| glob_match(g, rel)))
+                    && whole(t)
+            })
+            .map(|(f, _)| f.clone())
+            .collect())
+    }
+}
+
+/// Everything a world borrows.
+pub(crate) struct Env {
+    pub fs: MemFs,
+    pub docs: DocCache,
+    pub bi: BuildIndex,
+    pub cache: WorldCache,
+    pub index: Option<TargetIndex>,
+    pub ws: Option<String>,
+    pub release: Option<BazelVersion>,
+}
+
+impl Env {
+    pub fn new(fs: MemFs) -> Self {
+        Env {
+            fs,
+            docs: DocCache::default(),
+            bi: BuildIndex::default(),
+            cache: WorldCache::default(),
+            index: None,
+            ws: None,
+            release: None,
+        }
+    }
+
+    /// Runs the BUILD-index warm-up to completion.
+    pub fn warm(mut self) -> Self {
+        let root = self.fs.root.clone();
+        while !self.bi.warm_step(&root, &self.fs, None) {}
+        self.fs.finds.set(0);
+        self
+    }
+
+    pub fn with_index(mut self, targets: &[(&str, &str, &[&str])]) -> Self {
+        let mut idx = TargetIndex::default();
+        for (label, kind, srcs) in targets {
+            let mut t = TargetSummary::new(label, kind, IndexSource::Query);
+            t.srcs = srcs.iter().map(|s| (*s).to_string()).collect();
+            idx.targets.push(t);
+        }
+        idx.finish();
+        self.index = Some(idx);
+        self
+    }
+
+    pub fn world<'a>(&'a mut self, path: &str, text: &'a str, budget: Budget) -> SdkWorld<'a> {
+        let facts = Facts {
+            workspace_root: self.ws.as_deref(),
+            index: self.index.as_ref(),
+            mapping: None,
+            output_base: None,
+            release: self.release.as_ref(),
+        };
+        let shared =
+            Shared { docs: &self.docs, build_index: &self.bi, cache: &mut self.cache, builtins: empty_builtins() };
+        SdkWorld::new(path, text, facts, shared, &self.fs, budget)
+    }
+}
+
+fn ws_files() -> MemFs {
+    MemFs::with_text(
+        "/ws",
+        &[
+            ("MODULE.bazel", "module(name = \"m\")\n"),
+            (".bazelversion", "8.2.0\n"),
+            ("BUILD.bazel", "exports_files([\"README\"])\n"),
+            ("README", ""),
+            ("lib/BUILD", "cc_library(name = \"lib\", srcs = [\"a.cc\"])\nfilegroup(name = \"g\")\n"),
+            ("lib/a.cc", ""),
+            ("lib/b.cc", ""),
+            ("lib/data/x.txt", ""),
+            ("lib/defs.bzl", "def macro(name):\n    pass\n_private = 1\n"),
+            ("lib/sub/BUILD.bazel", ""),
+            ("lib/sub/c.cc", ""),
+            ("tools/rules/gen.bzl", "GEN = 1\n"),
+            ("nested/MODULE.bazel", ""),
+            ("nested/BUILD", ""),
+            ("nested/n.bzl", ""),
+        ],
+    )
+}
+
+const DOC: &str = "/ws/lib/BUILD";
+
+#[test]
+fn knowledge_answers_without_host_calls() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = env.fs.files[DOC].clone();
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert_eq!(w.is_file("/ws/lib/BUILD"), Some(true));
+    assert_eq!(w.is_file("/ws/lib/BUILD.bazel"), Some(false));
+    assert_eq!(w.is_file("/ws/MODULE.bazel"), Some(true));
+    assert_eq!(w.is_file("/ws/lib/WORKSPACE"), Some(false));
+    assert_eq!(w.is_file("/ws/lib/defs.bzl"), Some(true));
+    assert_eq!(w.is_file("/ws/lib/nope.bzl"), Some(false));
+    assert_eq!(w.is_dir("/ws/lib/sub"), Some(true));
+    assert_eq!(w.is_dir("/ws"), Some(true));
+    assert_eq!(w.is_file("/ws/lib"), Some(false));
+    // Not tracked by the index and no budget: unknown.
+    assert_eq!(w.is_file("/ws/lib/a.cc"), None);
+    assert_eq!(w.is_dir("/ws/lib/data"), None);
+    drop(w);
+    assert_eq!(env.fs.calls(), 0);
+}
+
+#[test]
+fn probes_are_budgeted_and_cached() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = String::new();
+    {
+        let w = env.world(DOC, &text, Budget::PROVIDER);
+        assert_eq!(w.is_file("/ws/lib/a.cc"), Some(true));
+        assert_eq!(w.is_dir("/ws/lib/data"), Some(true));
+        assert_eq!(w.is_file("/ws/lib/zzz.cc"), None, "third probe is over budget");
+        assert_eq!(w.budget_left().probes, 0);
+    }
+    assert_eq!(env.fs.stats.get(), 2);
+    {
+        let w = env.world(DOC, &text, Budget::NONE);
+        assert_eq!(w.is_file("/ws/lib/a.cc"), Some(true), "cached probe");
+        assert_eq!(w.is_file("/ws/lib/data"), Some(false), "cached directory probe");
+    }
+    // A new generation drops the probes.
+    env.fs.generation.set(2);
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert_eq!(w.is_file("/ws/lib/a.cc"), None);
+}
+
+#[test]
+fn target_index_sources_count_as_files() {
+    let mut env = Env::new(ws_files()).warm().with_index(&[("//lib:lib", "cc_library", &["lib/a.cc"])]);
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert_eq!(w.is_file("/ws/lib/a.cc"), Some(true));
+    assert_eq!(w.is_dir("/ws/lib/a.cc"), Some(false));
+}
+
+#[test]
+fn read_parsed_prefers_open_documents_and_caches_reads() {
+    let mut env = Env::new(ws_files()).warm();
+    env.docs.get("/ws/tools/rules/gen.bzl", 3, "GEN = 2  # unsaved\n");
+    let text = String::new();
+    {
+        let w = env.world(DOC, &text, Budget::PROVIDER);
+        assert_eq!(w.read_parsed("/ws/tools/rules/gen.bzl").unwrap().0, "GEN = 2  # unsaved\n");
+        assert!(w.read_parsed("/ws/lib/defs.bzl").unwrap().0.contains("def macro"));
+        // Known absent from the index: no read.
+        assert!(w.read_parsed("/ws/lib/missing.bzl").is_none());
+        assert!(w.read_parsed("/ws/README").is_some());
+        assert!(w.read_parsed("/ws/lib/b.cc").is_none(), "over the read budget");
+    }
+    assert_eq!(env.fs.reads.get(), 2);
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert!(w.read_parsed("/ws/lib/defs.bzl").is_some(), "cached");
+    drop(w);
+    env.cache.invalidate("/ws/lib/defs.bzl");
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert!(w.read_parsed("/ws/lib/defs.bzl").is_none(), "invalidated, no budget");
+}
+
+#[test]
+fn labels_resolve_through_the_index_and_probes() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = env.fs.files[DOC].clone();
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    assert_eq!(w.resolve_label(":lib", false), Resolved::Target { build_file: DOC.into(), name: "lib".into() });
+    assert_eq!(w.resolve_label("//lib:defs.bzl", true), Resolved::File("/ws/lib/defs.bzl".into()));
+    assert_eq!(
+        w.resolve_label("//lib/sub:x", false),
+        Resolved::Target { build_file: "/ws/lib/sub/BUILD.bazel".into(), name: "x".into() }
+    );
+    assert!(matches!(w.resolve_label("//nope:x", false), Resolved::Unresolved(_) | Resolved::Unknown));
+    // Both probes are spent (`x` in lib/sub and the `nope` directory): the source file is unknown now…
+    assert_eq!(w.resolve_label("a.cc", false), Resolved::Unknown);
+    drop(w);
+    // …and found with the next call's budget.
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    assert_eq!(w.resolve_label("a.cc", false), Resolved::File("/ws/lib/a.cc".into()));
+}
+
+#[test]
+fn labels_are_unknown_before_the_warm_up() {
+    let mut env = Env::new(ws_files());
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert_eq!(w.resolve_label("//lib:defs.bzl", true), Resolved::Unknown);
+    assert_eq!(w.glob("/ws/lib", &spec(&["*.cc"])), None);
+}
+
+fn spec(include: &[&str]) -> GlobSpec {
+    GlobSpec {
+        include: include.iter().map(|s| (*s).to_string()).collect(),
+        exclude: Vec::new(),
+        exclude_directories: true,
+        allow_empty: None,
+    }
+}
+
+#[test]
+fn globs_and_package_files_stop_at_sub_packages() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    assert_eq!(w.glob("/ws/lib", &spec(&["**/*.cc"])), Some(vec!["a.cc".to_string(), "b.cc".to_string()]));
+    assert_eq!(w.glob("/ws/lib", &spec(&["*.java"])), Some(vec![]));
+    assert_eq!(w.package_files("/ws/lib", 100), ["a.cc", "b.cc", "data/x.txt", "defs.bzl"]);
+    assert_eq!(w.package_files("/ws/lib", 2), ["a.cc", "b.cc"]);
+    // One listing, reused.
+    drop(w);
+    assert_eq!(env.fs.finds.get(), 1);
+}
+
+#[test]
+fn empty_globs_over_unlisted_existing_directories_are_unknown() {
+    let mut fs = ws_files();
+    fs.add("lib/gen/x.h", "");
+    fs.add("lib/empty/.keep", "");
+    fs.ignored = vec!["lib/gen".into(), "lib/empty".into()];
+    let mut env = Env::new(fs).warm();
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    // `gen` exists but the listing skips it (git-ignored): unknown, not a false `glob-empty`.
+    assert_eq!(w.glob("/ws/lib", &spec(&["gen/*.h"])), None);
+    // `missing` does not exist: really empty.
+    assert_eq!(w.glob("/ws/lib", &spec(&["missing/*.h"])), Some(vec![]));
+    // A listed directory without matches and a pattern without a literal directory are trusted.
+    assert_eq!(w.glob("/ws/lib", &spec(&["data/*.h", "*.h"])), Some(vec![]));
+    // The probe budget is spent: unknown.
+    assert_eq!(w.glob("/ws/lib", &spec(&["empty/*.h"])), None);
+    drop(w);
+    assert_eq!(env.fs.stats.get(), 2);
+}
+
+#[test]
+fn listings_escape_glob_metacharacters_of_package_paths() {
+    assert_eq!(escape_glob("a/b[1]/{x}*?"), "a/b[[]1[]]/[{]x[}][*][?]");
+    let mut fs = ws_files();
+    fs.add("w[1]/BUILD", "");
+    fs.add("w[1]/a.txt", "");
+    fs.add("w1/b.txt", "");
+    let mut env = Env::new(fs).warm();
+    let text = String::new();
+    let w = env.world("/ws/w[1]/BUILD", &text, Budget::PROVIDER);
+    assert_eq!(w.package_files("/ws/w[1]", 10), ["a.txt"]);
+}
+
+#[test]
+fn large_files_and_the_byte_budget_make_reads_unknown() {
+    let big = "x = 1\n".repeat(MAX_READ_BYTES / 6 + 1);
+    let half = "y = 2\n".repeat(MAX_READ_BYTES / 12);
+    let mut fs = ws_files();
+    fs.add("big.bzl", &big);
+    fs.add("h1.bzl", &half);
+    fs.add("h2.bzl", &half);
+    fs.add("h3.bzl", &half);
+    fs.add("h4.bzl", &half);
+    fs.add("h5.bzl", &half);
+    let mut env = Env::new(fs).warm();
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::LONG);
+    assert!(w.parsed("/ws/big.bzl").is_none(), "over MAX_READ_BYTES");
+    drop(w);
+    let budget = Budget { bytes: 2 * half.len(), ..Budget::LONG };
+    let w = env.world(DOC, &text, budget);
+    assert!(w.parsed("/ws/h1.bzl").is_some());
+    assert!(w.parsed("/ws/h2.bzl").is_some());
+    assert!(w.parsed("/ws/h3.bzl").is_none(), "byte budget spent");
+    drop(w);
+    assert_eq!(env.cache.bytes(), 2 * half.len());
+}
+
+#[test]
+fn the_parsed_file_cache_is_capped_in_bytes() {
+    let chunk = "z = 3\n".repeat(MAX_READ_BYTES / 6);
+    let n = CACHE_BYTES / chunk.len() + 3;
+    let mut fs = ws_files();
+    for i in 0..n {
+        fs.add(&format!("c{i}.bzl"), &chunk);
+    }
+    let mut env = Env::new(fs).warm();
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget { bytes: usize::MAX, ..Budget::LONG });
+    for i in 0..n {
+        assert!(w.parsed(&format!("/ws/c{i}.bzl")).is_some());
+    }
+    drop(w);
+    assert!(env.cache.bytes() <= CACHE_BYTES);
+    assert!(env.cache.len() < n, "the oldest entries were evicted");
+    let before = env.cache.bytes();
+    env.cache.invalidate(&format!("/ws/c{}.bzl", n - 1));
+    assert_eq!(env.cache.bytes(), before - chunk.len());
+}
+
+#[test]
+fn a_truncated_listing_is_unknown() {
+    let mut fs = ws_files();
+    for i in 0..LISTING_CAP {
+        fs.add(&format!("big/f{i}.txt"), "");
+    }
+    fs.add("big/BUILD", "");
+    let mut env = Env::new(fs).warm();
+    let text = String::new();
+    let w = env.world("/ws/big/BUILD", &text, Budget::PROVIDER);
+    assert_eq!(w.glob("/ws/big", &spec(&["*.txt"])), None);
+    assert!(w.package_files("/ws/big", 10).is_empty());
+}
+
+#[test]
+fn target_labels_offer_same_package_targets_relative_first() {
+    let mut env = Env::new(ws_files()).warm().with_index(&[
+        ("//lib:lib", "cc_library", &[]),
+        ("//lib:lib_test", "cc_test", &[]),
+        ("//other:x", "java_library", &[]),
+        ("@@rules_x+//y:z", "alias", &[]),
+    ]);
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::NONE);
+    let labels = |p: &str, n: usize| w.target_labels(p, n).into_iter().map(|t| t.label).collect::<Vec<_>>();
+    assert_eq!(labels(":", 10), [":lib", ":lib_test"]);
+    assert_eq!(labels(":lib_", 10), [":lib_test"]);
+    assert_eq!(labels("", 10), [":lib", ":lib_test", "//lib:lib", "//lib:lib_test", "//other:x", "@@rules_x+//y:z"]);
+    assert_eq!(labels("//o", 10), ["//other:x"]);
+    assert_eq!(labels("@@//o", 10), ["//other:x"]);
+    assert_eq!(labels("", 3).len(), 3);
+    let t = w.target_labels("//lib:lib_t", 1);
+    assert!(t[0].is_test && t[0].kind == "cc_test");
+}
+
+#[test]
+fn bzl_labels_use_the_package_of_each_file() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::NONE);
+    // tools/rules has no BUILD file: its .bzl belongs to the root package; nested/ is another repository.
+    assert_eq!(w.bzl_labels("", 10), ["//:tools/rules/gen.bzl", "//lib:defs.bzl"]);
+    assert_eq!(w.bzl_labels("//l", 10), ["//lib:defs.bzl"]);
+    assert_eq!(w.bzl_labels(":", 10), [":defs.bzl"]);
+}
+
+#[test]
+fn file_labels_come_from_the_build_index_only() {
+    let env = Env::new(ws_files()).warm();
+    assert_eq!(file_label("/ws", &env.bi, "/ws/lib/data/x.txt").as_deref(), Some("@@//lib:data/x.txt"));
+    assert_eq!(file_label("/ws", &env.bi, "/ws/lib/BUILD").as_deref(), Some("@@//lib:BUILD"));
+    assert_eq!(file_label("/ws", &env.bi, "/ws/README").as_deref(), Some("@@//:README"));
+    assert_eq!(file_label("/ws", &env.bi, "/ws/nested/n.bzl"), None, "nested repository");
+    assert_eq!(file_label("/ws", &env.bi, "/elsewhere/x.bzl"), None);
+    // Without the index: the file's directory.
+    let empty = BuildIndex::default();
+    assert_eq!(file_label("/ws", &empty, "/ws/lib/data/x.txt").as_deref(), Some("@@//lib/data:x.txt"));
+}
+
+#[test]
+fn the_bazel_version_comes_from_info_else_bazelversion() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = String::new();
+    {
+        let w = env.world(DOC, &text, Budget::PROVIDER);
+        assert_eq!(w.bazel_version(), Some(&BazelVersion::new(8, 2, 0)));
+    }
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert_eq!(w.bazel_version(), Some(&BazelVersion::new(8, 2, 0)), "cached");
+    drop(w);
+    env.release = Some(BazelVersion::new(9, 0, 0));
+    let w = env.world(DOC, &text, Budget::NONE);
+    assert_eq!(w.bazel_version(), Some(&BazelVersion::new(9, 0, 0)));
+    assert_eq!(parse_bazelversion("bazelbuild/7.5.0\n"), Some(BazelVersion::new(7, 5, 0)));
+    assert_eq!(parse_bazelversion("latest"), None);
+    assert_eq!(parse_bazelversion("\u{feff}8.2.0"), Some(BazelVersion::new(8, 2, 0)));
+}
+
+#[test]
+fn a_project_below_the_workspace_root_finds_the_workspace_markers() {
+    // Project root /ws/proj inside workspace /ws (bazel info workspace).
+    let fs = MemFs::with_text("/ws/proj", &[("BUILD", "x(name = \"t\")\n"), ("a/BUILD", "")]);
+    let mut env = Env::new(fs).warm();
+    env.ws = Some("/ws".into());
+    let text = String::new();
+    let w = env.world("/ws/proj/a/BUILD", &text, Budget::NONE);
+    assert_eq!(w.is_file("/ws/MODULE.bazel"), Some(true));
+    assert_eq!(w.is_file("/ws/proj/MODULE.bazel"), Some(false));
+    assert_eq!(
+        w.resolve_label("//proj:t", false),
+        Resolved::Target { build_file: "/ws/proj/BUILD".into(), name: "t".into() }
+    );
+    assert_eq!(w.file_label("/ws/proj/a/x.txt").as_deref(), Some("@@//proj/a:x.txt"));
+}
+
+#[test]
+fn other_worlds_resolve_relative_to_their_file() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = String::new();
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    let other_text = "x = 1\n";
+    let o = w.for_other("/ws/lib/sub/BUILD.bazel", other_text);
+    assert_eq!(o.file_path(), "/ws/lib/sub/BUILD.bazel");
+    assert_eq!(
+        o.resolve_label(":z", false),
+        Resolved::Target { build_file: "/ws/lib/sub/BUILD.bazel".into(), name: "z".into() }
+    );
+    assert_eq!(o.document_text(), Some(other_text));
+    assert_eq!(o.file_label("/ws/lib/sub/BUILD.bazel").as_deref(), Some("@@//lib/sub:BUILD.bazel"));
+}
+
+#[test]
+fn caches_evict_and_forget() {
+    let mut c = WorldCache::default();
+    for i in 0..CAPACITY + 10 {
+        c.put_file(&format!("/ws/f{i}"), None);
+    }
+    assert_eq!(c.len(), CAPACITY);
+    c.forget_root("/ws");
+    assert!(c.is_empty());
+    let _ = TextRange::default();
+}

@@ -1,0 +1,8 @@
+FILE
+  ProjectViewPsiSection(section)
+    ProjectViewPsiSectionName(section_name)
+      PsiElement(ProjectView:section_keyword)('shard_sync')
+    PsiElement(ProjectView:colon)(':')
+    PsiWhiteSpace(' ')
+    ProjectViewPsiSectionItem(section_item)
+      PsiElement(ProjectView:identifier)('true')

@@ -1,0 +1,1 @@
+attr("tags", "^((?!manual|no-ide).)*$", kind(rule, "//...")) - "//.bazelbsp/..."

@@ -1,0 +1,12 @@
+# test_calc.py (Python)
+ 11: PyTestFunc { class: None, func: "test_top_level" }    | def test_top_level():
+ 16: PyTestFunc { class: None, func: "test_async" }    | async def test_async(x):
+ 24: PyTestClass { class: "TestGroup" }    | class TestGroup:
+ 25: PyTestFunc { class: Some("TestGroup"), func: "test_in_class" }    | def test_in_class(self):
+ 32: PyTestClass { class: "TestGroup::TestInner" }    | class TestInner:
+ 33: PyTestFunc { class: Some("TestGroup::TestInner"), func: "test_inner" }    | def test_inner(self):
+ 37: UnittestClass { class: "CalcTest" }    | class CalcTest(unittest.TestCase):
+ 38: UnittestMethod { class: "CalcTest", method: "test_add" }    | def test_add(self):
+ 45: UnittestClass { class: "DerivedTest" }    | class DerivedTest(CalcTest):
+ 46: UnittestMethod { class: "DerivedTest", method: "test_derived" }    | def test_derived(self):
+ 55: Main    | if __name__ == "__main__":

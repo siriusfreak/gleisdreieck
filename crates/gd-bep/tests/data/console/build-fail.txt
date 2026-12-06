@@ -1,0 +1,31 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: 5 targets (1 packages loaded, 0 targets configured)
+Analyzing: 5 targets (1 packages loaded, 0 targets configured)
+
+ERROR: no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.
+ - nope
+ERROR: /WS/broken/BUILD.bazel:22:8: no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.
+ - nope and referenced by '//broken:missing_dep'
+INFO: Analyzed 5 targets (1 packages loaded, 4 targets configured).
+ERROR: /WS/broken/BUILD.bazel:9:8: Executing genrule //broken:silent_fail failed: (Exit 2): bash failed: error executing Genrule command (from target //broken:silent_fail) /bin/bash -c 'source external/bazel_tools/tools/genrule/genrule-setup.sh; exit 2'
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+ERROR: /WS/broken/BUILD.bazel:2:8: Executing genrule //broken:compile_err failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:compile_err) /bin/bash -c ... (remaining 1 argument skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+broken/src.c:3:5: error: use of undeclared identifier 'y'
+    y = 1;
+    ^
+broken/src.c:4:1: warning: unused variable
+WARNING: errors encountered while analyzing target '//broken:missing_dep', it will not be built.
+Analysis failed
+INFO: Build succeeded for only 1 of 5 top-level targets
+INFO: Found 4 targets...
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 0.231s, Critical Path: 0.09s
+INFO: 5 processes: 3 internal, 2 darwin-sandbox.
+ERROR: Build did NOT complete successfully
+FAILED: 
+INFO: Build Event Protocol files produced successfully.

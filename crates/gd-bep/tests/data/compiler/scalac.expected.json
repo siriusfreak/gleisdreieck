@@ -1,0 +1,18 @@
+[
+  {
+    "path": "/WS/src/main/scala/com/example/Main.scala",
+    "line": 11,
+    "column": 18,
+    "severity": "Error",
+    "message": "type mismatch;\n  found   : String(\"sd\")\n  required: Int\n    val x: Int = \"sd\"\n                 ^",
+    "label": "//pkg:target"
+  },
+  {
+    "path": "/WS/src/main/scala/com/example/Main.scala",
+    "line": 11,
+    "column": 7,
+    "severity": "Warning",
+    "message": "local val x in method promote is never used\n  val x: Int = \"sd\"\n      ^",
+    "label": "//pkg:target"
+  }
+]

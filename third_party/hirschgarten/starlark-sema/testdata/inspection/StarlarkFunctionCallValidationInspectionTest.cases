@@ -1,0 +1,253 @@
+#@@ case positional after named should be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+<error descr="Missing required argument: 'argTwo'.">f</error>(argOne = 1, <error descr="Positional argument cannot appear after named argument, *args, or **kwargs.">2</error>)
+#@@ case positional after star unpacking should be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+xs = [1]
+f(*xs, <error descr="Positional argument cannot appear after named argument, *args, or **kwargs.">2</error>)
+#@@ case positional after kwargs unpacking should be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+kw = {}
+f(**kw, <error descr="Positional argument cannot appear after named argument, *args, or **kwargs.">2</error>)
+#@@ case named argument after kwargs unpacking should be highlighted
+#@@ main test.bzl
+def f(argOne): 
+    pass
+kw = {}
+f(**kw, <error descr="No arguments are allowed after **kwargs.">argOne = 1</error>)
+#@@ case star unpacking after kwargs unpacking should be highlighted
+#@@ main test.bzl
+def f(argOne): 
+    pass
+kw = {}
+xs = [1]
+f(**kw, <error descr="*args unpacking must appear before **kwargs.">*xs</error>)
+#@@ case multiple kwargs unpacking should be highlighted
+#@@ main test.bzl
+def f(argOne): 
+    pass
+kw1 = {}
+kw2 = {}
+f(1, **kw1, <error descr="Only one **kwargs unpacking is allowed.">**kw2</error>)
+#@@ case too many positional arguments should be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+f(1, 2, <error descr="Too many positional arguments.">3</error>)
+#@@ case too many positional arguments with variadic parameter should not be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo, *args): 
+    pass
+f(1, 2, 3, 4, 5)
+#@@ case duplicate named argument should be highlighted
+#@@ main test.bzl
+def f(argOne): 
+    pass
+f(argOne = 1, <error descr="Duplicate named argument: 'argOne'.">argOne = 2</error>)
+#@@ case multiple values for the same parameter should be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+f(1, 1, <error descr="Multiple values for parameter: 'argTwo'.">argTwo = 2</error>)
+#@@ case unknown named argument should not be highlighted when function has kwargs parameter
+#@@ main test.bzl
+def f(**kwargs): 
+    pass
+f(b = 1)
+#@@ case missing required argument should be highlighted
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+<error descr="Missing required argument: 'argTwo'.">f</error>(1)
+#@@ case missing required positional argument should not be highlighted when star unpacking is present
+#@@ main test.bzl
+def f(argOne, argTwo): 
+    pass
+xs = [1]
+f(1, *xs)
+#@@ case missing required keyword-only argument should be highlighted
+#@@ main test.bzl
+def f(argOne, *, argTwo): 
+    pass
+<error descr="Missing required argument: 'argTwo'.">f</error>(1)
+#@@ case missing required keyword-only argument should not be highlighted when kwargs unpacking is present
+#@@ main test.bzl
+def f(argOne, *, argTwo): 
+    pass
+kw = {}
+f(1, **kw)
+#@@ case fully correct call should not be highlighted
+#@@ main test.bzl
+def f(a, b = 1, *args, c, d = 2, **kwargs): 
+    pass
+f(1, 2, 3, 4, c = 5, d = 6, e = 7)
+#@@ case too many positional arguments in lambda call should be highlighted
+#@@ main test.bzl
+f = lambda argOne, argTwo: argOne
+f(1, 2, <error descr="Too many positional arguments.">3</error>)
+#@@ case duplicate named argument in lambda call should be highlighted
+#@@ main test.bzl
+f = lambda argOne: argOne
+f(argOne = 1, <error descr="Duplicate named argument: 'argOne'.">argOne = 2</error>)
+#@@ case missing required argument in lambda call should be highlighted
+#@@ main test.bzl
+f = lambda argOne, argTwo: argOne
+<error descr="Missing required argument: 'argTwo'.">f</error>(1)
+#@@ case immediately invoked lambda should be validated
+#@@ main test.bzl
+x = (lambda k: 2 * k)(2, <error descr="Too many positional arguments.">4</error>)
+#@@ case duplicate named argument in global function call should be highlighted
+#@@ main MODULE.bazel
+simple(
+  "someValue", 
+  argTwo = "someOtherValue",
+  <error descr="Duplicate named argument: 'argTwo'.">argTwo = "someOtherValue"</error>
+)
+#@@ case unresolved argument in global function call should be highlighted
+#@@ main MODULE.bazel
+simpleWithoutKwArgs(
+  "val2", 
+  "val2",
+  <error descr="Cannot find a parameter with name: 'unknownParam'.">unknownParam</error> = "whatever"
+)
+#@@ case required parameter passed by its alias in global function call should not be highlighted
+#@@ main MODULE.bazel
+withAlias(argOneAlias = "val1")
+#@@ case alias of a parameter without aliases in global function call should be highlighted
+#@@ main MODULE.bazel
+simpleWithoutKwArgs(
+  "val1",
+  "val2",
+  <error descr="Cannot find a parameter with name: 'argOneAlias'.">argOneAlias</error> = "val3"
+)
+#@@ case parameter and its alias in global function call should be highlighted
+#@@ main MODULE.bazel
+withAlias(
+  argOne = "val1",
+  <error descr="Multiple values for parameter: 'argOne'.">argOneAlias = "val2"</error>,
+)
+#@@ case the same alias twice in global function call should be highlighted
+#@@ main MODULE.bazel
+withAlias(
+  argOneAlias = "val1",
+  <error descr="Duplicate named argument: 'argOneAlias'.">argOneAlias = "val2"</error>,
+)
+#@@ case positional argument and alias of the same parameter in global function call should be highlighted
+#@@ main MODULE.bazel
+withAlias(
+  "val1",
+  <error descr="Multiple values for parameter: 'argOne'.">argOneAlias = "val2"</error>,
+)
+#@@ case glob call that matches one file should still be validated
+#@@ file a.txt
+
+#@@ main BUILD
+glob(["a.txt"], <error descr="Cannot find a parameter with name: 'unknownParam'.">unknownParam</error> = 1)
+#@@ case kwargs in global function call should not be highlighted
+#@@ main MODULE.bazel
+simple(
+  "val1",
+  "val2",
+  kwArgOne = "val3",
+  kwArgTwo = "val4",
+)
+#@@ case positional argument after keyword argument in global function call should be highlighted
+#@@ main MODULE.bazel
+<error descr="Missing required argument: 'argOne'.">simple</error>(
+  argTwo = "someValue",
+  <error descr="Positional argument cannot appear after named argument, *args, or **kwargs.">"someValue"</error>,
+)
+#@@ case keyword argument overriding positional in global function call should be highlighted
+#@@ main MODULE.bazel
+simple(
+  "val1",
+  "val2",
+  <error descr="Multiple values for parameter: 'argTwo'.">argTwo = "someNewName"</error>,
+)
+#@@ case unnamed argument with a name in global function call should be highlighted
+#@@ main MODULE.bazel
+<error descr="Missing required argument: 'argOne'.">simple</error>(
+  <error descr="This parameter is positional only: 'argOne'.">argOne = "val1"</error>,
+  argTwo = "val2",
+)
+#@@ case positional args with default values in global function call should not be skipped
+#@@ main MODULE.bazel
+optionalAndVarArgs(
+    "varArg1",
+    "varArg2",
+    kwArg1 = "kwArg1Value",
+    kwArg2 = "kwArg2Value",
+)
+#@@ case positional argument not as a first in global function call should not be highlighted
+#@@ main MODULE.bazel
+positionalNotFirst(
+    "varArg2",
+    argOne = "valueOne",
+)
+#@@ case global function call in wrong environment should be highlighted
+#@@ main test.bzl
+<error descr="Function 'simple' is not available in BZL. Available in: MODULE.">simple</error>(1, 1)
+#@@ case load with alias should resolve to definition transitively
+#@@ file MODULE.bazel
+module(name = "test_repo", version = "0.1.0")
+#@@ file BUILD
+
+#@@ file a.bzl
+def real(argOne, argTwo): pass
+#@@ main b.bzl
+load("//:a.bzl", alias = "real")
+<error descr="Missing required argument: 'argTwo'.">alias</error>(1)
+#@@ case custom macro pseudo collision should not be highlighted
+#@@ file def.bzl
+load("@rules_java//java:defs.bzl", _alias = "java_library")
+
+def java_library(
+        my_custom_param = False,
+         **kwargs):
+    #     my awesome logic based on 'my_custom_param' param value
+    _alias(**kwargs)        
+#@@ file MODULE.bazel
+module(name = "null", version = "0.1.0")
+bazel_dep(name = "rules_java", version = "8.10.0")
+#@@ main BUILD
+load("//:def.bzl", "java_library")
+
+java_library(
+    name = "example",
+    srcs = ["example.kt"],
+    my_custom_param = True,
+    deps = [],
+)
+#@@ case custom macro with alias pseudo collision should not be highlighted
+#@@ file def.bzl
+load("@rules_java//java:defs.bzl", _alias = "java_library")
+
+def _java_library(
+        my_custom_param = False,
+         **kwargs):
+    #     my awesome logic based on 'my_custom_param' param value
+    _alias(**kwargs)        
+    
+java_library = _java_library
+#@@ file MODULE.bazel
+module(name = "null", version = "0.1.0")
+bazel_dep(name = "rules_java", version = "8.10.0")
+#@@ main BUILD
+load("//:def.bzl", "java_library")
+
+java_library(
+    name = "example",
+    srcs = ["example.kt"],
+    my_custom_param = True,
+    deps = [],
+)
+#@@ case unresolved call with wrong arguments order should be highlighted
+#@@ main test.bzl
+unknown(*xs, <error descr="Positional argument cannot appear after named argument, *args, or **kwargs.">2</error>)
+#@@ end

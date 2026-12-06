@@ -1,0 +1,30 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 2 targets (0 packages loaded, 13 targets configured).
+[31m[1mERROR: [0m$WORKSPACE/broken/BUILD.bazel:5:8: Executing genrule //broken:fails failed: (Exit 1): bash failed: error executing Genrule command (from target //broken:fails) /bin/bash -c 'source external/bazel_tools/tools/genrule/genrule-setup.sh; echo '\''broken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures'\'' >&2; exit 1'
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+broken/input.txt:2:5: error: deliberate failure for gleisdreieck fixtures
+[32mINFO: [0mFrom Testing //tests:pass_test:
+==================== Test output for //tests:pass_test:
+case a ... ok
+case b ... ok
+ran shard 0 of 1 (total cases: 2)
+================================================================================
+[32mINFO: [0mBuild succeeded for only 1 of 2 top-level targets
+[32mINFO: [0mFound 2 test targets...
+Use --verbose_failures to see the command lines of failed build steps.
+[32mINFO: [0mElapsed time: 0.205s, Critical Path: 0.11s
+[32mINFO: [0m7 processes: 7 action cache hit, 5 internal, 2 darwin-sandbox.
+[31m[1mERROR: [0mBuild did NOT complete successfully
+[31m[1mFAILED:[0m 
+//tests:broken_dep_test                                         [0m[31m[1mFAILED TO BUILD[0m
+//tests:pass_test                                                        [0m[32mPASSED[0m in 0.1s
+
+Executed 1 out of 2 tests: 1 test passes and [0m[31m[1m1 fails to build[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

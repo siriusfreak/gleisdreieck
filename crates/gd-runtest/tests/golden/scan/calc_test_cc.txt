@@ -1,0 +1,10 @@
+# calc_test.cc (Cc)
+  7: Gtest { suite: "AddFixture", name: None, kind: TestF }    | class AddFixture : public ::testing::Test {
+ 12: Gtest { suite: "AddParam", name: None, kind: TestP }    | class AddParam : public testing::TestWithParam<int> {};
+ 14: Gtest { suite: "Add", name: Some("Small"), kind: Test }    | TEST(Add, Small) { EXPECT_EQ(2, 1 + 1); }
+ 16: Gtest { suite: "AddFixture", name: Some("AddsBase"), kind: TestF }    | TEST_F(AddFixture,
+ 21: Gtest { suite: "AddParam", name: Some("Positive"), kind: TestP }    | TEST_P(AddParam, Positive) { EXPECT_GT(GetParam(), 0); }
+ 24: Gtest { suite: "TypedAdd", name: None, kind: TypedTest }    | template <typename T> class TypedAdd : public ::testing::Test {};
+ 26: Gtest { suite: "TypedAdd", name: Some("Zero"), kind: TypedTest }    | TYPED_TEST(TypedAdd, Zero) {}
+ 29: Gtest { suite: "TypedP", name: Some("Works"), kind: TypedTestP }    | TYPED_TEST_P(TypedP, Works) {}
+ 35: Main    | int main(int argc, char** argv) { return 0; }

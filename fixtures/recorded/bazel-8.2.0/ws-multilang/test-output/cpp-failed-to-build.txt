@@ -1,0 +1,59 @@
+[32mComputing main repo mapping:[0m 
+[32mLoading:[0m 
+[32mLoading:[0m 0 packages loaded
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+[32mAnalyzing:[0m 2 targets (0 packages loaded, 0 targets configured)
+
+[32mINFO: [0mAnalyzed 2 targets (0 packages loaded, 4 targets configured).
+[31m[1mERROR: [0m$WORKSPACE/broken/BUILD:20:11: Compiling broken/cpp/broken.cpp failed: (Exit 1): cc_wrapper.sh failed: error executing CppCompile command (from target //broken:cpp) external/rules_cc++cc_configure_extension+local_config_cc/cc_wrapper.sh -U_FORTIFY_SOURCE -fstack-protector -Wall -Wthread-safety -Wself-assign -Wunused-but-set-parameter -Wno-free-nonheap-object ... (remaining 22 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+[1mbroken/cpp/broken.cpp:1:2: [0m[0;1;35mwarning: [0m[1m"deliberate warning for gleisdreieck fixtures" [-W#warnings][0m
+    1 | #warning [0;32m"deliberate warning for gleisdreieck fixtures"[0m
+      | [0;1;32m ^
+[0m[1mbroken/cpp/broken.cpp:5:10: [0m[0;1;31merror: [0m[1muse of undeclared identifier 'undefined_symbol'[0m
+    5 |   [0;34mreturn[0m undefined_symbol + [0;32m1[0m;[0m
+      | [0;1;32m         ^~~~~~~~~~~~~~~~
+[0m1 warning and 1 error generated.
+[31m[1mFAIL: [0m//cpp:failing_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log)
+==================== Test output for //cpp:failing_test:
+Running main() from gmock_main.cc
+[==========] Running 2 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 2 tests from Failing
+[ RUN      ] Failing.Passes
+[       OK ] Failing.Passes (0 ms)
+[ RUN      ] Failing.Fails
+cpp/failing_test.cpp:7: Failure
+Expected equality of these values:
+  multilang::Add(1, 1)
+    Which is: 2
+  3
+deliberate failure
+
+[  FAILED  ] Failing.Fails (0 ms)
+[----------] 2 tests from Failing (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 2 tests from 1 test suite ran. (0 ms total)
+[  PASSED  ] 1 test.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Failing.Fails
+
+ 1 FAILED TEST
+================================================================================
+[32mINFO: [0mFrom Testing //cpp:failing_test:
+[32mINFO: [0mBuild succeeded for only 1 of 2 top-level targets
+[32mINFO: [0mFound 2 test targets...
+Use --verbose_failures to see the command lines of failed build steps.
+[32mINFO: [0mElapsed time: 0.190s, Critical Path: 0.08s
+[32mINFO: [0m8 processes: 1 action cache hit, 6 internal, 2 darwin-sandbox.
+[31m[1mERROR: [0mBuild did NOT complete successfully
+[31m[1mFAILED:[0m 
+//broken:cpp_test                                               [0m[31m[1mFAILED TO BUILD[0m
+//cpp:failing_test                                                       [0m[31m[1mFAILED[0m in 0.1s
+  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/cpp/failing_test/test.log
+
+Executed 1 out of 2 tests: [0m[31m[1m1 fails to build[0m and [0m[31m[1m1 fails locally[0m.
+[32mINFO: [0mBuild Event Protocol files produced successfully.
+[0m

@@ -1,0 +1,9 @@
+TestOutputHeader { label: "//py:calc_test", shard: None, run: None }
+TestOutputFooter
+TestOutputHeader { label: "//cc:calc_test", shard: None, run: None }
+TestOutputFooter
+TestOutputHeader { label: "//go:calc_test", shard: None, run: None }
+TestOutputFooter
+Summary { label: "//cc:calc_test", status: Failed, cached: false, seconds: Some(0.3), failed_of: None }
+Summary { label: "//go:calc_test", status: Failed, cached: false, seconds: Some(0.3), failed_of: None }
+Summary { label: "//py:calc_test", status: Failed, cached: false, seconds: Some(1.0), failed_of: None }

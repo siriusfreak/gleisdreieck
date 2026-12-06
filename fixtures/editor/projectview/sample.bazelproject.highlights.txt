@@ -1,0 +1,52 @@
+1:0-1:51 comment `# Sample project view exercising every WP5 feature.`
+2:0-2:6 keyword `import`
+2:7-2:32 string `tools/shared.bazelproject`
+3:0-3:10 keyword `try_import`
+3:11-3:29 string `.user.bazelproject`
+5:0-5:11 keyword `directories`
+5:11-5:12 punctuation `:`
+6:2-6:3 string `.`
+7:2-7:3 operator `-`
+7:3-7:12 string `bazel-out`
+8:2-8:9 string `./docs/`
+10:0-10:31 keyword `derive_targets_from_directories`
+10:31-10:32 punctuation `:`
+10:33-10:37 constant `true`
+12:0-12:7 keyword `targets`
+12:7-12:8 punctuation `:`
+13:2-13:11 string `//app/...`
+14:2-14:3 operator `-`
+14:3-14:63 string `//app/experimental/...   # trailing text is part of the item`
+15:2-15:27 string `@rules_kotlin//kotlin:all`
+16:2-16:15 string `//...:invalid`
+18:0-18:11 keyword `build_flags`
+18:11-18:12 punctuation `:`
+19:2-19:14 attribute `--keep_going`
+20:2-20:15 attribute `--define=ij=1`
+21:2-21:12 attribute `--dump_all`
+22:2-22:27 attribute `--definitely_unknown_flag`
+23:2-23:26 comment `# suppress: unknown_flag`
+24:2-24:16 attribute `--also_unknown`
+26:0-26:10 keyword `sync_flags`
+26:10-26:11 punctuation `:`
+26:12-26:28 attribute `--//my:setting=1`
+28:0-28:10 keyword `shard_sync`
+28:10-28:11 punctuation `:`
+28:12-28:17 constant `maybe`
+29:0-29:17 keyword `sharding_approach`
+29:17-29:18 punctuation `:`
+29:19-29:34 constant `Query_And_Shard`
+30:0-30:12 keyword `import_depth`
+30:12-30:13 punctuation `:`
+30:14-30:15 number `2`
+31:0-31:17 keyword `target_shard_size`
+31:17-31:18 punctuation `:`
+31:19-31:23 number `1000`
+33:0-33:18 keyword `python_debug_flags`
+33:18-33:19 punctuation `:`
+34:2-34:22 attribute `--run_under=valgrind`
+36:0-36:31 comment `# suppress: unsupported_section`
+37:0-37:14 keyword `workspace_type`
+37:14-37:15 punctuation `:`
+38:0-38:19 keyword `java_language_level`
+38:19-38:20 punctuation `:`

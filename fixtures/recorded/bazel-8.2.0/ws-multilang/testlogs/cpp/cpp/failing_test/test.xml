@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="1" disabled="0" errors="0" time="0." timestamp="2026-12-06T12:24:44.000" name="AllTests">
+  <testsuite name="Failing" tests="2" failures="1" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-12-06T12:24:44.000">
+    <testcase name="Passes" file="cpp/failing_test.cpp" line="5" status="run" result="completed" time="0." timestamp="2026-12-06T12:24:44.000" classname="Failing" />
+    <testcase name="Fails" file="cpp/failing_test.cpp" line="7" status="run" result="completed" time="0." timestamp="2026-12-06T12:24:44.000" classname="Failing">
+      <failure message="cpp/failing_test.cpp:7&#x0A;Expected equality of these values:&#x0A;  multilang::Add(1, 1)&#x0A;    Which is: 2&#x0A;  3&#x0A;deliberate failure&#x0A;" type=""><![CDATA[cpp/failing_test.cpp:7
+Expected equality of these values:
+  multilang::Add(1, 1)
+    Which is: 2
+  3
+deliberate failure
+]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>

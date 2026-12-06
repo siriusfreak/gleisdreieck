@@ -1,0 +1,5 @@
+S //cpp:failing_test — FAILED: FAILED in 0.1s @/ws/cpp/BUILD.bazel:0   [T://cpp:failing_test]
+  S Failing — -   [S://cpp:failing_test:Failing]
+    C Passes — PASSED 0ms   [C://cpp:failing_test:Failing:Passes]
+    C Fails — FAILED: cpp/failing_test.cpp:7: Failure (+1 output)   [C://cpp:failing_test:Failing:Fails]
+S //broken:cpp_test — FAILED: FAILED TO BUILD @/ws/broken/BUILD.bazel:0   [T://broken:cpp_test]

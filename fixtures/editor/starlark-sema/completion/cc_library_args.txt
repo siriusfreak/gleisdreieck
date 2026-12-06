@@ -1,0 +1,38 @@
+deps | insert="deps = [$0]," (snippet) | Property | detail== [] | sort=0_000_deps
+srcs | insert="srcs = [$0]," (snippet) | Property | detail== [] | sort=0_001_srcs
+data | insert="data = [$0]," (snippet) | Property | detail== [] | sort=0_002_data
+hdrs | insert="hdrs = [$0]," (snippet) | Property | detail== [] | sort=0_003_hdrs
+additional_compiler_inputs | insert="additional_compiler_inputs = [$0]," (snippet) | Property | detail== [] | sort=0_004_additional_compiler_inputs
+additional_linker_inputs | insert="additional_linker_inputs = [$0]," (snippet) | Property | detail== [] | sort=0_005_additional_linker_inputs
+alwayslink | insert="alwayslink = $0," (snippet) | Property | detail== False | sort=0_006_alwayslink
+aspect_hints | insert="aspect_hints = $0," (snippet) | Property | sort=0_007_aspect_hints
+compatible_with | insert="compatible_with = $0," (snippet) | Property | sort=0_008_compatible_with
+conlyopts | insert="conlyopts = [$0]," (snippet) | Property | detail== [] | sort=0_009_conlyopts
+copts | insert="copts = [$0]," (snippet) | Property | detail== [] | sort=0_010_copts
+cxxopts | insert="cxxopts = [$0]," (snippet) | Property | detail== [] | sort=0_011_cxxopts
+defines | insert="defines = [$0]," (snippet) | Property | detail== [] | sort=0_012_defines
+deprecation | insert="deprecation = $0," (snippet) | Property | sort=0_013_deprecation
+exec_compatible_with | insert="exec_compatible_with = $0," (snippet) | Property | sort=0_014_exec_compatible_with
+exec_group_compatible_with | insert="exec_group_compatible_with = $0," (snippet) | Property | sort=0_015_exec_group_compatible_with
+exec_properties | insert="exec_properties = $0," (snippet) | Property | sort=0_016_exec_properties
+features | insert="features = $0," (snippet) | Property | sort=0_017_features
+hdrs_check | insert="hdrs_check = \"$0\"," (snippet) | Property | detail== "" | sort=0_018_hdrs_check
+implementation_deps | insert="implementation_deps = [$0]," (snippet) | Property | detail== [] | sort=0_019_implementation_deps
+include_prefix | insert="include_prefix = \"$0\"," (snippet) | Property | detail== "" | sort=0_020_include_prefix
+includes | insert="includes = [$0]," (snippet) | Property | detail== [] | sort=0_021_includes
+licenses | insert="licenses = $0," (snippet) | Property | sort=0_022_licenses
+linkopts | insert="linkopts = [$0]," (snippet) | Property | detail== [] | sort=0_023_linkopts
+linkstamp | insert="linkstamp = $0," (snippet) | Property | detail== None | sort=0_024_linkstamp
+linkstatic | insert="linkstatic = $0," (snippet) | Property | detail== False | sort=0_025_linkstatic
+local_defines | insert="local_defines = [$0]," (snippet) | Property | detail== [] | sort=0_026_local_defines
+module_interfaces | insert="module_interfaces = [$0]," (snippet) | Property | detail== [] | sort=0_027_module_interfaces
+package_metadata | insert="package_metadata = $0," (snippet) | Property | sort=0_028_package_metadata
+restricted_to | insert="restricted_to = $0," (snippet) | Property | sort=0_029_restricted_to
+strip_include_prefix | insert="strip_include_prefix = \"$0\"," (snippet) | Property | detail== "" | sort=0_030_strip_include_prefix
+tags | insert="tags = $0," (snippet) | Property | sort=0_031_tags
+target_compatible_with | insert="target_compatible_with = $0," (snippet) | Property | sort=0_032_target_compatible_with
+testonly | insert="testonly = $0," (snippet) | Property | sort=0_033_testonly
+textual_hdrs | insert="textual_hdrs = [$0]," (snippet) | Property | detail== [] | sort=0_034_textual_hdrs
+toolchains | insert="toolchains = $0," (snippet) | Property | sort=0_035_toolchains
+visibility | insert="visibility = $0," (snippet) | Property | sort=0_036_visibility
+win_def_file | insert="win_def_file = $0," (snippet) | Property | detail== None | sort=0_037_win_def_file

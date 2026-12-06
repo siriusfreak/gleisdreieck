@@ -1,0 +1,54 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: 4 targets (0 packages loaded, 0 targets configured)
+Analyzing: 4 targets (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed 4 targets (0 packages loaded, 8 targets configured).
+ERROR: $WORKSPACE/broken/BUILD:27:11: GoCompilePkg broken/go.a failed: (Exit 1): builder failed: error executing GoCompilePkg command (from target //broken:go) bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_go++go_sdk+main___download_0/builder_reset/builder compilepkg -sdk external/rules_go++go_sdk+main___download_0 -goroot ... (remaining 25 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+broken/go/broken.go:4:17: cannot use 42 (untyped int constant) as string value in variable declaration
+broken/go/broken.go:5:18: undefined: missing
+compilepkg: error running subcommand external/rules_go++go_sdk+main___download_0/pkg/tool/darwin_arm64/compile: exit status 2
+ERROR: $WORKSPACE/broken/BUILD:20:11: Compiling broken/cpp/broken.cpp failed: (Exit 1): cc_wrapper.sh failed: error executing CppCompile command (from target //broken:cpp) external/rules_cc++cc_configure_extension+local_config_cc/cc_wrapper.sh -U_FORTIFY_SOURCE -fstack-protector -Wall -Wthread-safety -Wself-assign -Wunused-but-set-parameter -Wno-free-nonheap-object ... (remaining 22 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+broken/cpp/broken.cpp:1:2: warning: "deliberate warning for gleisdreieck fixtures" [-W#warnings]
+    1 | #warning "deliberate warning for gleisdreieck fixtures"
+      |  ^
+broken/cpp/broken.cpp:5:10: error: use of undeclared identifier 'undefined_symbol'
+    5 |   return undefined_symbol + 1;
+      |          ^~~~~~~~~~~~~~~~
+1 warning and 1 error generated.
+ERROR: $WORKSPACE/broken/BUILD:8:13: Building broken/libjava.jar (1 source file) failed: (Exit 1): java failed: error executing Javac command (from target //broken:java) external/rules_java++toolchains+remotejdk21_macos_aarch64/bin/java '--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED' '--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED' ... (remaining 19 arguments skipped)
+broken/java/Broken.java:5: error: incompatible types: int cannot be converted to String
+    String s = 42;
+               ^
+broken/java/Broken.java:6: error: cannot find symbol
+    return s.length() + missing();
+                        ^
+  symbol:   method missing()
+  location: class Broken
+ERROR: $WORKSPACE/broken/BUILD:14:15: KotlinCompile //broken:kotlin { kt: 1, java: 0, srcjars: 0 } for darwin_arm64 failed: (Exit 1): build failed: error executing KotlinCompile command (from target //broken:kotlin) bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_kotlin+/src/main/kotlin/build ... (remaining 2 arguments skipped)
+broken/kotlin/Broken.kt:4:21: error: initializer type mismatch: expected 'kotlin.String', actual 'kotlin.Int'.
+    val s: String = 42
+                    ^^
+broken/kotlin/Broken.kt:5:23: error: unresolved reference 'missing'.
+    return s.length + missing()
+                      ^^^^^^^
+Dec 06, 2026 1:24:39 PM worker request 0
+SEVERE: Compilation failure: compile phase failed:
+broken/kotlin/Broken.kt:4:21: error: initializer type mismatch: expected 'kotlin.String', actual 'kotlin.Int'.
+    val s: String = 42
+                    ^^
+broken/kotlin/Broken.kt:5:23: error: unresolved reference 'missing'.
+    return s.length + missing()
+                      ^^^^^^^
+INFO: Found 4 targets...
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 0.375s, Critical Path: 0.19s
+INFO: 6 processes: 6 internal.
+ERROR: Build did NOT complete successfully
+FAILED: 
+INFO: Build Event Protocol files produced successfully.

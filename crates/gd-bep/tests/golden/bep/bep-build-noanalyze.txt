@@ -1,0 +1,35 @@
+Started build 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 3 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=67
+Other workspace
+Progress out=0 err=0
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Progress out=0 err=63
+Configuration 0de042f7 darwin_arm64-fastbuild tool=false
+TargetConfigured //lib:upper Some("genrule") []
+Other workspaceStatus
+Progress out=0 err=64
+NamedSet 0 files=["lib/upper.txt"] sets=[]
+TargetCompleted //lib:upper aspect=None success=true groups=[("default", ["0"], false)]
+Progress out=0 err=378
+Aborted Some("//nope:missing") ANALYSIS_FAILURE "no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package."
+Aborted Some("//broken:missing_dep") ANALYSIS_FAILURE ""
+Progress out=0 err=0
+Other convenienceSymlinksIdentified
+Finished 1 PARSING_FAILURE
+Progress out=0 err=275
+Aborted Some("//tools:stamp") INCOMPLETE ""
+Other buildToolLogs
+Other buildMetrics
+--- model
+exit: Some((1, "PARSING_FAILURE"))
+roots: ["//lib:upper"]
+intellij-info: []
+default: ["/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/lib/upper.txt"]
+note: (Some("//nope:missing"), "ANALYSIS_FAILURE: //nope:missing\nno such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.\n - nope")

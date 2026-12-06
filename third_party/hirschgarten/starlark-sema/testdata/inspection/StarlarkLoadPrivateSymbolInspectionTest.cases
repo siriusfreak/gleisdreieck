@@ -1,0 +1,22 @@
+#@@ case string load value with private symbol in BUILD file should be highlighted
+#@@ main BUILD
+load("foo", <error descr="Private symbols cannot be loaded.">"_bar"</error>)
+#@@ case named load value with private symbol in BUILD file should be highlighted
+#@@ main BUILD
+load("foo", <error descr="Private symbols cannot be loaded.">new_name="_bar"</error>)
+#@@ case string load value with private symbol in WORKSPACE file should be highlighted
+#@@ main WORKSPACE
+load("foo", <error descr="Private symbols cannot be loaded.">"_bar"</error>)
+#@@ case named load value with private symbol in WORKSPACE file should be highlighted
+#@@ main WORKSPACE
+load("foo", <error descr="Private symbols cannot be loaded.">new_name="_bar"</error>)
+#@@ case string load value with private symbol in bzl file should be highlighted
+#@@ main file.bzl
+load("foo", <error descr="Private symbols cannot be loaded.">"_bar"</error>)
+#@@ case named load value with private symbol in bzl file should be highlighted
+#@@ main file.bzl
+load("foo", <error descr="Private symbols cannot be loaded.">new_name="_bar"</error>)
+#@@ case filename load value with name started with underscore should not be highlighted
+#@@ main BUILD
+load("_foo", "bar")
+#@@ end

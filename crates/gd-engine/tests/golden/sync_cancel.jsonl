@@ -1,0 +1,33 @@
+{"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Sync"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] created the project view .bazelbsp/.bazelproject\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: reading bazel info","tooltip":"Sync\n$ bazel info release execution_root output_base workspace bazel-bin bazel-testlogs output_path starlark-semantics"}}
+{"Output":{"channel":"Bazel","text":"Starting local Bazel server (8.2.0) and connecting to it...\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] info source: output base ($OUTPUT_BASE)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel build --tool_tag=gleisdreieck:<V> --nobuild --curses=no --color=no --noprogress_in_terminal_title --build_event_json_file=$DATA/bep-probe-<h>.json --build_event_json_file_upload_mode=wait_for_upload_complete\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: checking options","tooltip":"Sync\n$ bazel build --tool_tag=gleisdreieck:<V> --nobuild --curses=no --color=no --noprogress_in_terminal_title --build_event_json_file=$DATA/bep-probe-<h>.json --build_event_json_file_upload_mode=wait_for_upload_complete"}}
+{"Output":{"channel":"Bazel","text":"Computing main repo mapping: \nWARNING: Usage: bazel build <options> <targets>.\nInvoke `bazel help build` for full description of usage and options.\nYour request is correct, but requested an empty set of targets. Nothing will be built.\nLoading: \nLoading: 0 packages loaded\nAnalyzing: 0 targets (0 packages loaded, 0 targets configured)\nINFO: Analyzed 0 targets (0 packages loaded, 0 targets configured).\nINFO: Found 0 targets...\nINFO: Elapsed time: 0.181s, Critical Path: 0.00s\nINFO: 0 processes.\nINFO: Build completed successfully, 0 total actions\n\nINFO: Build Event Protocol files produced successfully.\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] effective options: build_tag_filters=(unset), remote_download_outputs=(unset)\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: querying targets","tooltip":"Sync\n$ bazel query --query_file=$DATA/query-<h>.txt --output=streamed_jsonproto --keep_going --consistent_labels --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name --proto:default_values=false --noproto:rule_inputs_and_outputs"}}
+{"Output":{"channel":"Bazel","text":"Loading: 0 packages loaded\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync: 16 targets\n"}}
+{"IndexChanged":{"root":"$WORKSPACE"}}
+{"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod dump_repo_mapping ''\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync\n$ bazel mod dump_repo_mapping ''"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod graph --output=json\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync\n$ bazel mod graph --output=json"}}
+{"Output":{"channel":"Bazel","text":" no actions running\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] aspect: 43 of 43 files written; rule sets: [JAVA, PYTHON]\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-<h>-0.json --build_event_json_file_upload_mode=wait_for_upload_complete --target_pattern_file=$DATA/targets-<h>.txt\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: syncing","tooltip":"Sync\n$ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-<h>-0.json …"}}
+{"Output":{"channel":"Bazel","text":"Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 16 targets (4 packages loaded, 0 targets configured)\nAnalyzing: 16 targets (4 packages loaded, 0 targets configured)\n\nINFO: Analyzed 16 targets (11 packages loaded, 42 targets configured).\nINFO: Found 16 targets...\nINFO: Elapsed time: 0.233s, Critical Path: 0.01s\nINFO: 9 processes: 9 internal.\nINFO: Build completed successfully, 9 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] killed (cancelled) after <T>\n"}}
+{"Status":{"root":"$WORKSPACE","text":"Bazel: cancelled","tooltip":"Cancelled \"Sync\". The Bazel server may still finish the cancelled command before it runs the next one."}}
+{"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"Sync","ok":false}}

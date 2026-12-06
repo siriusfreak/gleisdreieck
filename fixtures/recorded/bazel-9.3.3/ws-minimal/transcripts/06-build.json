@@ -1,0 +1,88 @@
+{
+  "argv": [
+    "build",
+    "--tool_tag=gleisdreieck:0.1.0",
+    "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+    "--output_groups=intellij-info",
+    "--keep_going",
+    "--norun_validations",
+    "--skip_incompatible_explicit_targets",
+    "--build_tag_filters=-no-ide",
+    "--curses=no",
+    "--color=no",
+    "--noprogress_in_terminal_title",
+    "--remote_download_regex=.*\\.intellij-info\\.txt$",
+    "--build_event_json_file=$DATA/bep-sync.json",
+    "--build_event_json_file_upload_mode=wait_for_upload_complete",
+    "--target_pattern_file=$DATA/targets.txt"
+  ],
+  "argv_prefix": [
+    "build",
+    "--tool_tag="
+  ],
+  "chunks": [
+    {
+      "after_ms": 160,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 16 targets (4 packages loaded, 0 targets configured)\nAnalyzing: 16 targets (4 packages loaded, 2 targets configured)\n\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 1199,
+      "stderr": "Analyzing: 16 targets (59 packages loaded, 24 targets configured, 19 aspect applications)\n[6 / 6] no actions running\nINFO: Analyzed 16 targets (80 packages loaded, 853 targets configured, 32 aspect applications).\nINFO: Found 16 targets...\nINFO: Elapsed time: 1.324s, Critical Path: 0.04s\nINFO: 11 processes: 11 internal.\nINFO: Build completed successfully, 11 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 2,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 1361,
+  "exit": 0,
+  "writes": [
+    {
+      "from_arg": "--build_event_json_file",
+      "file": "bep-sync.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/lib/1472919133.words.intellij-info.txt",
+      "file": "infos/1472919133.words.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/lib/2039501878.upper.intellij-info.txt",
+      "file": "infos/2039501878.upper.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tests/1337525955.sharded_test.intellij-info.txt",
+      "file": "infos/1337525955.sharded_test.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tests/21424591.pass_test.intellij-info.txt",
+      "file": "infos/21424591.pass_test.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tests/905170888.flaky_test.intellij-info.txt",
+      "file": "infos/905170888.flaky_test.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tools/1411219161.stamp.intellij-info.txt",
+      "file": "infos/1411219161.stamp.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tools/533137863.hello.intellij-info.txt",
+      "file": "infos/533137863.hello.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec/bin/external/bazel_tools/tools/test/381937554.collect_coverage.intellij-info.txt",
+      "file": "infos/381937554.collect_coverage.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec/bin/external/rules_shell+/shell/runfiles/1455216717.runfiles_impl.intellij-info.txt",
+      "file": "infos/1455216717.runfiles_impl.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec/bin/tools/1612292405.stamp.intellij-info.txt",
+      "file": "infos/1612292405.stamp.json"
+    }
+  ]
+}

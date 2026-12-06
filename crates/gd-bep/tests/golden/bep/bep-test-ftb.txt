@@ -1,0 +1,44 @@
+Started test 8.2.0
+Other buildMetadata
+Other unstructuredCommandLine
+OptionsParsed 5 options
+Other structuredCommandLine
+Other structuredCommandLine
+Other structuredCommandLine
+Other pattern
+Progress out=0 err=67
+Other workspace
+Progress out=0 err=0
+Configuration e5d0b452 darwin_arm64-fastbuild tool=false
+Other workspaceStatus
+Progress out=0 err=515
+Aborted Some("//nope:missing") ANALYSIS_FAILURE "no such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package."
+TargetConfigured //tests:pass_test Some("script_test") []
+TargetConfigured //broken:needs_broken_test Some("script_test") []
+Progress out=0 err=68
+NamedSet 0 files=["tests/pass_test.sh"] sets=[]
+TargetCompleted //tests:pass_test aspect=None success=true groups=[("default", ["0"], false)]
+Progress out=0 err=0
+Configuration 0de042f7 darwin_arm64-fastbuild tool=false
+Progress out=0 err=0
+ActionCompleted Some("//broken:compile_err") Some("bazel-out/darwin_arm64-fastbuild/bin/broken/compile_err.o") success=false exit=Some(1) stderr=Some("stderr") Some("Genrule")
+Progress out=0 err=448
+NamedSet 1 files=["broken/needs_broken_test.sh"] sets=[]
+TargetCompleted //broken:needs_broken_test aspect=None success=false groups=[("default", ["1"], false)]
+TestResult //tests:pass_test run=1 shard=1 attempt=1 Passed cached=false outputs=["test.log", "test.xml"]
+TestSummary //tests:pass_test Passed runs=1 failed=0 passed=1
+Aborted Some("//broken:analysis_broken_test") ANALYSIS_FAILURE ""
+Progress out=0 err=208
+Other convenienceSymlinksIdentified
+Finished 1 BUILD_FAILURE
+Other buildToolLogs
+Progress out=232 err=241
+Other buildMetrics
+--- model
+exit: Some((1, "BUILD_FAILURE"))
+roots: ["//broken:needs_broken_test", "//tests:pass_test"]
+intellij-info: []
+default: ["/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/tests/pass_test.sh", "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/broken/needs_broken_test.sh"]
+test.xml: ("//tests:pass_test", 1, 1, 1, "/OB/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.xml")
+note: (Some("//nope:missing"), "ANALYSIS_FAILURE: //nope:missing\nno such package 'nope': BUILD file not found in any of the following directories. Add a BUILD file to a directory to mark it as a package.\n - nope")
+note: (Some("//broken:compile_err"), "//broken:compile_err: action failure for bazel-out/darwin_arm64-fastbuild/bin/broken/compile_err.o")

@@ -1,0 +1,4 @@
+Some(BazelVersionFile { fork: Some("JetBrains"), spec: Semver(BazelVersion { major: 8, minor: 2, patch: 1, pre: Some("jb_20250522_59") }), range: TextRange { start: 0, end: 30 } })
+1:0-1:9 namespace `JetBrains`
+1:9-1:10 punctuation `/`
+1:10-1:30 number `8.2.1-jb_20250522_59`

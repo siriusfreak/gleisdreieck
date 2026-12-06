@@ -1,8 +1,151 @@
-//! `xtask gen-pv-docs` (WP5): generates `crates/gd-projectview/src/docs.rs` from `BazelProjectViewBundle.properties`.
-//! WP0: placeholder; the owning package replaces the body.
+//! `xtask gen-pv-docs` (WP5, docs/DESIGN.md §2.4.6): generates `crates/gd-projectview/src/docs.rs` (one Markdown
+//! constant per project-view section) from the `bazel.language.projectview.docs.*` keys of hirschgarten's
+//! `BazelProjectViewBundle.properties` (committed copy: `third_party/hirschgarten/projectview/docs/`).
+//!
+//! Usage: `cargo run -p xtask -- gen-pv-docs [--input <properties>] [--check]`
+//!
+//! The bundle values are HTML fragments; they are converted to Markdown (`<code>` → backticks, `<b>` → `**`,
+//! `<br/>` → line breaks, `<a href>` → links). Output is deterministic.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-pub fn run(_root: &Path, _args: &[String]) -> Result<(), String> {
-    Err("not implemented yet (WP5)".to_string())
+/// The committed copy of the bundle, repository-relative.
+pub const INPUT: &str = "third_party/hirschgarten/projectview/docs/BazelProjectViewBundle.properties";
+/// Output, repository-relative.
+pub const OUTPUT: &str = "crates/gd-projectview/src/docs.rs";
+const PREFIX: &str = "bazel.language.projectview.docs.";
+
+pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
+    let mut input = root.join(INPUT);
+    let mut check = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--input" => input = PathBuf::from(it.next().ok_or("--input needs a path")?),
+            "--check" => check = true,
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    let text = fs::read_to_string(&input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let out = generate(&text);
+    let path = root.join(OUTPUT);
+    if check {
+        if fs::read_to_string(&path).ok().as_deref() != Some(out.as_str()) {
+            return Err(format!("{OUTPUT} is out of date (run `cargo run -p xtask -- gen-pv-docs`)"));
+        }
+    } else {
+        fs::write(&path, &out).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    println!("gen-pv-docs: {} section docs -> {OUTPUT}", docs(&text).len());
+    Ok(())
+}
+
+/// `.properties` entries (`key=value`, `#`/`!` comments, `\` escapes and line continuations).
+pub fn properties(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let l = line.trim_start();
+        if l.is_empty() || l.starts_with('#') || l.starts_with('!') {
+            continue;
+        }
+        let mut logical = l.to_string();
+        while logical.ends_with('\\') && !logical.ends_with("\\\\") {
+            logical.pop();
+            match lines.next() {
+                Some(n) => logical.push_str(n.trim_start()),
+                None => break,
+            }
+        }
+        let Some(sep) = logical.find(['=', ':']) else { continue };
+        let key = logical[..sep].trim().to_string();
+        let raw = logical[sep + 1..].trim_start();
+        let mut value = String::new();
+        let mut chars = raw.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('n') => value.push('\n'),
+                    Some('t') => value.push('\t'),
+                    Some(o) => value.push(o),
+                    None => {}
+                }
+            } else {
+                value.push(c);
+            }
+        }
+        out.push((key, value));
+    }
+    out
+}
+
+/// HTML fragment → Markdown.
+pub fn html_to_markdown(html: &str) -> String {
+    let mut s = html.replace("<br/><br/>", "\n\n").replace("<br/>", "  \n");
+    s = s.replace("<code>", "`").replace("</code>", "`");
+    s = s.replace("<b>", "**").replace("</b>", "**");
+    // <a href="url">text</a> → [text](url)
+    while let Some(start) = s.find("<a href=\"") {
+        let url_start = start + "<a href=\"".len();
+        let Some(url_len) = s[url_start..].find('"') else { break };
+        let url = s[url_start..url_start + url_len].to_string();
+        let Some(gt) = s[url_start..].find('>') else { break };
+        let text_start = url_start + gt + 1;
+        let Some(end) = s[text_start..].find("</a>") else { break };
+        let text = s[text_start..text_start + end].to_string();
+        s.replace_range(start..text_start + end + "</a>".len(), &format!("[{text}]({url})"));
+    }
+    s
+}
+
+/// `(section name, markdown)` in bundle order.
+pub fn docs(text: &str) -> Vec<(String, String)> {
+    properties(text)
+        .into_iter()
+        .filter_map(|(k, v)| k.strip_prefix(PREFIX).map(|n| (n.to_string(), html_to_markdown(&v))))
+        .collect()
+}
+
+/// The generated Rust source.
+pub fn generate(text: &str) -> String {
+    let mut s = String::from(
+        "// @generated by `cargo run -p xtask -- gen-pv-docs` from\n\
+         // third_party/hirschgarten/projectview/docs/BazelProjectViewBundle.properties — do not edit.\n\
+         //! Project-view section documentation (hirschgarten `bazel.language.projectview.docs.*`, HTML → Markdown).\n\n",
+    );
+    for (name, md) in docs(text) {
+        s.push_str(&format!("/// Docs of `{name}:`.\npub(crate) const {}: &str = {md:?};\n\n", name.to_uppercase()));
+    }
+    while s.ends_with("\n\n") {
+        s.pop();
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_html() {
+        assert_eq!(
+            html_to_markdown("<b>DEPRECATED: <code>x</code></b><br/><br/>See <a href=\"https://a\">here</a>.<br/>y"),
+            "**DEPRECATED: `x`**\n\nSee [here](https://a).  \ny"
+        );
+    }
+
+    #[test]
+    fn reads_properties() {
+        let p = properties("# c\na=b\\:c\nbazel.language.projectview.docs.x=one \\\n  two\n");
+        assert_eq!(p, vec![("a".into(), "b:c".into()), ("bazel.language.projectview.docs.x".into(), "one two".into())]);
+    }
+
+    #[test]
+    fn committed_output_is_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_path_buf();
+        let text = fs::read_to_string(root.join(INPUT)).unwrap();
+        assert!(docs(&text).len() >= 24);
+        assert_eq!(generate(&text), fs::read_to_string(root.join(OUTPUT)).unwrap());
+    }
 }

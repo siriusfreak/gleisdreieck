@@ -1,0 +1,14 @@
+<testsuites>
+	<testsuite errors="0" failures="2" skipped="0" tests="3" time="0.000" name="example.com/multilang/go/lib.TestFailing" timestamp="2026-12-06T12:24:43.473Z">
+		<testcase classname="lib" name="TestFailing" time="0.000">
+			<failure message="Failed" type="">=== RUN   TestFailing&#xA;--- FAIL: TestFailing (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="lib" name="TestFailing/big_one" time="0.000">
+			<failure message="Failed" type="">=== RUN   TestFailing/big_one&#xA;    failing_test.go:9: deliberate failure&#xA;--- FAIL: TestFailing/big_one (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="lib" name="TestFailing/small" time="0.000"></testcase>
+	</testsuite>
+	<testsuite errors="0" failures="0" skipped="0" tests="1" time="0.000" name="example.com/multilang/go/lib.TestPassing" timestamp="2026-12-06T12:24:43.474Z">
+		<testcase classname="lib" name="TestPassing" time="0.000"></testcase>
+	</testsuite>
+</testsuites>
