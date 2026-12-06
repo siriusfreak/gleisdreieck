@@ -1,6 +1,6 @@
 # OpenIDEA plugin patterns (research notes for the Bazel port)
 
-Source studied: `/Users/sirius/repos/gleisdreieck/_ref/openidea` at commit `6b0490cc` (2026-12-06), workspace
+Source studied: `<repo>/_ref/openidea` at commit `6b0490cc` (2026-12-06), workspace
 version `0.1.57` (`Cargo.toml:8`). Paths below are relative to that checkout unless absolute.
 Paths cited as `README.md:N` mean `plugins/README.md` line N (the canonical 4,524-line plugin guide).
 

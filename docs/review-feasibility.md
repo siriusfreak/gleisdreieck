@@ -3,7 +3,7 @@
 Reviewer lens: every API, manifest, budget and sandbox claim in `docs/DESIGN.md`, checked against the real host and SDK
 source (`_ref/openidea/crates/**`, `_ref/openidea/src/**`, `vendor/openidea-plugin/**`, which is byte-identical to the
 `_ref` SDK), plus the wasm32-wasip2 constraints on the logic crates.
-Paths: `OI/` = `/Users/sirius/repos/gleisdreieck/_ref/openidea/`, `SDK/` = `/Users/sirius/repos/gleisdreieck/vendor/openidea-plugin/`.
+Paths: `OI/` = `<repo>/_ref/openidea/`, `SDK/` = `<repo>/vendor/openidea-plugin/`.
 
 ## Checked and fine (no action needed)
 

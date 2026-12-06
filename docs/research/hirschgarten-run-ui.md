@@ -1,6 +1,6 @@
 # hirschgarten: run / test / debug / UI features (research notes)
 
-Source studied: `/Users/sirius/repos/gleisdreieck/_ref/hirschgarten` (HEAD `4ca16fd5`, 2026-12-05).
+Source studied: `<repo>/_ref/hirschgarten` (HEAD `4ca16fd5`, 2026-12-05).
 All paths below are relative to that root unless absolute. Abbreviations:
 
 - `core/` = `intellij.bazel.core/src/org/jetbrains/bazel/`
@@ -764,7 +764,7 @@ java.profiler, sh (shell injection into `genrule(cmd=...)`).
 
 ## 14. Porting notes for OpenIDEA (pointers, not exhaustive)
 
-Relevant WIT in `/Users/sirius/repos/gleisdreieck/_ref/openidea/wit/`:
+Relevant WIT in `<repo>/_ref/openidea/wit/`:
 - Run configs: `run.wit` `interface execution-configurations` (`record execution-configuration {id,name,program,args,cwd,test,framework,env,debugger,output-mode}`; `debugger` variant `launch(lang)` / `attach-child`), `interface run` (`start`, `start-with-options` with `output-mode::pty`, `stop`, `upsert-configuration(run-config-draft)` for saved configs of `[[contributes.runConfigTypes]]` with free-form `params`), `interface run-configuration-completion` / `run-target-validation` in `exports.wit`.
   -> A Bazel config = program `<bazel>` + argv from section 0; `params` can store targets/testFilter/bazelFlags/runWithBazel.
 - Test tree: `run.wit` `interface test-results` (`parse(config, chunk) -> list<test-event>` and `select-tests(config, tests) -> option<list<string>>`).

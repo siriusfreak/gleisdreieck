@@ -1,7 +1,7 @@
 # Verification: getting a Bazel project model into OpenIDEA's language support
 
 Checked against `_ref/openidea` at commit `6b0490cc` (API 1.21, `wit/workspace.wit:1` = `openidea:plugin@1.21.0`).
-Paths below are relative to `/Users/sirius/repos/gleisdreieck/_ref/openidea/` unless stated otherwise.
+Paths below are relative to `<repo>/_ref/openidea/` unless stated otherwise.
 Tags:
 - **CONFIRMED**: read in OpenIDEA source.
 - **SERVER BEHAVIOUR**: depends on the third-party language server (jdtls, pyright, gopls, clangd, Metals), not on OpenIDEA code. It is well known, but not verified here.

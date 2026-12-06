@@ -916,13 +916,23 @@ mod tests {
         }
         assert_eq!(total, 3 << 20);
         io.release(id);
-        // Tail mode: wait for the whole output before polling → only the last 1 MiB is kept.
-        let id = sh(&mut io, &root, "head -c 3145728 /dev/zero | tr '\\0' y", None).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(800));
+        // Tail mode: the writer finishes before the first poll (marker file) → only the last 1 MiB is kept (plus what
+        // the reader thread had not consumed from the pipe yet).
+        let marker = root.join("written");
+        let script = format!("head -c 3145728 /dev/zero | tr '\\0' y; touch '{}'; sleep 1", marker.display());
+        let id = sh(&mut io, &root, &script, None).unwrap();
+        for _ in 0..1000 {
+            if marker.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
         let (o, _, x) = drain(&mut io, id);
-        assert_eq!((o.len(), x), (TAIL_BYTES, Exit::Code(0)));
+        assert_eq!(x, Exit::Code(0));
+        assert!(o.len() >= TAIL_BYTES && o.len() <= TAIL_BYTES + (64 << 10), "{}", o.len());
         io.release(id);
-        assert_eq!(io.dropped_bytes(), 2 << 20);
+        assert_eq!(io.dropped_bytes() + o.len() as u64, 3 << 20);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -2,7 +2,7 @@
 
 Research notes for a slimmed-down Rust/WASM reimplementation in OpenIDEA.
 
-* Source studied: `/Users/sirius/repos/gleisdreieck/_ref/hirschgarten`, HEAD `4ca16fd5` (2026-12-05).
+* Source studied: `<repo>/_ref/hirschgarten`, HEAD `4ca16fd5` (2026-12-05).
 * The aspect is **not** in that repo. It lives in a separate Apache-2.0 repo, `JetBrains/intellij-aspect`.
   Hirschgarten pins it in `MODULE.bazel:16-22` (`bazel_dep(name="intellij_aspect_sdk")` + `git_override(commit="7a2dc9bdd3f75f135b1a79695fb8685f2fdb6362")`).
   The same thing appears as the maven jar `org.jetbrains.intellij.deps.bazel:intellij-aspect-sdk:0.0.50` (`aspect-sdk/intellij.libraries.bazel.aspect.sdk.iml`).

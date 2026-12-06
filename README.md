@@ -5,6 +5,10 @@ Bazel for [OpenIDEA](https://github.com/l0ng-ai/openidea): a Rust/WASM port of J
 targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark / `.bazelproject` /
 `.bazelrc` / `.bazelversion` editing. Plugin id `gleisdreieck.bazel`, plugin API 1.21.
 
+> **Status: work in progress (preview).** The plugin targets OpenIDEA plugin API 1.21, i.e. OpenIDEA ≥ 0.1.58
+> (currently the nightly channel). It has not been released to the plugin marketplace yet. Features that need changes
+> in OpenIDEA itself are tracked upstream (DESIGN §1.4).
+
 The design is [`docs/DESIGN.md`](docs/DESIGN.md) (normative); research notes are in [`docs/research/`](docs/research/).
 
 ## Layout

@@ -13,9 +13,9 @@ notes your package lists. Nothing here requires building OpenIDEA.
 
 | # | Decision |
 |---|---|
-| D1 | Target plugin API **1.21**: `engines.openidea = "^1.21"`. SDK = `openidea-plugin` from tag `v0.1.58-nightly.20261205`, **vendored** at `/Users/sirius/repos/gleisdreieck/vendor/openidea-plugin` (byte-identical to the tag; see `vendor/openidea-plugin/VENDORED.md`). Depend on it by path. |
+| D1 | Target plugin API **1.21**: `engines.openidea = "^1.21"`. SDK = `openidea-plugin` from tag `v0.1.58-nightly.20261205`, **vendored** at `<repo>/vendor/openidea-plugin` (byte-identical to the tag; see `vendor/openidea-plugin/VENDORED.md`). Depend on it by path. |
 | D2 | Toolchain Rust **1.100.0** with `wasm32-wasip2` (`rust-toolchain.toml`). Source `scripts/env.sh` before cargo (the `~/.cargo/bin` proxies are broken on this machine). |
-| D3 | Do **not** build OpenIDEA or `ide-host`. Never modify anything under `/Users/sirius/repos/gleisdreieck/_ref`. |
+| D3 | Do **not** build OpenIDEA or `ide-host`. Never modify anything under `<repo>/_ref`. |
 | D4 | Pure logic lives in SDK-free crates that compile natively **and** for `wasm32-wasip2`; one thin cdylib plugin crate glues them to the host. |
 | D5 | Plugin id `gleisdreieck.bazel`; display name "Bazel (gleisdreieck)". |
 | D6 | Starlark support is **our own** lexer/parser/semantics (port of hirschgarten), exposed through `syntax-provider` + editor providers. No `ui-mode` (it would disable provider highlights, verify-starlark-plumbing §2.2). No Starlark language server is declared in MVP. |
@@ -31,7 +31,7 @@ notes your package lists. Nothing here requires building OpenIDEA.
 disagree, the verify files win (they list corrections). Items still unverified are tagged **[U-n]** and collected in
 Appendix B with the work package that must verify them.
 
-### 0.3 Research notes (all in `/Users/sirius/repos/gleisdreieck/docs/research/`)
+### 0.3 Research notes (all in `<repo>/docs/research/`)
 - `verify-process-fs.md` (process/fs/timers/budgets — **authoritative**)
 - `verify-project-model.md` (language-server routes — **authoritative**)
 - `verify-starlark-plumbing.md` (languages, providers, indexer, buildifier, manifest — **authoritative**)
@@ -221,7 +221,7 @@ MVP; **Host Hn** = impossible or unreasonable without host change *Hn* (§1.4), 
 ### 2.1 Tree
 
 ```
-/Users/sirius/repos/gleisdreieck/
+<repo>/
 ├── Cargo.toml                  # workspace (§2.2)
 ├── Cargo.lock                  # committed; CI uses --locked
 ├── rust-toolchain.toml         # existing: 1.100.0 + wasm32-wasip2
@@ -283,7 +283,7 @@ MVP; **Host Hn** = impossible or unreasonable without host change *Hn* (§1.4), 
 ### 2.2 Workspace manifest (normative)
 
 ```toml
-# /Users/sirius/repos/gleisdreieck/Cargo.toml
+# <repo>/Cargo.toml
 [workspace]
 resolver = "3"
 members = ["crates/*", "plugin", "tools/gd-cli", "tools/xtask"]
@@ -2680,7 +2680,7 @@ with `host::log(Warn, …)`. Diagnostics we published are tracked per (root, set
 - Timing assertions are `#[ignore]`d tests named `perf_*`, run by `scripts/perf.sh` (`cargo test --release -- --ignored
   --test-threads=1 perf_`); each asserts 3× its budget and prints the measured value. No timing assertions in plain
   `cargo test`.
-- Source the toolchain first: `source /Users/sirius/repos/gleisdreieck/scripts/env.sh`.
+- Source the toolchain first: `source <repo>/scripts/env.sh`.
 - Sizes: S ≤ 3 engineer-days, M ≤ 2 weeks, L ≤ 4 weeks. Nothing is XL; XL work was split.
 - Crates shared by sub-packages (`gd-sync`: WP8a/8b/8c; `gd-engine`: WP11a/b/c): `lib.rs` (module declarations and
   re-exports, written by WP0) belongs to the integrator; each sub-package owns exactly its module files.

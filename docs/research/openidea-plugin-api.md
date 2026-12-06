@@ -2,7 +2,7 @@
 
 Research notes for porting JetBrains' hirschgarten Bazel plugin to OpenIDEA as a new Rust/WASM plugin.
 Everything below comes from reading the sources under `_ref/openidea` (read-only). Paths are relative to
-`/Users/sirius/repos/gleisdreieck/_ref/openidea` unless stated otherwise.
+`<repo>/_ref/openidea` unless stated otherwise.
 
 Primary sources (all read in full):
 

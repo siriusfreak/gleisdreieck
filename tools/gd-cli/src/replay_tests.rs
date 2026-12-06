@@ -81,8 +81,27 @@ fn replay(stage2: &Path) -> (String, String, FakeIo) {
         effects.extend(t.effects);
         effects.extend(io.run_until_idle(&mut e, FAKE_WORKSPACE, &s, 100_000));
     }
-    let recorded = crate::normalise::durations(&std::fs::read_to_string(stage2.join("effects.jsonl")).unwrap());
-    (recorded, golden_effects(&effects, &fake_normaliser()), io)
+    let recorded = refilter(&crate::normalise::durations(&std::fs::read_to_string(stage2.join("effects.jsonl")).unwrap()));
+    (recorded, refilter(&golden_effects(&effects, &fake_normaliser())), io)
+}
+
+/// Applies the current status filter of [`golden_effects`] to an already written golden file (recordings made with
+/// an older filter stay comparable): progress statuses dropped, consecutive equal status texts collapsed.
+fn refilter(jsonl: &str) -> String {
+    let mut out = String::new();
+    let mut last: Option<String> = None;
+    for line in jsonl.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(text) = v.get("Status").and_then(|s| s.get("text")).and_then(|t| t.as_str()) {
+            if crate::sync::is_progress_status(text) || last.as_deref() == Some(text) {
+                continue;
+            }
+            last = Some(text.to_string());
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 /// Every committed stage-2 directory.

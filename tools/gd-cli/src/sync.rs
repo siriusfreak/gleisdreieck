@@ -33,10 +33,14 @@ pub const USAGE: &str = "gd-cli sync <ws> [--build] [--info-source auto|outputBa
                          [--bazel-bin <path>] [--startup <opt>]… [--grant <cap>]… [--revoke <cap>]… \
                          [--setting key=value]… [--timeout <ms>] [--cancel-after <ms>] [--verbose] [--any-bazel]";
 
-/// Status texts that only report progress of the running command; their number and order depend on timing.
-fn is_progress_status(text: &str, tooltip: &str) -> bool {
-    let _ = tooltip;
-    text.chars().any(|c| c.is_ascii_digit()) || text.contains('…') || text.ends_with("...")
+/// Status texts that only report progress of the running command (console phases, counters); their number and order
+/// depend on timing.
+pub fn is_progress_status(text: &str) -> bool {
+    let phase = matches!(
+        text.strip_prefix("Bazel: "),
+        Some("Loading" | "Analyzing" | "Building" | "Testing") // gd_bep::progress::phase of the console
+    );
+    phase || text.chars().any(|c| c.is_ascii_digit()) || text.contains('…') || text.ends_with("...")
 }
 
 /// The stable e2e form of an effect sequence: engine log lines (`[gleisdreieck] …`) instead of whole `Output` texts
@@ -56,8 +60,8 @@ pub fn golden_effects(effects: &[Effect], n: &Normaliser) -> String {
                     push(&Effect::Output { channel, text: format!("{line}\n") }, &mut out);
                 }
             }
-            Effect::Status { text, tooltip, .. } => {
-                if is_progress_status(text, tooltip) {
+            Effect::Status { text, .. } => {
+                if is_progress_status(text) {
                     continue;
                 }
                 let key = n.apply(text);

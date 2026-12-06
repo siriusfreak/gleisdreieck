@@ -1,4 +1,4 @@
-# /Users/sirius/repos/gleisdreieck/Cargo.toml — workspace manifest (docs/DESIGN.md §2.2, owned by WP0/the integrator)
+# Cargo.toml — workspace manifest (docs/DESIGN.md §2.2, owned by WP0/the integrator)
 [workspace]
 resolver = "3"
 members = ["crates/*", "plugin", "tools/gd-cli", "tools/xtask"]
