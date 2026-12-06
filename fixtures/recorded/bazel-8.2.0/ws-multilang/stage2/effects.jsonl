@@ -32,14 +32,16 @@
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] sync build: 60 info files (Success)\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] target graph: 58 targets, 45 imported\n"}}
-{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod show_repo @@bazel_tools+remote_coverage_tools_extension+remote_coverage_tools @@rules_java++toolchains+remote_java_tools @@rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git @@rules_python++pip+pip_312_iniconfig @@rules_python++pip+pip_312_packaging @@rules_python++pip+pip_312_pluggy @@rules_python++pip+pip_312_pytest\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod show_repo @@bazel_tools+remote_coverage_tools_extension+remote_coverage_tools @@googletest+ @@rules_java++toolchains+remote_java_tools @@rules_jvm_external+ @@rules_jvm_external++maven+maven @@rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git @@rules_python++pip+pip_312_iniconfig @@rules_python++pip+pip_312_packaging @@rules_python++pip+pip_312_pluggy @@rules_python++pip+pip_312_pytest\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync finished: 25 targets","body":"Targets, run configurations and language-server files are up to date.","actions":[{"label":"Apply recommended IDE settings","command":"apply-ide-settings","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Format BUILD and .bzl files with buildifier","body":"Select \"Bazel (gleisdreieck)\" under Settings › Editor › Code Style › Formatter › Plugin Formatters (or apply the recommended IDE settings) to format Starlark files with buildifier.","actions":[]}}
 {"IndexChanged":{"root":"$WORKSPACE"}}
 {"RunConfigsChanged":{"root":"$WORKSPACE"}}
-{"Output":{"channel":"Bazel","text":"[gleisdreieck] language-server files written: .project, .classpath, pyrightconfig.json\n"}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Run Build and Sync to resolve libraries","body":"The sync analysed the targets but did not build their dependencies, so some library jars listed in .classpath do not exist yet and the Java language server cannot resolve their imports. Build and Sync builds them.","actions":[{"label":"Build and Sync","command":"sync-build","arg":null}]}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync finished: 25 targets","body":"Targets, run configurations and language-server files are up to date.","actions":[{"label":"Apply recommended IDE settings","command":"apply-ide-settings","arg":null},{"label":"Add generated files to .gitignore","command":"gitignore-add","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Format BUILD and .bzl files with buildifier","body":"Select \"Bazel (gleisdreieck)\" under Settings › Editor › Code Style › Formatter › Plugin Formatters (or apply the recommended IDE settings) to format Starlark files with buildifier.","actions":[]}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] 12 of 13 checked library jars do not exist yet (the sync did not build them): run Build and Sync\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] language-server files written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, pyrightconfig.json\n"}}
 {"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[{"path":"$WORKSPACE/.bazelproject","diags":[{"path":"$WORKSPACE/.bazelproject","line":9,"column":1,"severity":"Warning","message":"Section 'python_code_generator_rule_names' is not supported and will be ignored","label":null}]}],"replace":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now · Info source: output base ($OUTPUT_BASE)"}}
 {"JobFinished":{"root":"$WORKSPACE","job":2,"kind":"Sync","ok":true}}

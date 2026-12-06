@@ -464,6 +464,9 @@ impl TargetGraph {
     /// (`mapping.local_repos`) nor already described (a `mapping.canonical_to_path` entry — the engine records
     /// non-local results there, as HG's `nonLocalCanonicalRepoNames`), sorted. `bazel_tools` is never asked (HG
     /// ignores its answer; Bazel 9 prints nothing for it). Empty in WORKSPACE mode (HG `RepoMappingDisabled`).
+    ///
+    /// Not used by gd-engine: a root-visible repo has a `canonical_to_path` entry from `--output=json` mapping but may
+    /// still be a local module, so the engine keeps HG's separate non-local set (`gd_engine::sync::repos`).
     pub fn unknown_repos(&self, mapping: &gd_label::RepoMapping) -> Vec<String> {
         if mapping.mode == gd_label::RepoMode::Workspace {
             return Vec::new();

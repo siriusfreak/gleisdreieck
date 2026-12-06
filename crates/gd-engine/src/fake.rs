@@ -224,6 +224,7 @@ pub struct FakeIo {
     write_log: Vec<(String, String)>,
     load_errors: Vec<String>,
     spawn_error: Option<IoError>,
+    fail_storage: bool,
 }
 
 impl Default for FakeIo {
@@ -277,6 +278,7 @@ impl FakeIo {
             write_log: Vec::new(),
             load_errors: Vec::new(),
             spawn_error: None,
+            fail_storage: false,
         }
     }
 
@@ -461,6 +463,16 @@ impl FakeIo {
     /// A data-dir file.
     pub fn data_file(&self, name: &str) -> Option<&str> {
         self.data_files.get(name).map(String::as_str)
+    }
+
+    /// While `on`, every `storage_set` fails (host storage errors).
+    pub fn fail_storage_writes(&mut self, on: bool) {
+        self.fail_storage = on;
+    }
+
+    /// Puts a data-dir file as a child process would write it (Bazel's BEP): no host write limit, not logged.
+    pub fn put_data_file(&mut self, name: &str, text: &str) {
+        self.data_files.insert(name.to_string(), text.to_string());
     }
 
     /// A storage value.
@@ -820,12 +832,22 @@ impl HostIo for FakeIo {
         if name.contains('/') || name.is_empty() {
             return Err(IoError::Invalid(format!("data-dir names are flat: {name}")));
         }
-        Ok(self.data_files.get(name).cloned())
+        match self.data_files.get(name) {
+            // The host's plugin-dir read limit (`sandbox::MAX_READ_BYTES`).
+            Some(t) if t.len() > crate::persist::HOST_DATA_LIMIT => {
+                Err(IoError::Invalid(format!("{name}: file is larger than 16 MiB")))
+            }
+            t => Ok(t.cloned()),
+        }
     }
 
     fn write_data(&mut self, name: &str, text: &str) -> Result<(), IoError> {
         if name.contains('/') || name.is_empty() {
             return Err(IoError::Invalid(format!("data-dir names are flat: {name}")));
+        }
+        // The host's plugin-dir write limit (`sandbox::MAX_WRITE_BYTES`, `fs::Host::write_file`).
+        if text.len() > crate::persist::HOST_DATA_LIMIT {
+            return Err(IoError::Invalid(format!("{name}: more than 16 MiB to write")));
         }
         self.write_log.push(("data".into(), name.to_string()));
         self.data_files.insert(name.to_string(), text.to_string());
@@ -837,6 +859,9 @@ impl HostIo for FakeIo {
     }
 
     fn storage_set(&mut self, key: &str, value: &str) -> Result<(), IoError> {
+        if self.fail_storage {
+            return Err(IoError::Failed(format!("storage write refused: {key}")));
+        }
         self.write_log.push(("storage".into(), key.to_string()));
         self.storage.insert(key.to_string(), value.to_string());
         Ok(())

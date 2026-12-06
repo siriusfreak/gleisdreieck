@@ -711,6 +711,126 @@ fn import_problems_are_reported_once_per_file() {
     assert_eq!(l.problems.len(), 1);
 }
 
+#[test]
+fn repeated_imports_are_bounded() {
+    // a small repeated import still merges twice (hirschgarten parity)
+    let fs = Fs::default()
+        .with("a.bazelproject", "directories:\n  dirA")
+        .with("main.bazelproject", "import a.bazelproject\nimport a.bazelproject");
+    let l = fs.load("main.bazelproject");
+    assert_eq!(l.view.directories, vec![inc("dirA"), inc("dirA")]);
+    assert!(l.problems.is_empty());
+    // v_i imports v_{i+1} twice: 2^depth entries without a bound
+    let depth = 24;
+    let mut fs = Fs::default();
+    for i in 0..depth {
+        let n = i + 1;
+        fs = fs.with(
+            &format!("v{i}.bazelproject"),
+            &format!("directories:\n  d{i}\nimport v{n}.bazelproject\nimport v{n}.bazelproject"),
+        );
+    }
+    fs = fs.with(&format!("v{depth}.bazelproject"), "directories:\n  last");
+    let l = fs.load("v0.bazelproject");
+    assert!(l.view.directories.len() <= model::MAX_EXPANDED, "{}", l.view.directories.len());
+    assert_eq!(l.view.directories[..3], [inc("d0"), inc("d1"), inc("d2")]);
+    assert_eq!(l.files.len(), depth + 1);
+    let budget: Vec<_> = l.problems.iter().filter(|(_, d)| d.message.contains("entries")).collect();
+    assert_eq!(budget.len(), 1, "{:?}", l.problems);
+    assert_eq!(budget[0].0, "v0.bazelproject");
+    assert_eq!(budget[0].1.code, codes::UNRESOLVED_IMPORT);
+    // the same with files holding only imports (no entries to count)
+    let mut fs = Fs::default();
+    for i in 0..30 {
+        let n = i + 1;
+        fs = fs.with(&format!("e{i}.bazelproject"), &format!("import e{n}.bazelproject\nimport e{n}.bazelproject"));
+    }
+    fs = fs.with("e30.bazelproject", "shard_sync: true");
+    let l = fs.load("e0.bazelproject");
+    assert!(l.view.shard_sync);
+    assert_eq!(l.problems.iter().filter(|(_, d)| d.message.contains("entries")).count(), 1, "{:?}", l.problems);
+}
+
+#[test]
+fn imported_file_count_is_bounded() {
+    let n = model::MAX_FILES + 50;
+    let mut fs = Fs::default();
+    let mut main = String::new();
+    for i in 0..n {
+        fs = fs.with(&format!("f{i}.bazelproject"), &format!("directories:\n  d{i}"));
+        main.push_str(&format!("import f{i}.bazelproject\n"));
+    }
+    let l = fs.with("main.bazelproject", &main).load("main.bazelproject");
+    assert_eq!(l.files.len(), model::MAX_FILES);
+    assert_eq!(l.view.directories.len(), model::MAX_FILES - 1);
+    assert_eq!(l.problems.len(), n - (model::MAX_FILES - 1), "one problem per skipped import");
+    assert!(l.problems.iter().all(|(f, d)| f == "main.bazelproject" && d.message.contains("more than")));
+}
+
+/// `n` files, `c{i}` importing `c{i+1}`.
+fn import_chain(n: usize) -> Fs {
+    let mut fs = Fs::default();
+    for i in 0..n {
+        fs = fs.with(&format!("c{i}.bazelproject"), &format!("directories:\n  d{i}\nimport c{}.bazelproject", i + 1));
+    }
+    fs.with(&format!("c{n}.bazelproject"), &format!("directories:\n  d{n}"))
+}
+
+#[test]
+fn deep_import_chains_are_cut() {
+    // within the limit everything is merged
+    let max = model::MAX_IMPORT_DEPTH;
+    let l = import_chain(max).load("c0.bazelproject");
+    assert_eq!(l.view.directories.len(), max + 1);
+    assert!(l.problems.is_empty(), "{:?}", l.problems);
+    // beyond it the import of the file one level too deep is reported and skipped
+    let l = import_chain(max + 1).load("c0.bazelproject");
+    assert_eq!(l.view.directories.len(), max + 1);
+    assert_eq!(l.problems.len(), 1, "{:?}", l.problems);
+    let (file, d) = &l.problems[0];
+    assert_eq!(file, &format!("c{max}.bazelproject"));
+    assert_eq!(d.code, codes::UNRESOLVED_IMPORT);
+    assert!(d.message.contains("nested"), "{}", d.message);
+    // a very long chain neither overflows a 1 MiB (wasm default) stack nor reads every file
+    let fs = import_chain(5000);
+    let l = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || fs.load("c0.bazelproject"))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(l.view.directories.len(), max + 1);
+    assert_eq!(l.files.len(), max + 1);
+}
+
+#[test]
+fn reused_imports_cannot_nest_beyond_the_limit() {
+    // w{k} = a chain of 20 files ending in an import of w{k-1} (already loaded): the merged nesting grows by 20 per
+    // step although no single parse goes deeper than 21 levels
+    let mut fs = Fs::default();
+    let mut main = String::new();
+    for k in 0..10 {
+        for j in 0..20 {
+            let next = if j == 19 {
+                if k == 0 { String::new() } else { format!("import w{}_0.bazelproject", k - 1) }
+            } else {
+                format!("import w{k}_{}.bazelproject", j + 1)
+            };
+            fs = fs.with(&format!("w{k}_{j}.bazelproject"), &format!("directories:\n  w{k}_{j}\n{next}"));
+        }
+        main.push_str(&format!("import w{k}_0.bazelproject\n"));
+    }
+    let fs = fs.with("main.bazelproject", &main);
+    let l = fs.load("main.bazelproject");
+    // w0 nests 20 levels; w{k} (k >= 1) nests 20 + 12 levels of w{k-1} before the limit (32) cuts it
+    assert_eq!(l.view.directories.len(), 20 + 9 * 32);
+    assert!(l.view.directories.contains(&inc("w0_11")));
+    let nested: Vec<&str> =
+        l.problems.iter().filter(|(_, d)| d.message.contains("nested")).map(|(f, _)| f.as_str()).collect();
+    let expected: Vec<String> = (0..9).map(|k| format!("w{k}_11.bazelproject")).collect();
+    assert_eq!(nested, expected, "{:?}", l.problems);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // locate / template
 // ---------------------------------------------------------------------------------------------------------------------

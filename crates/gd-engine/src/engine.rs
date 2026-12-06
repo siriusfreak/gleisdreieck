@@ -79,7 +79,8 @@ pub(crate) enum Detection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Preload {
     Meta,
-    Index,
+    /// Reading index part `n` of the committed snapshot (one part per step, into `Project::preload_index`).
+    Index(u32),
     Done,
 }
 
@@ -112,6 +113,8 @@ struct LiveProc {
 #[derive(Debug)]
 struct Active {
     id: JobId,
+    /// The request that queued the job (`None` for engine-internal jobs); queued duplicates resolve to this job.
+    request: Option<Request>,
     title: String,
     tracked: bool,
     job: Box<dyn Job>,
@@ -138,7 +141,12 @@ pub(crate) struct Project {
     /// File-change and idle bookkeeping (WP11c, `crate::changes`).
     pub(crate) changes: crate::changes::Watch,
     preload: Preload,
+    /// The index parts read so far (preload).
+    preload_index: Option<gd_index::TargetIndex>,
     recovered: bool,
+    /// Recovery found an interrupted job this session: `syncOnOpen = ifNeeded` does not start a sync by itself (the
+    /// notification offers [Sync]), so a sync that kills the instance is not restarted at every adoption.
+    interrupted: bool,
     queue: VecDeque<Queued>,
     active: Option<Active>,
     notified: BTreeMap<String, u64>,
@@ -158,7 +166,9 @@ impl Project {
             sync: crate::sync::SessionRef::default(),
             changes: crate::changes::Watch::default(),
             preload: Preload::Meta,
+            preload_index: None,
             recovered: false,
+            interrupted: false,
             queue: VecDeque::new(),
             active: None,
             notified: BTreeMap::new(),
@@ -235,9 +245,20 @@ pub struct Engine {
     live: BTreeMap<ProcId, String>,
     /// Rate limiter for notifications without a root.
     notified: BTreeMap<String, u64>,
+    /// Identity of the host session (see [`Engine::set_host_session`]).
+    host_session: Option<String>,
 }
 
 impl Engine {
+    /// Sets the identity of the host session (an opaque token that is the same for every plugin instance of one IDE
+    /// run and differs between runs). With it, [`Engine::open_project`] runs the open logic (`syncOnOpen`, the
+    /// once-per-session notifications) once per root and session, also across idle reclaims and plugin restarts:
+    /// the token and the shown notification keys are kept in the root's meta. Without it (`None`, the default)
+    /// every new engine treats its first adoption as the project being opened.
+    pub fn set_host_session(&mut self, token: Option<&str>) {
+        self.host_session = token.filter(|t| !t.is_empty()).map(str::to_string);
+    }
+
     /// An engine without projects (same as `Engine::default()`, which the plugin state uses).
     pub fn new() -> Self {
         Self::default()
@@ -266,6 +287,7 @@ impl Engine {
         let mut out = Vec::new();
         let program = (self.hooks.program)(&s.program, &|c: &str| io.has_capability(c));
         let trusted = io.trusted(root);
+        let session = self.host_session.clone();
         let Some(p) = self.projects.get_mut(root) else { return Tick::default() };
         p.opened = true;
         p.settings.clone_from(s);
@@ -275,6 +297,26 @@ impl Engine {
         if p.detection == Detection::NotBazel {
             return Tick::default();
         }
+        // A new instance adopting a root this host session already opened (idle reclaim, plugin restart): the
+        // project was not just opened, so no `syncOnOpen` and no repeated once-per-session notifications.
+        let reopened = match session.as_deref() {
+            Some(t) if p.meta.session.as_deref() == Some(t) => {
+                p.ui.once.extend(p.meta.session_once.iter().cloned());
+                true
+            }
+            Some(t) => {
+                p.meta.session = Some(t.to_string());
+                p.meta.session_once.clear();
+                if let Err(e) = p.meta.save(io) {
+                    out.push(Effect::Output {
+                        channel: CHANNEL_BAZEL,
+                        text: format!("[gleisdreieck] cannot save meta: {e}\n"),
+                    });
+                }
+                false
+            }
+            None => false,
+        };
         let now = io.now_ms();
         if !trusted {
             job::push_status(&mut p.ui, &mut out, root, "Bazel: restricted mode", "Trust the project to run Bazel");
@@ -307,7 +349,14 @@ impl Engine {
         }
         out.extend(self.recover_effects(io, root));
 
-        if trusted && program.is_some() && s.sync_on_open != "never" {
+        // After an interrupted job, `ifNeeded` only notifies (§4.1 "Interrupted job recovery"); `always` still syncs.
+        let interrupted = self.projects.get(root).is_some_and(|p| p.interrupted);
+        if !reopened
+            && trusted
+            && program.is_some()
+            && s.sync_on_open != "never"
+            && !(interrupted && s.sync_on_open == "ifNeeded")
+        {
             if let Some(p) = self.projects.get(root)
                 && !p.busy()
                 && s.sync_on_open == "ifNeeded"
@@ -402,6 +451,13 @@ impl Engine {
         p.settings.clone_from(s);
         if let Some(q) = p.queue.iter().find(|q| q.request.as_ref() == Some(&r)) {
             return Ok(q.id);
+        }
+        // The same sync is already running (e.g. [Sync] of the interrupted-sync notification while the sync it asks
+        // for runs): no second one behind it.
+        if matches!(r, Request::Sync { .. } | Request::QuickSync)
+            && let Some(a) = p.active.as_ref().filter(|a| a.request.as_ref() == Some(&r))
+        {
+            return Ok(a.id);
         }
         let job = Self::make_job(&r, &p.sync)?;
         Ok(self.push_job(root, Some(r), job))
@@ -538,6 +594,7 @@ impl Engine {
         }
         p.recovered = true;
         let Some(marker) = p.meta.job_in_progress.take() else { return Vec::new() };
+        p.interrupted = true;
         let _ = p.meta.save(io);
         p.state.status = SyncStatus::OutOfDate;
         let mut out = vec![job::notify(
@@ -558,8 +615,18 @@ impl Engine {
     /// Rate-limits notifications and computes the default `next_tick_ms` (250 ms while the root is busy).
     fn finish(&mut self, io: &mut dyn HostIo, root: &str, effects: Vec<Effect>) -> Tick {
         let now = io.now_ms();
-        let Engine { projects, notified, .. } = self;
+        let Engine { projects, notified, host_session, .. } = self;
         let mut p = projects.get_mut(root);
+        // Once-per-session notification keys survive a new instance of the same host session.
+        if let Some(p) = p.as_deref_mut()
+            && p.active.is_none()
+            && host_session.is_some()
+            && p.meta.session == *host_session
+            && p.ui.once != p.meta.session_once
+        {
+            p.meta.session_once.clone_from(&p.ui.once);
+            let _ = p.meta.save(io);
+        }
         if effects.iter().any(|e| matches!(e, Effect::Notify { .. })) {
             // Expired entries are dropped so the maps stay bounded over a long session.
             let fresh = |_: &String, last: &mut u64| now.saturating_sub(*last) < NOTIFY_INTERVAL_MS;
@@ -603,17 +670,42 @@ fn preload_project(io: &mut dyn HostIo, p: &mut Project, hooks: Hooks, budget_ms
                     p.meta = meta;
                 }
                 if p.meta.claims_snapshot() && p.meta.shards_present(io) {
-                    p.preload = Preload::Index;
+                    p.preload = Preload::Index(0);
+                    p.preload_index = Some(gd_index::TargetIndex::default());
                 } else {
                     p.meta.forget_snapshot();
                     p.preload = Preload::Done;
                 }
             }
-            Preload::Index => {
-                p.preload = Preload::Done;
-                let text = io.read_data(&persist::names::index(&p.h));
-                match text.ok().flatten().map(|t| persist::index_from_json(&t)) {
-                    Some(Ok(mut index)) => {
+            Preload::Index(n) => {
+                let names = p.meta.index_names();
+                let part = names.get(n as usize).map(|name| {
+                    let text = io.read_data(name);
+                    match text.ok().flatten().map(|t| persist::index_from_json(&t)) {
+                        Some(Ok(part)) => Ok(part),
+                        _ => Err(()),
+                    }
+                });
+                let last = n as usize + 1 >= names.len();
+                match part {
+                    Some(Ok(part)) if !last => {
+                        if let Some(acc) = p.preload_index.as_mut() {
+                            persist::append_index_part(acc, part);
+                        }
+                        p.preload = Preload::Index(n.saturating_add(1));
+                    }
+                    // Every part is written before the meta (commit order): without one the snapshot is unusable.
+                    Some(Err(())) | None => {
+                        p.preload = Preload::Done;
+                        p.preload_index = None;
+                        p.meta.forget_snapshot();
+                    }
+                    Some(Ok(part)) => {
+                        p.preload = Preload::Done;
+                        if let Some(acc) = p.preload_index.as_mut() {
+                            persist::append_index_part(acc, part);
+                        }
+                        let mut index = p.preload_index.take().unwrap_or_default();
                         (hooks.finish_index)(&mut index);
                         p.state.index = index;
                         let partial = !matches!(p.meta.outcome, Some(gd_sync::snapshot::Outcome::Complete));
@@ -622,8 +714,6 @@ fn preload_project(io: &mut dyn HostIo, p: &mut Project, hooks: Hooks, budget_ms
                             p.state.status = SyncStatus::Synced { at_ms, partial };
                         }
                     }
-                    // The index is written before the meta (commit order): without it the snapshot is unusable.
-                    _ => p.meta.forget_snapshot(),
                 }
             }
         }
@@ -809,7 +899,7 @@ fn start_job(io: &mut dyn HostIo, p: &mut Project, out: &mut Vec<Effect>, q: Que
         }
     }
     job::push_status(&mut p.ui, out, &p.root, "Bazel: running", &title);
-    p.active = Some(Active { id: q.id, title, tracked, job: q.job, proc: None, waiting: None });
+    p.active = Some(Active { id: q.id, request: q.request, title, tracked, job: q.job, proc: None, waiting: None });
 }
 
 /// Writes the run's files, truncates its BEP file and spawns it.

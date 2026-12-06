@@ -23,8 +23,8 @@
   ],
   "chunks": [
     {
-      "after_ms": 134,
-      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\nTarget //tests:skipped_test failed to build\nUse --verbose_failures to see the command lines of failed build steps.\n\u001b[31m\u001b[1mERROR: \u001b[0mAnalysis of target '//tests:skipped_test' failed; build aborted: Target //tests:skipped_test is incompatible and cannot be built, but was explicitly requested.\nDependency chain:\n    //tests:skipped_test (e5d0b4)   <-- target platform (@@platforms//host:host) didn't satisfy constraint //:feature_unavailable\n\u001b[32mINFO: \u001b[0mElapsed time: 0.088s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 internal.\n\u001b[31m\u001b[1mERROR: \u001b[0mBuild did NOT complete successfully\n\u001b[31m\u001b[1mFAILED:\u001b[0m \n\u001b[31m\u001b[1mERROR: \u001b[0mNo test targets were found, yet testing was requested\n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "after_ms": 142,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:skipped_test (0 packages loaded, 0 targets configured)\n\nTarget //tests:skipped_test failed to build\nUse --verbose_failures to see the command lines of failed build steps.\n\u001b[31m\u001b[1mERROR: \u001b[0mAnalysis of target '//tests:skipped_test' failed; build aborted: Target //tests:skipped_test is incompatible and cannot be built, but was explicitly requested.\nDependency chain:\n    //tests:skipped_test (e5d0b4)   <-- target platform (@@platforms//host:host) didn't satisfy constraint //:feature_unavailable\n\u001b[32mINFO: \u001b[0mElapsed time: 0.095s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 internal.\n\u001b[31m\u001b[1mERROR: \u001b[0mBuild did NOT complete successfully\n\u001b[31m\u001b[1mFAILED:\u001b[0m \n\u001b[31m\u001b[1mERROR: \u001b[0mNo test targets were found, yet testing was requested\n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
       "stdout": ""
     },
     {
@@ -33,7 +33,7 @@
       "stdout": ""
     }
   ],
-  "duration_ms": 139,
+  "duration_ms": 147,
   "exit": 1,
   "writes": [
     {

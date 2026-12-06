@@ -2,7 +2,7 @@
 
 use crate::{HostIo, IoError};
 use gd_index::TargetIndex;
-use gd_sync::model::{ModelInputs, ProjectModel};
+use gd_sync::model::{ModelInputs, ModelOptions, ProjectModel};
 use gd_sync::paths::PathResolver;
 use gd_sync::reduce::{self, InfoSummary};
 use std::collections::BTreeMap;
@@ -43,8 +43,8 @@ pub(crate) fn read_summary(io: &mut dyn HostIo, abs: &str, r: &PathResolver) -> 
 pub(crate) struct ModelFns {
     /// Phase 1: files whose `package` line is needed.
     pub reads: for<'a> fn(&ModelInputs<'a>) -> Vec<String>,
-    /// Phase 2: the model.
-    pub build: for<'a> fn(&ModelInputs<'a>, &BTreeMap<String, String>) -> ProjectModel,
+    /// Phase 2: the model (with the "Build and Sync" flag and the package prefix, `gd_sync::model::build_with`).
+    pub build: for<'a> fn(&ModelInputs<'a>, &BTreeMap<String, String>, &ModelOptions) -> ProjectModel,
 }
 
 impl std::fmt::Debug for ModelFns {
@@ -55,7 +55,8 @@ impl std::fmt::Debug for ModelFns {
 
 impl ModelFns {
     /// `gd_sync::model`.
-    pub const REAL: ModelFns = ModelFns { reads: gd_sync::model::package_reads_needed, build: gd_sync::model::build };
+    pub const REAL: ModelFns =
+        ModelFns { reads: gd_sync::model::package_reads_needed, build: gd_sync::model::build_with };
 }
 
 /// The model functions for this host: the real ones, or (tests with the `fake` feature only, when the host grants
@@ -92,9 +93,10 @@ mod fake_model {
         out.into_iter().collect()
     }
 
-    fn build(inputs: &ModelInputs<'_>, packages: &BTreeMap<String, String>) -> ProjectModel {
+    fn build(inputs: &ModelInputs<'_>, packages: &BTreeMap<String, String>, opts: &ModelOptions) -> ProjectModel {
         let mut m = ProjectModel::default();
         m.warnings.push(format!("fake model: {} imported targets", inputs.imported.len()));
+        m.warnings.push(format!("options: built={} package_prefix={:?}", opts.built, opts.package_prefix));
         for (file, pkg) in packages {
             m.warnings.push(format!("package {pkg} in {file}"));
         }

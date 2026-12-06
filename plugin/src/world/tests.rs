@@ -18,6 +18,9 @@ pub(crate) struct MemFs {
     pub generation: Cell<u64>,
     /// Root-relative directories whose files `find` skips (git-ignored; `read`/`stat` still see them).
     pub ignored: Vec<String>,
+    /// Files `find` walks (in path order) before it silently stops, like the host's disk walk without a project index
+    /// (`MAX_WALK`); `None` = no limit.
+    pub walk_cap: Option<usize>,
 }
 
 /// Host glob semantics used by the mock (`**/` = any directories, `*`/`?` within a segment).
@@ -55,6 +58,7 @@ impl MemFs {
             finds: Cell::new(0),
             generation: Cell::new(1),
             ignored: Vec::new(),
+            walk_cap: None,
         };
         fs.dirs.insert(root.to_string());
         for (f, t) in files {
@@ -101,6 +105,7 @@ impl HostFs for MemFs {
         Ok(self
             .files
             .keys()
+            .take(self.walk_cap.unwrap_or(usize::MAX))
             .filter(|f| {
                 paths::strip_root(&self.root, f)
                     .is_some_and(|rel| glob_match(glob, rel) && !self.ignored.iter().any(|i| paths::is_within(i, rel)))
@@ -184,6 +189,7 @@ impl Env {
             mapping: None,
             output_base: None,
             release: self.release.as_ref(),
+            disallow_empty_glob: None,
         };
         let shared =
             Shared { docs: &self.docs, build_index: &self.bi, cache: &mut self.cache, builtins: empty_builtins() };
@@ -546,4 +552,192 @@ fn caches_evict_and_forget() {
     c.forget_root("/ws");
     assert!(c.is_empty());
     let _ = TextRange::default();
+}
+
+/// A package of `n` files (`.java`, every tenth a `…Test.java`) in 550 directories below `/ws/big`.
+fn big_package(n: usize) -> MemFs {
+    let mut fs = MemFs::new("/ws", &["MODULE.bazel", "big/BUILD"]);
+    for i in 0..n {
+        let name = if i % 10 == 0 { format!("F{i}Test.java") } else { format!("F{i}.java") };
+        fs.add(&format!("big/d{}/s{}/{name}", i % 55, i % 10), "");
+    }
+    fs
+}
+
+fn big_specs(n: usize) -> Vec<GlobSpec> {
+    (0..n)
+        .map(|i| GlobSpec {
+            include: vec!["**/*.java".into(), format!("d{i}/**/*.kt")],
+            exclude: vec!["**/*Test.java".into()],
+            exclude_directories: true,
+            allow_empty: None,
+        })
+        .collect()
+}
+
+/// §3.2: one diagnostics call with 50 `**` globs over a package of ≈ 5000 files in 550 directories stays within the
+/// 50 ms soft budget (3× asserted), with or without the listing cached.
+#[test]
+#[ignore]
+fn perf_globs_over_a_large_package() {
+    let n = LISTING_CAP as usize - 10;
+    let mut env = Env::new(big_package(n)).warm();
+    let text = String::new();
+    let specs = big_specs(50);
+    for round in 0..2 {
+        let start = std::time::Instant::now();
+        let w = env.world("/ws/big/BUILD", &text, Budget::PROVIDER);
+        for s in &specs {
+            assert_eq!(w.glob("/ws/big", s).map(|f| f.len()), Some(n - n / 10));
+        }
+        drop(w);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        println!("perf_globs_over_a_large_package: round {round}: 50 globs over {n} files: {ms:.1} ms");
+        assert!(ms < 150.0, "{ms:.1} ms");
+    }
+}
+
+/// The listing expands globs exactly like `gd_label::glob::try_expand` over a `MemVfs` of the same files.
+#[test]
+fn listing_globs_match_the_reference_expansion() {
+    let files: Vec<String> = [
+        "BUILD",
+        "a.cc",
+        "b.h",
+        ".hidden.cc",
+        "x/c.cc",
+        "x/y/d.cc",
+        "x/y/e.txt",
+        "x/.d/f.cc",
+        "sub/BUILD",
+        "sub/f.cc",
+        "z/sub2/BUILD.bazel",
+        "z/g.cc",
+        "z/sub2/h.cc",
+        "z/sub2/deep/i.cc",
+        "ü/ä.cc",
+        "a.cc.d/j.cc",
+        "x/y/z/w/k.cc",
+    ]
+    .iter()
+    .map(|f| format!("/ws/p/{f}"))
+    .collect();
+    let listing = Listing::new("/ws/p", files.clone());
+    let mut mem = gd_core::MemVfs::new();
+    for f in &files {
+        mem.add(f, "");
+    }
+    let patterns = [
+        "**",
+        "*",
+        "**/*",
+        "**/*.cc",
+        "*.cc",
+        "x/**",
+        "x/**/*.cc",
+        "**/y/**",
+        "**/**/*.cc",
+        "x/*/*.cc",
+        "*/*",
+        "*/*/*",
+        "x/y",
+        "x/y/*",
+        "a.cc/**",
+        "a.cc",
+        "*.cc/**",
+        "**/BUILD",
+        ".*",
+        "x/.d/*",
+        "x/*/f.cc",
+        "?.cc",
+        "?/?.cc",
+        "**/?.cc",
+        "z/*",
+        "z/**",
+        "sub/*",
+        "missing/*.cc",
+        "x/**/**/k.cc",
+        "**/z/**",
+        "*c*",
+        "a*c",
+        "a.c?",
+        "a.cc.d",
+        "x/y/z/w/**",
+        "**/w",
+        "ü/*",
+        "x//y",
+        "../x",
+        "",
+    ];
+    let mut specs: Vec<GlobSpec> = Vec::new();
+    for (i, p) in patterns.iter().enumerate() {
+        specs.push(spec(&[p]));
+        specs.push(GlobSpec { exclude_directories: false, ..spec(&[p]) });
+        let q = patterns[(i * 7 + 3) % patterns.len()];
+        specs.push(GlobSpec { exclude: vec![q.to_string()], ..spec(&[p, "x/**"]) });
+        specs.push(GlobSpec { exclude: vec![q.to_string()], exclude_directories: false, ..spec(&[p]) });
+    }
+    // Every pattern of up to three segments from a small alphabet.
+    let parts = ["**", "*", "x", "y", "z", "*.cc", "?.cc", "a*", "sub", ".*", "w", "*.d", "k.cc"];
+    let mut combos: Vec<String> = Vec::new();
+    for a in parts {
+        combos.push(a.to_string());
+        for b in parts {
+            combos.push(format!("{a}/{b}"));
+            for c in parts {
+                combos.push(format!("{a}/{b}/{c}"));
+            }
+        }
+    }
+    for c in &combos {
+        specs.push(spec(&[c]));
+        specs.push(GlobSpec { exclude_directories: false, ..spec(&[c]) });
+    }
+    for s in &specs {
+        let want = gd_label::glob::try_expand(&mem, "/ws/p", s);
+        assert_eq!(Some(listing.expand(s)), want, "{s:?}");
+    }
+}
+
+/// Listings stay bounded in number within one generation.
+#[test]
+fn listings_are_capped_per_generation() {
+    let mut fs = ws_files();
+    for i in 0..LISTINGS_KEPT + 5 {
+        fs.add(&format!("p{i}/BUILD"), "");
+        fs.add(&format!("p{i}/a.txt"), "");
+    }
+    let mut env = Env::new(fs).warm();
+    let text = String::new();
+    for i in 0..LISTINGS_KEPT + 5 {
+        let w = env.world(&format!("/ws/p{i}/BUILD"), &text, Budget::PROVIDER);
+        assert_eq!(w.glob(&format!("/ws/p{i}"), &spec(&["*.txt"])), Some(vec!["a.txt".to_string()]));
+    }
+    assert!(env.cache.listings.len() <= LISTINGS_KEPT);
+}
+
+/// The host's `find_files` without a project index walks the disk from the root and silently stops after
+/// `MAX_WALK` entries: a listing that misses the document or a known BUILD file below the package is unknown, not
+/// a source of `glob-empty` errors.
+#[test]
+fn a_listing_missing_known_files_is_unknown() {
+    let mut env = Env::new(ws_files()).warm();
+    let text = String::new();
+    // The walk stops before the package: the listing is empty.
+    env.fs.walk_cap = Some(3);
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    assert_eq!(w.glob("/ws/lib", &spec(&["*.java"])), None);
+    assert!(w.package_files("/ws/lib", 10).is_empty());
+    drop(w);
+    // The walk stops inside the package, before the sub-package's BUILD file.
+    env.cache = WorldCache::default();
+    env.fs.walk_cap = Some(9);
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    assert_eq!(w.glob("/ws/lib", &spec(&["**/*.java"])), None);
+    drop(w);
+    // A complete walk.
+    env.cache = WorldCache::default();
+    env.fs.walk_cap = None;
+    let w = env.world(DOC, &text, Budget::PROVIDER);
+    assert_eq!(w.glob("/ws/lib", &spec(&["**/*.java"])), Some(vec![]));
 }

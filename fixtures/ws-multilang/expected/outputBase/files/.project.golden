@@ -20,8 +20,8 @@
 			<name></name>
 			<type>26</type>
 			<matcher>
-				<id>org.eclipse.ui.ide.multiFilter</id>
-				<arguments>1.0-name-matches-true-false-bazel-*</arguments>
+				<id>org.eclipse.core.resources.regexFilterMatcher</id>
+				<arguments>bazel-(?!ide-out$).*</arguments>
 			</matcher>
 		</filter>
 	</filteredResources>

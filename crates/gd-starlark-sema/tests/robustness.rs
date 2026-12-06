@@ -315,3 +315,28 @@ fn perf_build_calling_macros_of_a_large_bzl() {
         sema::signature_help(&p, &a, &w, at(&text, "value = VALUE", 0))
     });
 }
+
+#[test]
+#[ignore]
+fn perf_native_rule_calls_without_load() {
+    // Native rules called without `load()` are validated against the builtins' signatures (review:editor finding):
+    // 2 000 calls must not convert each builtin's HTML doc to Markdown per call.
+    let mut text = String::new();
+    for i in 0..1000 {
+        text.push_str(&format!(
+            "genrule(name = \"g{i}\", srcs = [\"in{i}\"], outs = [\"out{i}\"], cmd = \"cp $< $@\")\n\
+             config_setting(name = \"c{i}\", values = {{\"cpu\": \"k8\"}})\n"
+        ));
+    }
+    for (rel, version) in [("pkg/BUILD", "9.3.0"), ("pkg/BUILD", "8.2.0")] {
+        let mut w = world(rel, &text);
+        w.builtins = Bi::Real(gd_builtins::builtins(version));
+        let (p, a) = w.parse();
+        let d = sema::diagnostics(&p, &a, &w);
+        assert!(d.is_empty(), "{d:?}");
+        time(&format!("diagnostics (2 000 native rule calls, {version})"), 10.0, || sema::diagnostics(&p, &a, &w));
+        time(&format!("code_actions (2 000 native rule calls, {version})"), 10.0, || {
+            sema::code_actions(&p, &a, &w, TextRange::empty(text.len() as u32 / 2))
+        });
+    }
+}

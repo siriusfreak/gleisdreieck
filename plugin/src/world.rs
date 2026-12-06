@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | `read_parsed(path)` | open documents ([`DocCache`], unsaved text wins), [`WorldCache`] (LRU 256 / 16 MiB) | one host read per budget unit, files ≤ 1 MiB within the call's byte budget; else unknown (`None`) |
 //! | `is_file` / `is_dir` (label resolution) | the document itself, cached reads, [`BuildIndex`] (BUILD files, markers, `.bzl`, implied directories), the target index's source files, earlier probes | one `Project::stat` probe per budget unit (≤ 2 per provider call); else unknown |
-//! | `glob`, `package_files` | a listing of the package directory (`find_files("<pkg>/**")`, cached per project generation) | one listing per call; a truncated listing is unknown; an empty glob whose literal directory exists but is not listed (git-ignored) is unknown |
+//! | `glob`, `package_files` | a listing of the package directory (`find_files("<pkg>/**")`, cached per project generation, ≤ [`LISTINGS_KEPT`]; directories precomputed per listing) | one listing per call; a truncated listing, or one missing a file known to exist (the document, known BUILD files: the host's disk walk may stop early), is unknown; an empty glob whose literal directory exists but is not listed (git-ignored) is unknown |
 //! | `target_labels` | the engine's `TargetIndex` (synced/queried targets; same-package targets as `:name`) | empty |
 //! | `bzl_labels` | `.bzl` files of the [`BuildIndex`] with their package | empty |
 //! | `builtins` | `gd_builtins::builtins(version)` once the warm-up loaded it, else an empty set (= unknown) | — |
@@ -22,7 +22,7 @@
 use crate::buildindex::{BuildIndex, Known};
 use crate::doccache::DocCache;
 use gd_builtins::Builtins;
-use gd_core::{BazelVersion, DirEntry, MemVfs, Vfs, paths};
+use gd_core::{BazelVersion, DirEntry, Vfs, paths};
 use gd_index::TargetIndex;
 use gd_label::glob::GlobSpec;
 use gd_label::{BUILD_FILES, RepoMapping, Resolved, Resolver, WORKSPACE_FILES};
@@ -44,6 +44,8 @@ pub const MAX_READ_BYTES: usize = 1 << 20;
 pub const CACHE_BYTES: usize = 16 << 20;
 /// Files listed per package directory; a listing of this size is truncated (unknown).
 pub const LISTING_CAP: u32 = 5_000;
+/// Package listings kept per generation (each ≤ [`LISTING_CAP`] paths, ≈ 0.5 MiB).
+pub const LISTINGS_KEPT: usize = 32;
 
 /// A host answer that is not available (denied, failed, outside the grants): callers treat it as *unknown*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,12 +208,200 @@ impl Budget {
     pub const NONE: Budget = Budget { reads: 0, probes: 0, finds: 0, bytes: 0 };
 }
 
-/// The files of one package directory (recursive, incl. sub-packages), from one `find_files`.
+/// The files of one package directory (recursive, incl. sub-packages), from one `find_files`, with what a glob needs
+/// precomputed: the directories, and which files and directories belong to the package (no sub-package directory
+/// between). [`Listing::expand`] then matches every entry against the patterns once: linear in the listing, without
+/// host calls or allocations per directory (expanding through `gd_label::glob` over a `MemVfs` scanned every path per
+/// `list_dir`, ≈ 80 ms for one `**` glob over 5000 files).
 struct Listing {
-    /// Absolute paths.
+    /// The package directory (absolute).
+    dir: String,
+    /// Absolute paths, sorted.
     files: Vec<String>,
-    /// The same as an in-memory file system (for `gd_label::glob`).
-    vfs: MemVfs,
+    /// Directories strictly below `dir` holding listed files (absolute), sorted.
+    dirs: Vec<String>,
+    /// Per file: no sub-package directory between `dir` and the file.
+    file_in_package: Vec<bool>,
+    /// Per directory: neither it nor a directory between `dir` and it is a sub-package.
+    dir_in_package: Vec<bool>,
+}
+
+impl Listing {
+    fn new(dir: &str, mut files: Vec<String>) -> Self {
+        files.retain(|f| f != dir && paths::is_within(dir, f));
+        files.sort_unstable();
+        files.dedup();
+        let mut dir_set: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for f in &files {
+            let mut cur = paths::parent(f);
+            while let Some(d) = cur {
+                if d == dir || !dir_set.insert(d) {
+                    break;
+                }
+                cur = paths::parent(d);
+            }
+        }
+        let mut dirs: Vec<String> = dir_set.into_iter().map(str::to_string).collect();
+        dirs.sort_unstable();
+        let listed = |f: &str| files.binary_search_by(|x| x.as_str().cmp(f)).is_ok();
+        // Parents sort before their children, so each directory's parent is decided first.
+        let mut dir_in_package: Vec<bool> = Vec::with_capacity(dirs.len());
+        for d in &dirs {
+            let is_package = BUILD_FILES.iter().any(|n| listed(&paths::join(d, n)));
+            let parent_ok = match paths::parent(d) {
+                Some(p) if p != dir => {
+                    dirs.binary_search_by(|x| x.as_str().cmp(p)).ok().and_then(|i| dir_in_package.get(i)).copied()
+                }
+                _ => Some(true),
+            };
+            dir_in_package.push(!is_package && parent_ok == Some(true));
+        }
+        let in_package = |d: Option<&str>| match d {
+            Some(p) if p != dir => {
+                dirs.binary_search_by(|x| x.as_str().cmp(p)).ok().and_then(|i| dir_in_package.get(i)).copied()
+                    == Some(true)
+            }
+            _ => true,
+        };
+        let file_in_package = files.iter().map(|f| in_package(paths::parent(f))).collect();
+        Listing { dir: dir.to_string(), files, dirs, file_in_package, dir_in_package }
+    }
+
+    /// HG/Bazel glob expansion over the listing (`gd_label::glob::try_expand` semantics: patterns are validated,
+    /// `**` spans zero or more directories, only the last pattern segment matches a file, directories are results
+    /// unless `exclude_directories`, sub-packages are not entered), as sorted package-relative paths.
+    fn expand(&self, spec: &GlobSpec) -> Vec<String> {
+        fn split(ps: &[String]) -> Vec<Vec<&str>> {
+            ps.iter()
+                .filter(|p| gd_label::glob::validate_pattern(p).is_none())
+                .map(|p| p.split('/').collect())
+                .collect()
+        }
+        let (include, exclude) = (split(&spec.include), split(&spec.exclude));
+        if include.is_empty() {
+            return Vec::new();
+        }
+        let files = self.files.iter().zip(&self.file_in_package).map(|(p, ok)| (p, ok, false));
+        let dirs = self.dirs.iter().zip(&self.dir_in_package).map(|(p, ok)| (p, ok, true));
+        let dirs = dirs.take(if spec.exclude_directories { 0 } else { usize::MAX });
+        let mut out: Vec<&str> = Vec::new();
+        let mut segs: Vec<&str> = Vec::new();
+        let mut dp: Vec<bool> = Vec::new();
+        for (abs, ok, is_dir) in files.chain(dirs) {
+            let Some(rel) = paths::strip_root(&self.dir, abs).filter(|_| *ok) else { continue };
+            segs.clear();
+            segs.extend(rel.split('/'));
+            if include.iter().any(|p| path_matches(p, &segs, is_dir, &mut dp))
+                && !exclude.iter().any(|p| path_matches(p, &segs, is_dir, &mut dp))
+            {
+                out.push(rel);
+            }
+        }
+        if !spec.exclude_directories {
+            out.sort_unstable();
+        }
+        out.into_iter().map(str::to_string).collect()
+    }
+}
+
+/// Whether a package-relative path (segments) matches a pattern (segments): `**` spans zero or more directories; a
+/// file's name must be matched by the last pattern segment (`x.txt/**` does not match the file `x.txt`; a last `**`
+/// matches any file below), a directory may be followed by `**` segments matching nothing. `dp` is scratch space.
+fn path_matches(pattern: &[&str], path: &[&str], is_dir: bool, dp: &mut Vec<bool>) -> bool {
+    let (dirs, last, pat) = if is_dir {
+        (path, None, pattern)
+    } else {
+        let (Some((name, dirs)), Some((lp, pat))) = (path.split_last(), pattern.split_last()) else { return false };
+        // A last `**` also spans the file's directories: the whole pattern has to match them.
+        (dirs, Some((*lp, *name)), if *lp == "**" { pattern } else { pat })
+    };
+    if let Some((lp, name)) = last
+        && !segment_matches(lp, name)
+    {
+        return false;
+    }
+    // dp[j]: the pattern so far matches the first j directory segments.
+    dp.clear();
+    dp.resize(dirs.len() + 1, false);
+    if let Some(first) = dp.first_mut() {
+        *first = true;
+    }
+    for p in pat {
+        if *p == "**" {
+            let mut any = false;
+            for v in dp.iter_mut() {
+                any |= *v;
+                *v = any;
+            }
+        } else {
+            for j in (1..dp.len()).rev() {
+                let prev = dp.get(j - 1).copied().unwrap_or(false);
+                let m = prev && dirs.get(j - 1).is_some_and(|d| segment_matches(p, d));
+                if let Some(v) = dp.get_mut(j) {
+                    *v = m;
+                }
+            }
+            if let Some(first) = dp.first_mut() {
+                *first = false;
+            }
+        }
+    }
+    dp.last().copied().unwrap_or(false)
+}
+
+/// HG `partMatches` for one segment, without allocating: `*`/`**` match any name, a literal segment only itself, a
+/// wildcard pattern not starting with `.` no name starting with `.`.
+fn segment_matches(pattern: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    if pattern == "*" || pattern == "**" {
+        return true;
+    }
+    if !pattern.contains(['*', '?']) {
+        return pattern == name;
+    }
+    if name.starts_with('.') && !pattern.starts_with('.') {
+        return false;
+    }
+    wildcard_matches(pattern.as_bytes(), name.as_bytes())
+}
+
+/// `*` = any run of characters, `?` = one character (UTF-8 aware), iterative backtracking.
+fn wildcard_matches(p: &[u8], t: &[u8]) -> bool {
+    let char_len = |i: usize| match t.get(i) {
+        Some(b) if *b < 0x80 => 1,
+        Some(b) if *b < 0xe0 => 2,
+        Some(b) if *b < 0xf0 => 3,
+        _ => 4,
+    };
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star: Option<(usize, usize)> = None;
+    while ti < t.len() {
+        match p.get(pi) {
+            Some(b'*') => {
+                star = Some((pi, ti));
+                pi += 1;
+            }
+            Some(b'?') => {
+                pi += 1;
+                ti += char_len(ti);
+            }
+            Some(c) if t.get(ti) == Some(c) => {
+                pi += 1;
+                ti += 1;
+            }
+            _ => match star {
+                Some((sp, st)) => {
+                    let next = st + char_len(st);
+                    (pi, ti) = (sp + 1, next);
+                    star = Some((sp, next));
+                }
+                None => return false,
+            },
+        }
+    }
+    p.get(pi..).is_some_and(|rest| rest.iter().all(|&c| c == b'*'))
 }
 
 /// A file's text and parse, as `World::read_parsed` returns it.
@@ -338,6 +528,8 @@ pub struct Facts<'a> {
     pub output_base: Option<&'a str>,
     /// `bazel info release`.
     pub release: Option<&'a BazelVersion>,
+    /// `incompatible_disallow_empty_glob` of `bazel info starlark-semantics` (`None` = not reported).
+    pub disallow_empty_glob: Option<bool>,
 }
 
 impl<'a> Facts<'a> {
@@ -350,6 +542,7 @@ impl<'a> Facts<'a> {
             mapping: Some(&s.repo_mapping),
             output_base: s.info.as_ref().map(|i| i.output_base.as_str()).filter(|o| !o.is_empty()),
             release: s.info.as_ref().and_then(|i| i.release.as_ref()),
+            disallow_empty_glob: s.info.as_ref().and_then(|i| i.semantics.disallow_empty_glob),
         }
     }
 }
@@ -609,18 +802,42 @@ impl<'a> SdkWorld<'a> {
         let glob = if rel.is_empty() { "**".to_string() } else { format!("{}/**", escape_glob(rel)) };
         let listing = match self.fs.find(&glob, LISTING_CAP) {
             Ok(files) if files.len() < LISTING_CAP as usize => {
-                let mut vfs = MemVfs::new();
-                for f in &files {
-                    vfs.add(f, "");
-                }
-                vfs.add_dir(&dir);
-                Some(Rc::new(Listing { files, vfs }))
+                let listing = Listing::new(&dir, files);
+                self.listing_has_known_files(&listing, &dir).then(|| Rc::new(listing))
             }
             Ok(_) => None,
             Err(NoAnswer) => return None,
         };
-        self.cache.borrow_mut().listings.insert(dir, listing.clone());
+        let mut cache = self.cache.borrow_mut();
+        if cache.listings.len() >= LISTINGS_KEPT
+            && let Some(evict) = cache.listings.keys().next().cloned()
+        {
+            cache.listings.remove(&evict);
+        }
+        cache.listings.insert(dir, listing.clone());
         listing
+    }
+
+    /// Whether a listing of `dir` holds every file below it the plugin knows to exist: the document itself and the
+    /// BUILD files of the package and its sub-packages. The host does not say whether a `find_files` result is
+    /// complete: without a project index it walks the disk from the root and silently stops after 200 000 entries
+    /// (`MAX_WALK`), so a deep package may come back empty or partial. Such a listing is unknown, never a source of
+    /// false `glob-empty` errors (a git-ignored known file makes it unknown too, which is the safe side).
+    fn listing_has_known_files(&self, listing: &Listing, dir: &str) -> bool {
+        let listed = |f: &str| listing.files.binary_search_by(|x| x.as_str().cmp(f)).is_ok();
+        if paths::is_within(dir, &self.path) && self.path != dir && !listed(&self.path) {
+            return false;
+        }
+        let Some(root) = self.root_index(dir) else { return true };
+        if let (Known::Yes, Some(name)) = root.build_file_in(dir)
+            && !listed(&paths::join(dir, name))
+        {
+            return false;
+        }
+        root.packages_below(dir).all(|pkg| match root.build_file_in(pkg) {
+            (Known::Yes, Some(name)) => listed(&paths::join(pkg, name)),
+            _ => true,
+        })
     }
 
     /// Whether an empty glob result can be trusted: the host's listing skips git-ignored files, so an include pattern
@@ -757,6 +974,9 @@ impl World for SdkWorld<'_> {
             })
             .as_ref()
     }
+    fn disallow_empty_glob(&self) -> Option<bool> {
+        self.facts.disallow_empty_glob
+    }
     fn resolve_label(&self, label: &str, only_files: bool) -> Resolved {
         Resolver { vfs: self, mapping: &self.mapping, output_base: self.facts.output_base }
             .resolve(label, &self.path, only_files)
@@ -851,7 +1071,7 @@ impl World for SdkWorld<'_> {
     fn glob(&self, package_dir: &str, spec: &GlobSpec) -> Option<Vec<String>> {
         let dir = paths::normalize(package_dir);
         let listing = self.listing(&dir)?;
-        let files = gd_label::glob::try_expand(&listing.vfs, &dir, spec)?;
+        let files = listing.expand(spec);
         if files.is_empty() && !self.listing_sees_literal_dirs(&listing, &dir, spec) {
             return None;
         }
@@ -938,6 +1158,9 @@ impl World for OtherWorld<'_, '_> {
     }
     fn bazel_version(&self) -> Option<&BazelVersion> {
         self.base.bazel_version()
+    }
+    fn disallow_empty_glob(&self) -> Option<bool> {
+        self.base.disallow_empty_glob()
     }
     fn resolve_label(&self, label: &str, only_files: bool) -> Resolved {
         Resolver { vfs: self, mapping: &self.base.mapping, output_base: self.base.facts.output_base }

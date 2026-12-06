@@ -373,6 +373,50 @@ fn merge_precedence() {
     assert_eq!(base.get("//x:y").unwrap().main_class, None);
 }
 
+/// Runtime finding m2-sync: every sync after the first merges an aspect index (no `build_line`, see
+/// `gd_sync::index_from_graph`) over aspect-sourced entries; the query's rule line must survive that.
+#[test]
+fn merge_aspect_over_aspect_keeps_build_line() {
+    let mut first = summary("//java:test", "java_test", IndexSource::Aspect);
+    first.build_file = Some("java/BUILD.bazel".into());
+    first.build_line = Some(20);
+    first.srcs = vec!["java/Old.java".into()];
+    let mut moved = summary("//go:test", "go_test", IndexSource::Aspect);
+    moved.build_file = Some("go/BUILD".into());
+    moved.build_line = Some(7);
+    let mut external = summary("@@r//x:y", "java_library", IndexSource::Aspect);
+    external.build_line = Some(3);
+    let mut base = index(vec![first, moved, external], &[]);
+
+    let mut again = summary("//java:test", "java_test", IndexSource::Aspect);
+    again.build_file = Some("java/BUILD.bazel".into());
+    again.srcs = vec!["java/New.java".into()];
+    // BUILD renamed to BUILD.bazel: the old line belongs to another file.
+    let mut renamed = summary("//go:test", "go_test", IndexSource::Aspect);
+    renamed.build_file = Some("go/BUILD.bazel".into());
+    // External: the aspect index knows no BUILD file at all.
+    let ext_again = summary("@@r//x:y", "java_library", IndexSource::Aspect);
+    base.merge(index(vec![again, renamed, ext_again], &[]));
+
+    let t = base.get("//java:test").unwrap();
+    assert_eq!((t.build_file.as_deref(), t.build_line), (Some("java/BUILD.bazel"), Some(20)));
+    assert_eq!(t.srcs, ["java/New.java"], "the newer aspect summary wins otherwise");
+    assert_eq!(t.source, IndexSource::Aspect);
+    let g = base.get("//go:test").unwrap();
+    assert_eq!((g.build_file.as_deref(), g.build_line), (Some("go/BUILD.bazel"), None), "no stale line");
+    assert_eq!(base.get("@@r//x:y").unwrap().build_line, Some(3));
+
+    // A later quick sync still refreshes the line, and the next aspect merge keeps the refreshed one.
+    let mut q = summary("//java:test", "java_test", IndexSource::Query);
+    q.build_file = Some("java/BUILD.bazel".into());
+    q.build_line = Some(24);
+    base.merge(index(vec![q], &[]));
+    let mut a = summary("//java:test", "java_test", IndexSource::Aspect);
+    a.build_file = Some("java/BUILD.bazel".into());
+    base.merge(index(vec![a], &[]));
+    assert_eq!(base.get("//java:test").unwrap().build_line, Some(24));
+}
+
 // ------------------------------------------------------------------------------------------------ executables
 
 fn lib_with(label: &str, src: &str) -> TargetSummary {

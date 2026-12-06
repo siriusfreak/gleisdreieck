@@ -11,7 +11,7 @@
 //! Unchanged files are not rewritten (no needless file-watcher churn), but their hash is recorded.
 
 use crate::engine::job::{Job, JobCx, JobEnd, Step};
-use crate::persist::{Meta, names};
+use crate::persist::Meta;
 use crate::sync::ModelWriter;
 use crate::{Engine, HostIo, IoError, JobKind, Level, UiAction};
 use gd_bazel_cli::BazelInfo;
@@ -23,6 +23,8 @@ use gd_sync::snapshot::{Outcome, SNAPSHOT_VERSION};
 pub(crate) const DOT_PROJECT: &str = ".project";
 /// Eclipse classpath (jdtls).
 pub(crate) const DOT_CLASSPATH: &str = ".classpath";
+/// JDT project preferences (jdtls): no resource copying into `bazel-ide-out/`, the language level.
+pub(crate) const JDT_PREFS: &str = gd_model_writers::JDT_CORE_PREFS;
 /// pyright / basedpyright configuration.
 pub(crate) const PYRIGHT: &str = "pyrightconfig.json";
 /// The project settings file patched by `apply-ide-settings`.
@@ -33,6 +35,76 @@ const GITIGNORE: &str = ".gitignore";
 const ONCE_USER_OWNED: &str = "model-user-owned";
 /// Longest settings file the preview diffs line by line (larger files get a summary).
 const MAX_DIFF_LINES: usize = 2_000;
+/// Marker of the resource filter jdtls adds to every `.project` it imports, at its first start and at every restart
+/// (`org.eclipse.core.resources.regexFilterMatcher` with `node_modules|\.git|__CREATED_BY_JAVA_LANGUAGE_SERVER__`).
+const JDTLS_FILTER_MARK: &str = "__CREATED_BY_JAVA_LANGUAGE_SERVER__";
+
+/// Splits the `<filter>` elements jdtls added ([`JDTLS_FILTER_MARK`]) off a `.project` text: `(text without them,
+/// the removed elements with their indentation and line end)`. A `<filteredResources>` left empty by the removal is
+/// removed too (jdtls creates it when the file had none). The ownership check and the "unchanged" comparison use the
+/// stripped text, so jdtls' edit does not make the file the user's.
+fn split_jdtls_filters(text: &str) -> (String, Vec<String>) {
+    fn cut(rest: &str, start: usize, end: usize) -> (usize, usize) {
+        let line_start = rest.get(..start).and_then(|b| b.rfind('\n')).map_or(0, |i| i + 1);
+        let indent_only = rest.get(line_start..start).is_some_and(|i| i.trim().is_empty());
+        let s0 = if indent_only { line_start } else { start };
+        let tail = rest.get(end..).unwrap_or_default();
+        let e0 = end + if tail.starts_with("\r\n") { 2 } else { usize::from(tail.starts_with('\n')) };
+        (s0, e0)
+    }
+    const OPEN: &str = "<filter>";
+    const CLOSE: &str = "</filter>";
+    let mut out = String::with_capacity(text.len());
+    let mut removed = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN) {
+        let Some(end) = rest.get(start..).and_then(|r| r.find(CLOSE)).map(|e| start + e + CLOSE.len()) else { break };
+        let block = rest.get(start..end).unwrap_or_default();
+        let (keep_to, resume) = if block.contains(JDTLS_FILTER_MARK) {
+            let (s0, e0) = cut(rest, start, end);
+            removed.push(rest.get(s0..e0).unwrap_or_default().to_string());
+            (s0, e0)
+        } else {
+            (end, end)
+        };
+        out.push_str(rest.get(..keep_to).unwrap_or_default());
+        rest = rest.get(resume..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    if removed.is_empty() {
+        return (out, removed);
+    }
+    // An emptied `<filteredResources>` block.
+    const FR_OPEN: &str = "<filteredResources>";
+    const FR_CLOSE: &str = "</filteredResources>";
+    if let Some(start) = out.find(FR_OPEN)
+        && let Some(close) = out.get(start..).and_then(|r| r.find(FR_CLOSE)).map(|e| start + e)
+        && out.get(start + FR_OPEN.len()..close).is_some_and(|inner| inner.trim().is_empty())
+    {
+        let (s0, e0) = cut(&out, start, close + FR_CLOSE.len());
+        out.replace_range(s0..e0, "");
+    }
+    (out, removed)
+}
+
+/// Puts jdtls' filters (from [`split_jdtls_filters`]) back into a generated `.project`, before its
+/// `</filteredResources>` line, so jdtls does not rewrite the file again at its next start.
+fn with_jdtls_filters(text: &str, filters: &[String]) -> String {
+    const FR_CLOSE: &str = "</filteredResources>";
+    let Some(close) = text.find(FR_CLOSE) else { return text.to_string() };
+    let at = text.get(..close).and_then(|b| b.rfind('\n')).map_or(0, |i| i + 1);
+    let at = if text.get(at..close).is_some_and(|i| i.trim().is_empty()) { at } else { close };
+    let mut out = String::with_capacity(text.len() + filters.iter().map(String::len).sum::<usize>());
+    out.push_str(text.get(..at).unwrap_or_default());
+    for f in filters {
+        out.push_str(f);
+        if !f.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}
 
 /// `hex16(fnv1a64(text))`, the `meta.written` value.
 pub(crate) fn content_hash(text: &str) -> String {
@@ -98,6 +170,7 @@ fn wanted(model: &ProjectModel, want: Want) -> Vec<&'static str> {
     if want.eclipse && model.java.is_some() {
         v.push(DOT_PROJECT);
         v.push(DOT_CLASSPATH);
+        v.push(JDT_PREFS);
     }
     if want.pyright && model.python.is_some() {
         v.push(PYRIGHT);
@@ -127,6 +200,14 @@ pub(crate) fn write_files(
                 continue;
             }
         };
+        // `.project`: jdtls adds its own resource filter at every start; ownership and "unchanged" ignore it.
+        let (current, jdtls_filters) = match current {
+            Some(c) if rel == DOT_PROJECT => {
+                let (stripped, filters) = split_jdtls_filters(&c);
+                (Some(stripped), filters)
+            }
+            c => (c, Vec::new()),
+        };
         let own = gd_model_writers::ownership(current.as_deref(), recorded(meta, rel));
         let text = match generate(&m, rel, root, current.as_deref(), own, explicit) {
             Ok(Some(t)) => t,
@@ -139,9 +220,10 @@ pub(crate) fn write_files(
                 continue;
             }
         };
+        let on_disk = if jdtls_filters.is_empty() { None } else { Some(with_jdtls_filters(&text, &jdtls_filters)) };
         if current.as_deref() == Some(text.as_str()) {
             rep.unchanged.push(rel.to_string());
-        } else if let Err(e) = io.write_project_file(root, rel, &text) {
+        } else if let Err(e) = io.write_project_file(root, rel, on_disk.as_deref().unwrap_or(&text)) {
             rep.errors.push(format!("cannot write {rel}: {e}"));
             continue;
         } else {
@@ -170,7 +252,7 @@ fn generate(
     let ours_or_absent = matches!(own, Ownership::Absent | Ownership::Ours);
     let marked = current.is_some_and(|c| c.contains(gd_model_writers::GENERATED_MARK));
     match rel {
-        DOT_PROJECT | DOT_CLASSPATH => {
+        DOT_PROJECT | DOT_CLASSPATH | JDT_PREFS => {
             if !(ours_or_absent || (explicit && marked)) {
                 return Ok(None);
             }
@@ -178,10 +260,13 @@ fn generate(
             if rel == DOT_PROJECT {
                 return Ok(Some(gd_model_writers::eclipse_project(&project_name(root))));
             }
-            let opts = EclipseOpts {
-                jre_container: j.java_level.as_deref().and_then(gd_model_writers::jre_container_name),
-                output_dir: gd_model_writers::DEFAULT_OUTPUT_DIR.to_string(),
-            };
+            if rel == JDT_PREFS {
+                // Stops jdtls copying BUILD/.kt/… into `bazel-ide-out/` (it would become a Bazel package) and
+                // carries the language level, so `.classpath` can name the default JRE (the project JDK).
+                return Ok(Some(gd_model_writers::eclipse_jdt_core_prefs(j.java_level.as_deref())));
+            }
+            let opts =
+                EclipseOpts { jre_container: None, output_dir: gd_model_writers::DEFAULT_OUTPUT_DIR.to_string() };
             Ok(Some(gd_model_writers::eclipse_classpath(j, &opts)))
         }
         _ => {
@@ -254,13 +339,13 @@ struct HeaderShard {
     header: Option<Header>,
 }
 
-/// The committed model and `bazel info` (from `snap-<h>-0.json`, format of `gd_sync::snapshot`); `None` when the
+/// The committed model and `bazel info` (from shard 0 of the committed file set, format of `gd_sync::snapshot`); `None` when the
 /// project has no usable snapshot. Only the header shard is read (the summaries are not needed).
-fn committed(io: &mut dyn HostIo, meta: &Meta, h: &str) -> Option<(ProjectModel, BazelInfo, Option<Outcome>)> {
+fn committed(io: &mut dyn HostIo, meta: &Meta) -> Option<(ProjectModel, BazelInfo, Option<Outcome>)> {
     if !meta.claims_snapshot() || meta.snapshot_shards == 0 {
         return None;
     }
-    let text = io.read_data(&names::snap(h, 0)).ok().flatten()?;
+    let text = io.read_data(&meta.snap_name(0)).ok().flatten()?;
     let shard: HeaderShard = serde_json::from_str(&text).ok()?;
     let header = shard.header.filter(|hd| shard.kind == "header" && hd.version == SNAPSHOT_VERSION)?;
     Some((header.model, header.bazel, header.outcome))
@@ -284,8 +369,7 @@ fn settings_patch(
     meta: &Meta,
     root: &str,
 ) -> Result<(Option<String>, String), String> {
-    let h = crate::persist::root_hash(root);
-    let (model, info) = match committed(io, meta, &h) {
+    let (model, info) = match committed(io, meta) {
         Some((m, i, _)) => (m, Some(i)),
         None => (ProjectModel::default(), None),
     };
@@ -371,6 +455,38 @@ impl Engine {
     }
 }
 
+/// `.gitignore` entries of the language-server files, which an earlier `gitignore-add` wrote into our block.
+const LIVE_MODEL_ENTRIES: [&str; 3] = ["/.project", "/.classpath", "/pyrightconfig.json"];
+
+/// The `.gitignore` text without [`LIVE_MODEL_ENTRIES`] in the block under [`gd_model_writers::GITIGNORE_HEADER`]
+/// (the user's own lines elsewhere are kept); `None` when there is nothing to remove.
+fn without_live_model_entries(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut drop = vec![false; lines.len()];
+    let mut in_block = false;
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim();
+        if t == gd_model_writers::GITIGNORE_HEADER {
+            in_block = true;
+        } else if t.is_empty() {
+            in_block = false;
+        } else if in_block
+            && LIVE_MODEL_ENTRIES.contains(&t)
+            && let Some(d) = drop.get_mut(i)
+        {
+            *d = true;
+        }
+    }
+    if !drop.contains(&true) {
+        return None;
+    }
+    let mut out: String = lines.iter().zip(&drop).filter(|(_, d)| !**d).map(|(l, _)| format!("{l}\n")).collect();
+    if !text.ends_with('\n') {
+        out.pop();
+    }
+    Some(out)
+}
+
 // ---- the jobs ----------------------------------------------------------------------------------------------------
 
 /// Which model request.
@@ -412,7 +528,7 @@ impl ModelJob {
         if !cx.io.has_capability("project.write") {
             return grant_write(cx, title);
         }
-        let Some((model, info, outcome)) = committed(cx.io, cx.meta, cx.h) else {
+        let Some((model, info, outcome)) = committed(cx.io, cx.meta) else {
             cx.notify(
                 Level::Info,
                 "Sync the project first",
@@ -513,22 +629,11 @@ impl ModelJob {
         if !cx.io.has_capability("project.write") {
             return grant_write(cx, title);
         }
-        // Only what this plugin generates in this project (§4.2.6).
-        let mut entries: Vec<&str> = Vec::new();
-        if matches!(cx.io.project_exists(cx.root, gd_sync::aspect::DIR_NAME), Ok(true)) {
-            entries.push("/.bazelbsp/");
-        }
-        let has = |rel: &str| cx.meta.written.contains_key(rel);
-        if has(DOT_PROJECT) {
-            entries.push("/.project");
-        }
-        if has(DOT_CLASSPATH) {
-            entries.push("/.classpath");
-            entries.push("/bazel-ide-out/");
-        }
-        if has(PYRIGHT) {
-            entries.push("/pyrightconfig.json");
-        }
+        // Only what this plugin generates in this project (§4.2.6), and not the language-server files: the IDE
+        // honours .gitignore (also outside git) and stops delivering changes of ignored files, so ignored
+        // `.project`/`.classpath`/`pyrightconfig.json` are no longer reloaded by jdtls / pyright after a sync.
+        // The same list the onboarding notification checks (it offers this action exactly when it adds something).
+        let entries = crate::sync::commit::gitignore_entries(cx);
         let existing = match cx.io.read_project_file(cx.root, GITIGNORE) {
             Ok(t) => Some(t),
             Err(IoError::NotFound(_)) => None,
@@ -537,7 +642,10 @@ impl ModelJob {
                 return Step::Done(JobEnd::new(false));
             }
         };
-        let Some(text) = gd_model_writers::gitignore_patch(existing.as_deref(), &entries) else {
+        // Earlier versions added the language-server files to our block: take them out again.
+        let cleaned = existing.as_deref().and_then(without_live_model_entries);
+        let base = cleaned.as_deref().or(existing.as_deref());
+        let Some(text) = gd_model_writers::gitignore_patch(base, &entries).or(cleaned.clone()) else {
             cx.notify(Level::Info, ".gitignore is up to date", "The generated files are already ignored.", Vec::new());
             return Step::Done(JobEnd::new(true));
         };
@@ -547,12 +655,19 @@ impl ModelJob {
         }
         let old = existing.unwrap_or_default();
         let added: Vec<&str> = text.lines().filter(|l| entries.contains(l) && !old.lines().any(|o| o == *l)).collect();
-        cx.notify(
-            Level::Info,
-            "Generated files added to .gitignore",
-            &format!("Added {}.", added.join(", ")),
-            Vec::new(),
-        );
+        let removed: Vec<&str> =
+            old.lines().filter(|l| LIVE_MODEL_ENTRIES.contains(&l.trim()) && !text.lines().any(|t| t == *l)).collect();
+        let mut body = if added.is_empty() { String::new() } else { format!("Added {}.", added.join(", ")) };
+        if !removed.is_empty() {
+            if !body.is_empty() {
+                body.push(' ');
+            }
+            body.push_str(&format!(
+                "Removed {} (ignored files are not reloaded by the language servers).",
+                removed.join(", ")
+            ));
+        }
+        cx.notify(Level::Info, "Generated files added to .gitignore", &body, Vec::new());
         Step::Done(JobEnd::new(true))
     }
 }

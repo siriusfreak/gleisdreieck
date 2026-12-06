@@ -48,6 +48,13 @@ pub trait World {
     fn builtins(&self) -> &gd_builtins::Builtins;
     /// The project's Bazel version (`None` = unknown).
     fn bazel_version(&self) -> Option<&gd_core::BazelVersion>;
+    /// `incompatible_disallow_empty_glob` of the project's `bazel info starlark-semantics` (`None` = not reported /
+    /// unknown: the Bazel version's default applies). An explicit value wins over the version default
+    /// (docs/DESIGN.md §2.4.3, `gd_label::glob::default_allow_empty`). Added by the review fixes
+    /// (docs/IFACE-CHANGES.md).
+    fn disallow_empty_glob(&self) -> Option<bool> {
+        None
+    }
     /// Resolves `label` relative to [`World::file_path`] (`only_files` inside `load()`).
     fn resolve_label(&self, label: &str, only_files: bool) -> gd_label::Resolved;
     /// Cached other Starlark file: its text and parse (`None` = absent or unknown).

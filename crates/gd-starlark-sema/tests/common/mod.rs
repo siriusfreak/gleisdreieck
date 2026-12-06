@@ -36,6 +36,8 @@ pub struct TestWorld {
     pub text: String,
     pub builtins: Bi,
     pub version: Option<BazelVersion>,
+    /// `incompatible_disallow_empty_glob` of the starlark semantics (`None` = not reported).
+    pub disallow_empty_glob: Option<bool>,
     pub targets: Vec<TargetHint>,
     pub bzl: Vec<String>,
     pub loaded_elsewhere: HashSet<String>,
@@ -68,6 +70,7 @@ impl TestWorld {
             text: text.to_string(),
             builtins: Bi::Own(empty_builtins()),
             version: None,
+            disallow_empty_glob: None,
             targets: Vec::new(),
             bzl: Vec::new(),
             loaded_elsewhere: HashSet::new(),
@@ -168,6 +171,9 @@ impl World for TestWorld {
     }
     fn bazel_version(&self) -> Option<&BazelVersion> {
         self.version.as_ref()
+    }
+    fn disallow_empty_glob(&self) -> Option<bool> {
+        self.disallow_empty_glob
     }
     fn resolve_label(&self, label: &str, only_files: bool) -> Resolved {
         if self.unknown {

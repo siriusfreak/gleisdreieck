@@ -187,3 +187,15 @@ fn the_clock_is_wall_time() {
     assert!(a > 1_700_000_000_000, "{a}");
     assert!(SdkHostIo::default().now_ms() >= a);
 }
+
+#[test]
+fn a_missing_file_outside_the_project_is_not_found() {
+    // The host refuses `fs::stat`/`fs::read-file` of a missing granted path with `invalid("<path>: no such file")`
+    // (sandbox `resolve`); the engine must see `NotFound` (S10's library-jar check counts it as missing).
+    assert!(matches!(
+        io_error(Error::Invalid("/ext/bazel-out/lib.jar: no such file".into())),
+        IoError::NotFound(m) if m.starts_with("/ext/")
+    ));
+    assert!(matches!(io_error(Error::Invalid("/x: use an absolute path".into())), IoError::Invalid(_)));
+    assert!(matches!(io_error(Error::NotFound("x".into())), IoError::NotFound(_)));
+}

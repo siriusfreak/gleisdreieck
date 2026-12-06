@@ -35,22 +35,22 @@
   ],
   "chunks": [
     {
-      "after_ms": 188,
+      "after_ms": 176,
       "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 26 targets (16 packages loaded, 0 targets configured)\nAnalyzing: 26 targets (16 packages loaded, 0 targets configured)\n\n",
       "stdout": ""
     },
     {
-      "after_ms": 1276,
-      "stderr": "Analyzing: 26 targets (148 packages loaded, 11562 targets configured)\n[10 / 10] no actions running\nINFO: Analyzed 26 targets (148 packages loaded, 14278 targets configured).\nINFO: Found 26 targets...\nINFO: Elapsed time: 1.421s, Critical Path: 0.01s\nINFO: 61 processes: 61 internal.\nINFO: Build completed successfully, 61 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
+      "after_ms": 1315,
+      "stderr": "Analyzing: 26 targets (146 packages loaded, 11555 targets configured)\n[1 / 1] no actions running\nINFO: Analyzed 26 targets (148 packages loaded, 14278 targets configured).\nINFO: Found 26 targets...\nINFO: Elapsed time: 1.442s, Critical Path: 0.02s\nINFO: 61 processes: 61 internal.\nINFO: Build completed successfully, 61 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
       "stdout": ""
     },
     {
-      "after_ms": 7,
+      "after_ms": 2,
       "stderr": "",
       "stdout": ""
     }
   ],
-  "duration_ms": 1471,
+  "duration_ms": 1493,
   "exit": 0,
   "writes": [
     {
@@ -58,12 +58,8 @@
       "from_arg": "--build_event_json_file"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/libs/my_lib/881071007.my_lib.intellij-info.txt",
-      "file": "infos/881071007.my_lib.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/generated/568401043.generated_files_lib.intellij-info.txt",
-      "file": "infos/568401043.generated_files_lib.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/generated/1726472504.generated_directory_lib.intellij-info.txt",
+      "file": "infos/1726472504.generated_directory_lib.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/main/926817771.main.intellij-info.txt",
@@ -74,24 +70,8 @@
       "file": "infos/1149709799.pkg.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/generated/1726472504.generated_directory_lib.intellij-info.txt",
-      "file": "infos/1726472504.generated_directory_lib.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/121974267.test.intellij-info.txt",
-      "file": "infos/121974267.test.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/130456589.library.intellij-info.txt",
-      "file": "infos/130456589.library.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/1144950366.binary.intellij-info.txt",
-      "file": "infos/1144950366.binary.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/libs/my_lib2/1015064034.my_lib2.intellij-info.txt",
-      "file": "infos/1015064034.my_lib2.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/generated/568401043.generated_files_lib.intellij-info.txt",
+      "file": "infos/568401043.generated_files_lib.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/kotlin/336099570.library.intellij-info.txt",
@@ -102,12 +82,16 @@
       "file": "infos/1037329685.current_java_toolchain.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/404578929.pytest_test.intellij-info.txt",
-      "file": "infos/404578929.pytest_test.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/libs/my_lib2/1015064034.my_lib2.intellij-info.txt",
+      "file": "infos/1015064034.my_lib2.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/kotlin/399914923.binary.intellij-info.txt",
-      "file": "infos/399914923.binary.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/libs/my_lib/881071007.my_lib.intellij-info.txt",
+      "file": "infos/881071007.my_lib.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/130456589.library.intellij-info.txt",
+      "file": "infos/130456589.library.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/2041630686.failing_test.intellij-info.txt",
@@ -122,16 +106,40 @@
       "file": "infos/529108891.current_cc_toolchain.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/961545204.library.intellij-info.txt",
-      "file": "infos/961545204.library.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/1144950366.binary.intellij-info.txt",
+      "file": "infos/1144950366.binary.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/cpp/1406821851.binary.intellij-info.txt",
+      "file": "infos/1406821851.binary.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/1534091239.failing_test.intellij-info.txt",
+      "file": "infos/1534091239.failing_test.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/1467111687.test.intellij-info.txt",
+      "file": "infos/1467111687.test.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/cpp/162177668.failing_test.intellij-info.txt",
+      "file": "infos/162177668.failing_test.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/1210426692.binary.intellij-info.txt",
       "file": "infos/1210426692.binary.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/cpp/1406821851.binary.intellij-info.txt",
-      "file": "infos/1406821851.binary.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/404578929.pytest_test.intellij-info.txt",
+      "file": "infos/404578929.pytest_test.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/961545204.library.intellij-info.txt",
+      "file": "infos/961545204.library.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/cpp/1785179486.test.intellij-info.txt",
+      "file": "infos/1785179486.test.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/kotlin/1945366511.test.intellij-info.txt",
@@ -142,24 +150,20 @@
       "file": "infos/955284914.Runner.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/cpp/1785179486.test.intellij-info.txt",
-      "file": "infos/1785179486.test.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/kotlin/399914923.binary.intellij-info.txt",
+      "file": "infos/399914923.binary.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/1534091239.failing_test.intellij-info.txt",
-      "file": "infos/1534091239.failing_test.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/cpp/162177668.failing_test.intellij-info.txt",
-      "file": "infos/162177668.failing_test.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/java/1467111687.test.intellij-info.txt",
-      "file": "infos/1467111687.test.json"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/python/121974267.test.intellij-info.txt",
+      "file": "infos/121974267.test.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/go/1044750117.library.intellij-info.txt",
       "file": "infos/1044750117.library.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/go/1472182100.binary.intellij-info.txt",
+      "file": "infos/1472182100.binary.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/go/937249472.failing_test.intellij-info.txt",
@@ -174,10 +178,6 @@
       "file": "infos/1302047943.test.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/go/1472182100.binary.intellij-info.txt",
-      "file": "infos/1472182100.binary.json"
-    },
-    {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_kotlin+/kotlin/compiler/117555951.kotlin-stdlib.intellij-info.txt",
       "file": "infos/117555951.kotlin-stdlib.json"
     },
@@ -188,6 +188,30 @@
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/262120918.kotlin-stdlib-sources_jar.intellij-info.txt",
       "file": "infos/262120918.kotlin-stdlib-sources_jar.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_cc+/1093249799.link_extra_lib.intellij-info.txt",
+      "file": "infos/1093249799.link_extra_lib.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/cpp/1469704813.link_extra_lib.intellij-info.txt",
+      "file": "infos/1469704813.link_extra_lib.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/cpp/1297945560.malloc.intellij-info.txt",
+      "file": "infos/1297945560.malloc.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/jdk/1732824127.TestRunner.intellij-info.txt",
+      "file": "infos/1732824127.TestRunner.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/1622870085.junit_junit.intellij-info.txt",
+      "file": "infos/1622870085.junit_junit.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/googletest+/1186091921.gtest_main.intellij-info.txt",
+      "file": "infos/1186091921.gtest_main.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_python++pip+pip_312_pytest/2129954655.pkg.intellij-info.txt",
@@ -206,18 +230,6 @@
       "file": "infos/714143097.com_google_guava_guava.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_cc+/1093249799.link_extra_lib.intellij-info.txt",
-      "file": "infos/1093249799.link_extra_lib.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/cpp/1469704813.link_extra_lib.intellij-info.txt",
-      "file": "infos/1469704813.link_extra_lib.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/cpp/1297945560.malloc.intellij-info.txt",
-      "file": "infos/1297945560.malloc.json"
-    },
-    {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools+remote_coverage_tools_extension+remote_coverage_tools/1582293857.Main.intellij-info.txt",
       "file": "infos/1582293857.Main.json"
     },
@@ -226,20 +238,16 @@
       "file": "infos/2098182619.all_lcov_merger_lib.json"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/1622870085.junit_junit.intellij-info.txt",
-      "file": "infos/1622870085.junit_junit.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/googletest+/1186091921.gtest_main.intellij-info.txt",
-      "file": "infos/1186091921.gtest_main.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/jdk/1732824127.TestRunner.intellij-info.txt",
-      "file": "infos/1732824127.TestRunner.json"
-    },
-    {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild-ST-3c676e537ed5/bin/external/rules_cc+/cc/private/bazel7/1978985020.optional_current_cc_toolchain.intellij-info.txt",
       "file": "infos/1978985020.optional_current_cc_toolchain@darwin_arm64-fastbuild-ST-3c676e537ed5.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_cc+/1000459600.empty_lib.intellij-info.txt",
+      "file": "infos/1000459600.empty_lib.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/cpp/740974855.empty_lib.intellij-info.txt",
+      "file": "infos/740974855.empty_lib.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_jvm_external+/private/tools/java/com/github/bazelbuild/rules_jvm_external/jar/10913020.AddJarManifestEntry.intellij-info.txt",
@@ -248,6 +256,14 @@
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_java+/toolchains/1460686252.current_java_toolchain.intellij-info.txt",
       "file": "infos/1460686252.current_java_toolchain.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/258409959.org_hamcrest_hamcrest_core.intellij-info.txt",
+      "file": "infos/258409959.org_hamcrest_hamcrest_core.json"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/googletest+/856432684.gtest.intellij-info.txt",
+      "file": "infos/856432684.gtest.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/1935359782.com_google_code_findbugs_jsr305.intellij-info.txt",
@@ -272,22 +288,6 @@
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/1122731833.org_checkerframework_checker_qual.intellij-info.txt",
       "file": "infos/1122731833.org_checkerframework_checker_qual.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_cc+/1000459600.empty_lib.intellij-info.txt",
-      "file": "infos/1000459600.empty_lib.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/bazel_tools/tools/cpp/740974855.empty_lib.intellij-info.txt",
-      "file": "infos/740974855.empty_lib.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/rules_jvm_external++maven+maven/258409959.org_hamcrest_hamcrest_core.intellij-info.txt",
-      "file": "infos/258409959.org_hamcrest_hamcrest_core.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/external/googletest+/856432684.gtest.intellij-info.txt",
-      "file": "infos/856432684.gtest.json"
     },
     {
       "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/external/rules_jvm_external+/private/tools/java/com/github/bazelbuild/rules_jvm_external/1895769523.rules_jvm_external.intellij-info.txt",

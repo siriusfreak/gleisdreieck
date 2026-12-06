@@ -286,7 +286,9 @@ pub fn debug_patch(args: &[String], d: &Debug) -> Vec<String> {
 }
 
 /// HG `TargetListParser.parseString`: splits the run-config `targets` text on spaces that precede `[@repo]//` or
-/// `:` (regex ` +(?=(?:@{1,2}[^@/ ]*)?//|:)`), so target names may contain spaces.
+/// `:` (regex ` +(?=(?:@{1,2}[^@/ ]*)?//|:)`), so target names may contain spaces. Extension: an exclusion
+/// `-[@repo]//…` also starts a new pattern (` +(?=-?(?:@{1,2}[^@/ ]*)?//|:)`), as the run-config form advertises
+/// (`//lib/... -//lib/legacy/...`).
 pub fn parse_target_list(text: &str) -> Vec<String> {
     let t = text.trim();
     if t.is_empty() {
@@ -319,10 +321,13 @@ pub fn parse_target_list(text: &str) -> Vec<String> {
     out
 }
 
-/// `(?:@{1,2}[^@/ ]*)?//|:` at the start of `s`.
+/// `(?:@{1,2}[^@/ ]*)?//|:` at the start of `s`, or `-(?:@{1,2}[^@/ ]*)?//` (an exclusion).
 fn starts_target(s: &str) -> bool {
     if s.starts_with("//") || s.starts_with(':') {
         return true;
+    }
+    if let Some(neg) = s.strip_prefix('-') {
+        return !neg.starts_with(':') && !neg.starts_with('-') && starts_target(neg);
     }
     let rest = s.strip_prefix("@@").or_else(|| s.strip_prefix('@'));
     match rest {

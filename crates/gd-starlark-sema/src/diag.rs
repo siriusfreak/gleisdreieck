@@ -359,6 +359,9 @@ fn validate_params(params: &[Param], out: &mut Vec<Diag>) {
 fn call_validation(cx: &Cx<'_>, out: &mut Vec<Diag>) {
     let calls = util::all_calls(&cx.p.file);
     let env = util::call_env_of(cx.name);
+    // One signature per builtin per pass (keyed by the builtin's address: `get` and `get_any` may answer different
+    // functions of the same name).
+    let mut builtin_sigs: HashMap<usize, crate::CallSignature> = HashMap::new();
     for call in calls {
         out.extend(calls::validate_order(call));
         let name = util::callee_name(call);
@@ -367,7 +370,11 @@ fn call_validation(cx: &Cx<'_>, out: &mut Vec<Diag>) {
             // HG: the callee resolves to the `bazel_dep` call, so neither provider yields a signature.
             continue;
         }
-        let Some((sig, builtin)) = calls::validation_target(cx.p, cx.a, cx.w, call) else { continue };
+        let Some(target) = calls::validation_target(cx.p, cx.a, cx.w, call) else { continue };
+        let (user_sig, builtin) = match target {
+            calls::ValidationTarget::Builtin(f) => (None, Some(f)),
+            calls::ValidationTarget::User(sig) => (Some(sig), None),
+        };
         if let Some(f) = builtin
             && let Some(env) = env
             && !f.env.contains(env)
@@ -379,7 +386,14 @@ fn call_validation(cx: &Cx<'_>, out: &mut Vec<Diag>) {
             out.push(err(call.callee.range(), codes::CALL_VALIDATION, m));
             continue;
         }
-        for mut d in calls::validate_against(&sig, call) {
+        let sig = match (&user_sig, builtin) {
+            (Some(sig), _) => sig,
+            (None, Some(f)) => {
+                builtin_sigs.entry(std::ptr::from_ref(f) as usize).or_insert_with(|| calls::params_of_builtin(f))
+            }
+            (None, None) => continue,
+        };
+        for mut d in calls::validate_against(sig, call) {
             if d.message.starts_with("Cannot find a parameter with name") {
                 add_remove_argument_fix(cx, call, d.range, &mut d);
             }
@@ -579,8 +593,9 @@ fn globs(cx: &Cx<'_>, out: &mut Vec<Diag>) {
             continue;
         }
         let Some((spec, includes)) = glob_spec(call) else { continue };
-        let allowed =
-            spec.allow_empty.unwrap_or_else(|| gd_label::glob::default_allow_empty(cx.w.bazel_version(), None));
+        let allowed = spec
+            .allow_empty
+            .unwrap_or_else(|| gd_label::glob::default_allow_empty(cx.w.bazel_version(), cx.w.disallow_empty_glob()));
         if allowed {
             continue;
         }

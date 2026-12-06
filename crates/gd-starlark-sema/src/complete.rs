@@ -203,12 +203,40 @@ fn target_candidates(
             }
         }
     }
+    // The enclosing target, as the index may answer it (`:own`, `//pkg:own`, `@//pkg:own`, `@@//pkg:own`): never a
+    // dependency of itself.
+    let own_labels = match own.filter(|o| !o.is_empty()) {
+        Some(o) if gd_starlark_syntax::file_kind(w.file_path()) == gd_starlark_syntax::FileKind::Build => {
+            own_target_labels(w, o)
+        }
+        _ => Vec::new(),
+    };
     for t in w.target_labels(prefix, LIMIT) {
+        if own_labels.contains(&t.label) {
+            continue;
+        }
         if seen.insert(t.label.clone()) {
             let mut cand = string_candidate(&t.label, CompletionKind::Value, content, Some(format!("3_{}", t.label)));
             cand.detail = Some(t.kind.clone());
             out.push(cand);
         }
+    }
+    out
+}
+
+/// The forms of the label of target `own` declared in the analysed BUILD file.
+fn own_target_labels(w: &dyn World, own: &str) -> Vec<String> {
+    let mut out = vec![format!(":{own}")];
+    if let Some(file) = w.file_label(w.file_path())
+        && let Some((pkg, _)) = file.rsplit_once(':')
+    {
+        let canonical = format!("{pkg}:{own}");
+        out.push(w.label_display(&canonical));
+        if let Some(rest) = canonical.strip_prefix("@@//") {
+            out.push(format!("//{rest}"));
+            out.push(format!("@//{rest}"));
+        }
+        out.push(canonical);
     }
     out
 }

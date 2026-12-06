@@ -198,6 +198,9 @@ pub struct LoadedView {
 /// `read(path)` gets normalised project-relative paths; `None` = missing. `files` lists the files read (main first);
 /// `problems` are the unsuppressed checks of every file (`missing_path` is not checked here: `read` cannot tell whether
 /// a binary exists). A main file that cannot be read gives the default view and one problem.
+/// Resource limits (not in hirschgarten; each gives an `unresolved_import` problem and skips the rest): imports nest
+/// at most 32 deep, at most 1024 files are read, and the merged view holds at most 250 000 entries (repeated imports
+/// merge again, so they could otherwise grow it exponentially).
 pub fn load(root_rel: &str, read: &mut dyn FnMut(&str) -> Option<String>) -> LoadedView {
     model::load(root_rel, read)
 }
@@ -295,7 +298,7 @@ pub fn hover(text: &str, offset: u32) -> Option<HoverContent> {
 }
 
 /// Quick fixes for the problems intersecting `range`: `python_debug_flags` → `debug_flags` (merge), deprecated
-/// `index_*` → `index`, "Suppress '<id>' for item/section" (warnings); and "Merge into the first '<name>' section"
+/// `index_*` → `index`, `Suppress '<id>' for item/section` (warnings); and `Merge into the first '<name>' section`
 /// for a repeated list section.
 pub fn code_actions(text: &str, range: TextRange) -> Vec<Fix> {
     edit::code_actions(text, range)

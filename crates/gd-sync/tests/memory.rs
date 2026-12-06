@@ -98,8 +98,8 @@ fn peak_heap_for_50k_targets() {
     let imported = graph.imported(-1);
     assert_eq!(imported.len(), n);
     stages.push(("imported", live(), peak()));
-    // S8b: the index (gd-index, WP2b) stays alive from here to the end of the sync (it is persisted after the
-    // shards and kept by the engine), so its retained size adds to every later stage.
+    // S8b: the aspect index (gd-index, WP2b) stays alive from here to the S9 merge into the query index, so its
+    // retained size adds to every later stage. It is returned unfinished (no lookup maps): the engine only merges it.
     let before_index = live();
     let index = gd_sync::index_from_graph(&graph, &imported, &|pkg: &str| Some(format!("{pkg}/BUILD.bazel")));
     let index_retained = live() - before_index;
@@ -137,7 +137,14 @@ fn peak_heap_for_50k_targets() {
     );
     // D12 budget for the gd-sync part of the pipeline (reduce → graph → imported → snapshot → shards).
     assert!(without_index <= 128 * MIB, "gd-sync pipeline peak {:.1} MiB > 128 MiB", mib(without_index));
-    // The TargetIndex alone retains ~80 MiB for 50 000 targets, so the combined peak exceeds the 128 MiB of
-    // DESIGN.md §2.4.10 (reported to the architect, docs/IFACE-CHANGES.md WP8b). Regression guard until resolved:
-    assert!(total <= 200 * MIB, "combined peak {:.1} MiB > 200 MiB", mib(total));
+    // The unfinished aspect index retains ~50 MiB for 50 000 targets (targets + deps). With its lookup maps built
+    // (`TargetIndex::finish`) it was ~81 MiB: the maps are never needed before the S9 merge (review finding, sync).
+    assert!(
+        index_retained <= 56 * MIB,
+        "aspect index retains {:.1} MiB > 56 MiB (lookup maps built?)",
+        mib(index_retained)
+    );
+    // The combined peak (~150 MiB) still exceeds the 128 MiB of DESIGN.md §2.4.10; the measured value and why it is
+    // safe under the 256 MiB wasm instance limit are recorded in DESIGN.md §7 (open issues). Regression guard:
+    assert!(total <= 160 * MIB, "combined peak {:.1} MiB > 160 MiB", mib(total));
 }

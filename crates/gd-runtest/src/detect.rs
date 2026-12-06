@@ -146,17 +146,30 @@ pub fn entry_point_class(t: &gd_index::TargetSummary) -> Option<String> {
 /// name) or the rules_kotlin way? `None` = cannot tell.
 ///
 /// As in HG the entry point may be the class holding the element or any class it holds: `com.x.Outer` matches
-/// `com.x.Outer$Inner` both ways.
+/// `com.x.Outer$Inner` both ways. For a method entry ([`filter_candidates`]) only the classes
+/// holding it count.
 pub fn entry_class_matches(t: &gd_index::TargetSummary, fqcn: &str) -> Option<bool> {
+    class_matches(t, fqcn, true)
+}
+
+/// [`entry_class_matches`] for a gutter entry: a [`EntryKind::TestMethod`] matches only its own class and the
+/// classes enclosing it (HG `collectClassNames` of a method element), not a class nested in its class — running
+/// `Outer$Inner` with the filter `Outer.testA$` finds no test.
+fn entry_matches(t: &gd_index::TargetSummary, entry: &EntryKind, fqcn: &str) -> Option<bool> {
+    class_matches(t, fqcn, !matches!(entry, EntryKind::TestMethod { .. }))
+}
+
+fn class_matches(t: &gd_index::TargetSummary, fqcn: &str, inner_too: bool) -> Option<bool> {
     if !is_jvm(t) {
         return None;
     }
     let entry = entry_point_class(t)?;
     let nested = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|r| r.starts_with('$'));
-    Some(entry == fqcn || nested(&entry, fqcn) || nested(fqcn, &entry))
+    Some(entry == fqcn || nested(&entry, fqcn) || (inner_too && nested(fqcn, &entry)))
 }
 
-/// Candidates for one gutter entry: targets answering `Some(true)` win; if none does, all are kept (HG). Python
+/// Candidates for one gutter entry: when a target answers `Some(true)`, those answering `Some(false)` are dropped
+/// (`None` = cannot tell stays); if none does, all are kept (HG). Python
 /// `Main` entries only in a target's `main_file` (HG `PythonBazelRunUtils.kt:33-81`).
 pub fn filter_candidates<'a>(
     cands: Vec<&'a gd_index::TargetSummary>,
@@ -175,9 +188,12 @@ pub fn filter_candidates<'a>(
         _ => None,
     };
     let Some(fqcn) = fqcn else { return cands };
-    let yes: Vec<&gd_index::TargetSummary> =
-        cands.iter().copied().filter(|t| entry_class_matches(t, &fqcn) == Some(true)).collect();
-    if yes.is_empty() { cands } else { yes }
+    let matches: Vec<Option<bool>> = cands.iter().map(|t| entry_matches(t, entry, &fqcn)).collect();
+    if !matches.contains(&Some(true)) {
+        return cands;
+    }
+    // HG `BazelContainingTargetsLocationsProvider`: YES and UNSURE stay, only NO is dropped.
+    cands.into_iter().zip(matches).filter(|(_, m)| *m != Some(false)).map(|(t, _)| t).collect()
 }
 
 /// The class of a `main` in a JVM file, by path (`Foo.kt` → `FooKt`, the Kotlin file facade).

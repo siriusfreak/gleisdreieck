@@ -755,7 +755,12 @@ impl HostIo for StdHostIo {
         }
         let text = read_text(Path::new(abs), abs)?;
         if self.recording && !gd_core::paths::is_within(&self.data_dir.to_string_lossy(), abs) {
-            self.reads.push(ExternalRead { abs: abs.to_string(), text: text.clone(), at_ms: wall_ms() });
+            // A file only stat'ed so far was recorded as empty (see `stat_external`): give it its content.
+            if let Some(r) = self.reads.iter_mut().find(|r| r.abs == abs && r.text.is_empty()) {
+                r.text.clone_from(&text);
+            } else {
+                self.reads.push(ExternalRead { abs: abs.to_string(), text: text.clone(), at_ms: wall_ms() });
+            }
         }
         Ok(text)
     }
@@ -765,7 +770,18 @@ impl HostIo for StdHostIo {
             return Err(IoError::Denied(format!("fs.read:{abs}")));
         }
         match std::fs::metadata(abs) {
-            Ok(m) => Ok(Some(m.len())),
+            Ok(m) => {
+                // Replay must see the same existence answer (e.g. S10's library-jar check): record an existing file
+                // outside the data dir as an empty external file (its content is filled in if it is read later).
+                if self.recording
+                    && m.is_file()
+                    && !gd_core::paths::is_within(&self.data_dir.to_string_lossy(), abs)
+                    && !self.reads.iter().any(|r| r.abs == abs)
+                {
+                    self.reads.push(ExternalRead { abs: abs.to_string(), text: String::new(), at_ms: wall_ms() });
+                }
+                Ok(Some(m.len()))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io_error(abs, &e)),
         }
@@ -1077,6 +1093,28 @@ mod tests {
         let ext = bep.to_string_lossy().into_owned();
         io.read_external(&ext).unwrap();
         assert_eq!(io.reads().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recording_keeps_stat_only_files_and_fills_them_when_read() {
+        let root = tmp("rec-stat");
+        let mut io = StdHostIo::new(&root.join("state")).unwrap();
+        io.set_recording(true);
+        let jar = root.join("lib.jar");
+        let xml = root.join("test.xml");
+        std::fs::write(&jar, "PK").unwrap();
+        std::fs::write(&xml, "<testsuites/>").unwrap();
+        let (jar, xml) = (jar.to_string_lossy().into_owned(), xml.to_string_lossy().into_owned());
+        let missing = root.join("missing.jar").to_string_lossy().into_owned();
+        assert_eq!(io.stat_external(&jar).unwrap(), Some(2));
+        assert_eq!(io.stat_external(&missing).unwrap(), None);
+        assert!(io.stat_external(&root.to_string_lossy()).unwrap().is_some());
+        assert_eq!(io.stat_external(&xml).unwrap(), Some(13));
+        assert_eq!(io.read_external(&xml).unwrap(), "<testsuites/>");
+        // The stat'ed jar is kept (empty: replay only needs it to exist); the stat'ed and read xml once, with content.
+        let reads: Vec<(&str, &str)> = io.reads().iter().map(|r| (r.abs.as_str(), r.text.as_str())).collect();
+        assert_eq!(reads, vec![(jar.as_str(), ""), (xml.as_str(), "<testsuites/>")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

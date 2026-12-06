@@ -49,9 +49,15 @@ fn computed_from_the_index_when_no_file_exists() {
     let t = v.iter().find(|c| c.launch.config.id == foo).unwrap();
     assert_eq!(t.launch.config.name, "test //java/com/x:FooTest");
     assert_eq!(t.launch.config.args[..2], ["test".to_string(), "//java/com/x:FooTest".to_string()]);
-    let bep =
-        format!("--build_event_json_file=/openidea/plugin-data/mock/files/{}", gd_runtest::ids::bep_file_for(&foo));
+    // Per-root BEP file name (two windows exporting the same label never share one).
+    let h = gd_engine::persist::root_hash(ROOT);
+    let plain = gd_runtest::ids::bep_file_for(&foo);
+    let bep = format!(
+        "--build_event_json_file=/openidea/plugin-data/mock/files/bep-run-{h}-{}",
+        plain.strip_prefix("bep-run-").unwrap()
+    );
     assert!(t.launch.config.args.contains(&bep), "{:?}", t.launch.config.args);
+    assert_eq!(p.exported.args_of(Some(ROOT), &foo).unwrap().1, t.launch.config.args.as_slice(), "recorded as sent");
     assert!(p.exported.has(ROOT, &foo));
     assert!(!p.exported.has(ROOT, "bz-t-0000000000000000"));
 }
@@ -87,4 +93,31 @@ fn adhoc_only_before_the_first_sync() {
     let v = execution_configurations(&mut p, "/elsewhere/");
     assert_eq!(ids(&v), ["bz-adhoc-test", "bz-adhoc-run", "bz-adhoc-build"]);
     assert!(p.exported.has("/elsewhere", "bz-adhoc-run"));
+}
+
+#[test]
+fn per_target_bep_files_are_named_per_root_and_other_names_are_kept() {
+    let id = "bz-t-0123456789abcdef";
+    let plain = gd_runtest::ids::bep_file_for(id);
+    let tail = plain.strip_prefix("bep-run-").unwrap();
+    let mut args: Vec<String> = vec![
+        "test".into(),
+        "//a:b".into(),
+        format!("--build_event_json_file=/data/{plain}"),
+        "--build_event_json_file=/data/bep-run-adhoc-1.json".into(),
+        "--".into(),
+        format!("--build_event_json_file=/data/{plain}"),
+    ];
+    let mut a = args.clone();
+    root_bep_file("aaaa", id, &mut a);
+    root_bep_file("bbbb", id, &mut args);
+    assert_eq!(a[2], format!("--build_event_json_file=/data/bep-run-aaaa-{tail}"));
+    assert_eq!(args[2], format!("--build_event_json_file=/data/bep-run-bbbb-{tail}"));
+    assert_ne!(a[2], args[2], "two roots, two files");
+    assert_eq!(a[3], "--build_event_json_file=/data/bep-run-adhoc-1.json");
+    assert_eq!(a[5], format!("--build_event_json_file=/data/{plain}"), "program args after -- untouched");
+    // Idempotent: an already per-root name is kept.
+    let before = a.clone();
+    root_bep_file("aaaa", id, &mut a);
+    assert_eq!(a, before);
 }

@@ -696,3 +696,49 @@ fn kotlin_companion_and_anonymous_objects_keep_the_enclosing_class() {
     assert!(kinds.contains(&&EntryKind::TestMethod { fqcn: "com.x.A".into(), method: "t".into() }), "{kinds:?}");
     assert!(kinds.contains(&&EntryKind::TestClass { fqcn: "com.x.A".into() }), "{kinds:?}");
 }
+
+#[test]
+fn target_list_parser_splits_before_exclusions() {
+    assert_eq!(
+        argv::parse_target_list("//app:main //lib/... -//lib/legacy/..."),
+        s(&["//app:main", "//lib/...", "-//lib/legacy/..."])
+    );
+    assert_eq!(argv::parse_target_list("//a/... -@r//x:y -@@r+//z"), s(&["//a/...", "-@r//x:y", "-@@r+//z"]));
+    // A `-` word that is not a pattern stays part of the name.
+    assert_eq!(argv::parse_target_list("//a:b -c --//d"), s(&["//a:b -c --//d"]));
+    // The exclusion reaches Bazel as its own argument, after `--`.
+    let req = Request::new(Mode::Test, argv::parse_target_list("//app:main //lib/... -//lib/legacy/..."));
+    let a = argv::args(&req, &common());
+    let sep = a.iter().position(|x| x == "--").unwrap_or(a.len());
+    assert_eq!(a.get(sep + 1..), Some(&s(&["//app:main", "//lib/...", "-//lib/legacy/..."])[..]));
+}
+
+#[test]
+fn unsure_targets_stay_and_methods_do_not_match_nested_entry_points() {
+    let files = ["java/com/x/FooTest.java"];
+    let yes = target("//java/com/x:FooTest", "java_test", &files);
+    // java_test with a custom runner and no test_class: UNSURE (HG keeps it next to the YES target).
+    let mut unsure = target("//java/com/x:integration", "java_test", &files);
+    unsure.main_class = Some("com.x.CustomRunner".into());
+    let mut no = target("//java/com/x:other", "java_test", &files);
+    no.test_class = Some("com.x.Other".into());
+    let entry = EntryKind::TestMethod { fqcn: "com.x.FooTest".into(), method: "testA".into() };
+    let got = detect::filter_candidates(vec![&yes, &unsure, &no], &entry, "java/com/x/FooTest.java");
+    assert_eq!(
+        got.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(),
+        ["//java/com/x:FooTest", "//java/com/x:integration"]
+    );
+    // A method of Outer does not match a target running Outer$Inner; the class Outer (holding Inner) does.
+    let mut inner = target("//java/com/x:inner", "java_test", &["java/com/x/Outer.java"]);
+    inner.test_class = Some("com.x.Outer$Inner".into());
+    let mut outer = target("//java/com/x:outer", "java_test", &["java/com/x/Outer.java"]);
+    outer.test_class = Some("com.x.Outer".into());
+    let method = EntryKind::TestMethod { fqcn: "com.x.Outer".into(), method: "testA".into() };
+    let got = detect::filter_candidates(vec![&inner, &outer], &method, "java/com/x/Outer.java");
+    assert_eq!(got.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["//java/com/x:outer"]);
+    let class = EntryKind::TestClass { fqcn: "com.x.Outer".into() };
+    assert_eq!(detect::filter_candidates(vec![&inner, &outer], &class, "java/com/x/Outer.java").len(), 2);
+    // A method of Outer$Inner still matches a target running the enclosing Outer.
+    let in_inner = EntryKind::TestMethod { fqcn: "com.x.Outer$Inner".into(), method: "testB".into() };
+    assert_eq!(detect::filter_candidates(vec![&inner, &outer], &in_inner, "java/com/x/Outer.java").len(), 2);
+}

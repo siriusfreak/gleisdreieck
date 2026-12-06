@@ -46,6 +46,11 @@ impl Exported {
             .find_map(|(r, e)| e.args.get(id).map(|a| (r.as_str(), a.as_slice())))
     }
 
+    /// The roots whose last export lists `id`.
+    pub fn roots_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.roots.iter().filter(move |(_, e)| e.args.contains_key(id)).map(|(r, _)| r.as_str())
+    }
+
     /// Records a list returned to the host.
     pub fn record(&mut self, root: &str, program: &str, specs: &[ConfigSpec]) {
         let args = specs.iter().map(|s| (s.id.clone(), s.args.clone())).collect();
@@ -68,9 +73,31 @@ pub fn execution_configurations(p: &mut Gleisdreieck, project_root: &str) -> Vec
     let specs = specs_for(p, &root);
     let valid: Vec<ConfigSpec> = specs.into_iter().filter(configs::is_valid).take(configs::MAX_ENTRIES).collect();
     let mut seen = std::collections::BTreeSet::new();
-    let valid: Vec<ConfigSpec> = valid.into_iter().filter(|s| seen.insert(s.id.clone())).collect();
+    let mut valid: Vec<ConfigSpec> = valid.into_iter().filter(|s| seen.insert(s.id.clone())).collect();
+    let h = gd_engine::persist::root_hash(&root);
+    for s in &mut valid {
+        root_bep_file(&h, &s.id, &mut s.args);
+    }
     p.exported.record(&root, program, &valid);
     valid.iter().map(|s| to_sdk(s, program)).collect()
+}
+
+/// Gives a per-target config's BEP file a per-root name: `<dir>/bep-run-<hex16 of id>.json` →
+/// `<dir>/bep-run-<h>-<hex16 of id>.json`. Config ids hash only the label and the plugin data dir is shared by every
+/// window, so two projects (worktrees of one repository) exporting the same label would otherwise write one BEP file
+/// and read each other's results (§4.4.1: concurrent runs never share one). Other names (ad-hoc, already per-root)
+/// are kept.
+pub fn root_bep_file(h: &str, id: &str, args: &mut [String]) {
+    const FLAG: &str = "--build_event_json_file=";
+    let plain = gd_runtest::ids::bep_file_for(id);
+    let Some(tail) = plain.strip_prefix("bep-run-") else { return };
+    for a in args.iter_mut().take_while(|a| a.as_str() != "--") {
+        if let Some(path) = a.strip_prefix(FLAG)
+            && let Some(dir) = path.strip_suffix(plain.as_str()).filter(|d| d.is_empty() || d.ends_with('/'))
+        {
+            *a = format!("{FLAG}{dir}bep-run-{h}-{tail}");
+        }
+    }
 }
 
 /// The specs of `root`: `runconfigs-<h>.json` (written by the engine at every sync and on settings/MRU changes),

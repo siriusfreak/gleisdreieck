@@ -438,3 +438,90 @@ fn postponed_generic_xml_amends_the_failure() {
         "{last:?}"
     );
 }
+
+/// A target that did not run in this invocation has no test.xml of its own: the lookup's `bazel-testlogs` fallback
+/// would hand back the previous run's file, whose cases must not appear as this run's results.
+#[test]
+fn targets_that_did_not_run_read_no_test_xml() {
+    let old = r#"<testsuites><testsuite name="com.x.FooTest"><testcase name="testA" classname="com.x.FooTest" time="0.1"/></testsuite></testsuites>"#;
+    for (line, failed) in [
+        ("//x:foo_test   FAILED TO BUILD", true),
+        ("//x:foo_test   NO STATUS", false),
+        ("//x:foo_test   SKIPPED", false),
+    ] {
+        let mut l = MapLookup::default().lang("//x:foo_test", Lang::Java).xml("//x:foo_test", 1, 1, old);
+        let ev = run(&format!("{line}\n"), &mut l);
+        assert!(l.calls.is_empty(), "{line}: read {:?}", l.calls);
+        assert!(!ev.iter().any(|e| e.id().starts_with("S:") || e.id().starts_with("C:")), "{line}: {ev:?}");
+        let last = ev.iter().rev().find(|e| e.id() == "T://x:foo_test");
+        if failed {
+            assert!(matches!(last, Some(TestEvent::Failed { .. })), "{line}: {last:?}");
+        } else {
+            assert!(matches!(last, Some(TestEvent::Skipped { .. })), "{line}: {last:?}");
+        }
+    }
+    // A target that ran still reads its test.xml at the summary (`--test_output=errors|summary`).
+    let mut l = MapLookup::default().lang("//x:foo_test", Lang::Java).xml("//x:foo_test", 1, 1, old);
+    let ev = run("//x:foo_test   PASSED in 0.4s\n", &mut l);
+    assert!(render(&ev).contains("testA"), "{}", render(&ev));
+}
+
+/// Run Anything keeps the user's argv: target patterns after a flag are still the base's labels, not flags.
+#[test]
+fn select_tests_drops_base_labels_wherever_they_stand() {
+    let b = s(&["test", "--config=ci", "//a:b", "//c:d", "--test_output=all", "-//c:legacy", "rel/pkg:t", "x/..."]);
+    let a = select_tests(&b, &[s(&["//java:t", "com.x.A", "t"])], &lang_of);
+    assert_eq!(a, Some(s(&["test", "//java:t", "--config=ci", "--test_output=all", "--test_filter=com.x.A.t$"])));
+    // Values of `--name value` flags stay, also label values of label-valued flags; boolean flags take none.
+    let b = s(&[
+        "test",
+        "--config",
+        "ci",
+        "-c",
+        "opt",
+        "--platforms",
+        "//plat:linux",
+        "--keep_going",
+        "//a:b",
+        "--nocache_test_results",
+        "//c:d",
+        "--test_filter",
+        "old",
+    ]);
+    let a = select_tests(&b, &[s(&["//java:t", "com.x.A", "t"])], &lang_of);
+    assert_eq!(
+        a,
+        Some(s(&[
+            "test",
+            "//java:t",
+            "--config",
+            "ci",
+            "-c",
+            "opt",
+            "--platforms",
+            "//plat:linux",
+            "--keep_going",
+            "--nocache_test_results",
+            "--test_filter=com.x.A.t$"
+        ]))
+    );
+}
+
+/// Rerunning a whole Python target drops the pytest selection of the run it reruns (an ad-hoc gutter run).
+#[test]
+fn select_tests_whole_python_target_drops_old_pytest_selection() {
+    let b = s(&[
+        "test",
+        "//py:t",
+        "--test_arg=py/t_test.py::TestK::test_x",
+        "--test_arg=py/u_test.py",
+        "--test_arg=--verbose",
+        "--test_env=PYTEST_ADDOPTS=--junitxml=${XML_OUTPUT_FILE} -o junit_family=xunit1",
+    ]);
+    let a = select_tests(&b, &[s(&["//py:t"])], &lang_of).unwrap_or_default();
+    assert_eq!(a.iter().filter(|x| x.starts_with("--test_arg=")).collect::<Vec<_>>(), ["--test_arg=--verbose"]);
+    // Other languages keep their test arguments.
+    let b = s(&["test", "//cc:t", "--test_arg=py/x.py"]);
+    let a = select_tests(&b, &[s(&["//cc:t"])], &lang_of).unwrap_or_default();
+    assert!(a.contains(&"--test_arg=py/x.py".to_string()), "{a:?}");
+}

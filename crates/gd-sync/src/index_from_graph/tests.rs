@@ -119,7 +119,7 @@ fn summaries_from_graph() {
     assert_eq!(guava.langs, vec![Lang::Java]);
     assert_eq!(idx.get("//:root").unwrap().build_file.as_deref(), Some("BUILD.bazel"));
 
-    // lookups work on the finished index
+    // lookups work on the unfinished index too (fallback)
     assert_eq!(idx.targets_for_file("java/Lib.java").len(), 1);
     let ex: Vec<&str> = idx.executables_for_file("java/Lib.java").iter().map(|t| t.label.as_str()).collect();
     assert_eq!(ex, vec!["//java:bin"]);
@@ -167,4 +167,31 @@ fn odd_build_file_answers() {
         let idx = index_from_graph(&g, &all(&g), &|_| answer.clone());
         assert_eq!(idx.get("//java:lib").unwrap().build_file.as_deref(), want);
     }
+}
+
+/// Review finding (memory): the aspect index is only ever merged, so it must not carry lookup maps from S8b to the
+/// S9 merge. The maps are private to gd-index; their `Debug` form shows whether they were built. The memory test
+/// (`tests/memory.rs`) bounds the retained size.
+#[test]
+fn aspect_index_is_not_finished_but_merges_and_looks_up() {
+    let g = graph();
+    let aspect = index_from_graph(&g, &all(&g), &build_file_in);
+    assert!(format!("{aspect:?}").contains("built_for: None"), "lookup maps must not be built");
+    // sorted by label without finish()
+    let labels: Vec<&str> = aspect.targets.iter().map(|t| t.label.as_str()).collect();
+    let mut sorted = labels.clone();
+    sorted.sort_unstable();
+    assert_eq!(labels, sorted);
+    // finishing it changes nothing but the maps
+    let mut finished = aspect.clone();
+    finished.finish();
+    assert_eq!(finished, aspect);
+    assert_eq!(finished.targets, aspect.targets);
+    assert_eq!(finished.deps, aspect.deps);
+    // merged into an empty index (no query index): the result is finished and answers lookups
+    let mut idx = TargetIndex::default();
+    idx.merge(aspect);
+    assert!(!format!("{idx:?}").contains("built_for: None"), "merge finishes the destination");
+    let ex: Vec<&str> = idx.executables_for_file("java/Lib.java").iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(ex, vec!["//java:bin"]);
 }

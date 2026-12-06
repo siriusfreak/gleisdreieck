@@ -112,6 +112,19 @@ fn configs_come_from_this_file_and_its_imports() {
     let items = completion(&mut p, &doc(text), Position::new(2, 16), None);
     assert_eq!(labels(&items), ["ci", "deep", "remote"]);
     assert_eq!(range_text(text, items[0].replace.unwrap()), "r");
+    // `--config <name>` (separate value, verifier gap): the same names, replacing only the typed value.
+    let text = "import %workspace%/tools/common.bazelrc\nbuild:ci --keep_going\nbuild --config r";
+    let items = completion(&mut p, &doc(text), Position::new(2, 16), None);
+    assert_eq!(labels(&items), ["ci", "deep", "remote"]);
+    assert_eq!(range_text(text, items[0].replace.unwrap()), "r");
+    let text = "build:ci --keep_going\nbuild --config\t";
+    let items = completion(&mut p, &doc(text), Position::new(1, 15), None);
+    assert_eq!(labels(&items), ["ci"]);
+    // Not after another flag, not for a flag typed after `--config`, not across lines.
+    assert!(spaced_config_value("build --jobs r", 13, "r").is_none());
+    assert!(spaced_config_value("build --config --k", 15, "--k").is_none());
+    assert!(spaced_config_value("build --config\nr", 15, "r").is_none());
+    assert!(spaced_config_value("--config r", 9, "r").is_some());
     // Only the config positions read imports.
     assert!(at_config_position(text, text.find("build:ci").unwrap() + 6));
     assert!(!at_config_position(text, text.find("--keep").unwrap() + 3));

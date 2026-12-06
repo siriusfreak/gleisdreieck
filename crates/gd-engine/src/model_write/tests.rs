@@ -25,16 +25,21 @@ fn absent_files_are_written_and_recorded() {
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
     let rep = write(&mut io, &mut meta, ALL);
-    assert_eq!(rep.written, vec![DOT_PROJECT, DOT_CLASSPATH, PYRIGHT]);
+    assert_eq!(rep.written, vec![DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT]);
     assert!(rep.user_owned.is_empty() && rep.errors.is_empty());
-    for f in [DOT_PROJECT, DOT_CLASSPATH, PYRIGHT] {
+    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT] {
         let text = io.project_file(ROOT, f).unwrap();
         assert_eq!(meta.written.get(f), Some(&content_hash(text)), "{f}");
     }
     let cp = io.project_file(ROOT, DOT_CLASSPATH).unwrap();
     assert!(cp.contains(r#"<classpathentry kind="src" path="app/src/main/java"/>"#), "{cp}");
     assert!(cp.contains("guava.jar") && cp.contains("sourcepath="), "{cp}");
-    assert!(cp.contains("JavaSE-21"), "{cp}");
+    // The default JRE (the IDE binds it to the project JDK); the level is in the JDT preferences.
+    assert!(cp.contains(r#"<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER"/>"#), "{cp}");
+    assert!(!cp.contains("JavaSE-"), "{cp}");
+    let prefs = io.project_file(ROOT, JDT_PREFS).unwrap();
+    assert!(prefs.contains("org.eclipse.jdt.core.builder.resourceCopyExclusionFilter=*"), "{prefs}");
+    assert!(prefs.contains("org.eclipse.jdt.core.compiler.compliance=21"), "{prefs}");
     let project = io.project_file(ROOT, DOT_PROJECT).unwrap();
     assert!(project.contains("<name>ws</name>"), "the project directory's name: {project}");
     let py = io.project_file(ROOT, PYRIGHT).unwrap();
@@ -49,7 +54,7 @@ fn our_files_are_rewritten_only_when_the_model_changes() {
     let n = project_writes(&io).len();
     // Same model: nothing rewritten (no file-watcher churn), hashes kept.
     let rep = write(&mut io, &mut meta, ALL);
-    assert_eq!(rep.unchanged, vec![DOT_PROJECT, DOT_CLASSPATH, PYRIGHT]);
+    assert_eq!(rep.unchanged, vec![DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT]);
     assert_eq!(project_writes(&io).len(), n);
     // A changed model rewrites our files.
     let mut m = sample_model();
@@ -74,6 +79,75 @@ fn user_files_are_left_alone_by_the_sync() {
     assert!(rep.written.is_empty());
     assert_eq!(io.write_log().len(), before, "nothing written");
     assert_eq!(io.project_file(ROOT, PYRIGHT), Some("{\"typeCheckingMode\": \"strict\"}\n"));
+}
+
+/// The `<filter>` element jdtls adds to `.project` at every start (Eclipse formatting, timestamp id; 253 bytes).
+const JDTLS_FILTER: &str = "\t\t<filter>\n\t\t\t<id>1765061628311</id>\n\t\t\t<name></name>\n\t\t\t<type>26</type>\n\t\t\t<matcher>\n\t\t\t\t<id>org.eclipse.core.resources.regexFilterMatcher</id>\n\t\t\t\t<arguments>node_modules|\\.git|__CREATED_BY_JAVA_LANGUAGE_SERVER__</arguments>\n\t\t\t</matcher>\n\t\t</filter>\n";
+
+/// What jdtls does to our `.project`: its filter is inserted into `<filteredResources>`.
+fn jdtls_rewrite(ours: &str) -> String {
+    let at = ours.find("\t</filteredResources>").unwrap();
+    let (head, tail) = ours.split_at(at);
+    format!("{head}{JDTLS_FILTER}{tail}")
+}
+
+/// Runtime finding (m3-model): jdtls rewrote `.project` at every start, so every later sync found it "edited outside
+/// the plugin" and warned. Its own filter is now ignored by the ownership check and kept on rewrites.
+#[test]
+fn jdtls_filter_in_dot_project_keeps_it_ours() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    write(&mut io, &mut meta, ALL);
+    let ours = io.project_file(ROOT, DOT_PROJECT).unwrap().to_string();
+    let touched = jdtls_rewrite(&ours);
+    assert_eq!(touched.len() - ours.len(), 253, "the size jdtls adds in the runtime report");
+    io.add_project_file(ROOT, DOT_PROJECT, &touched);
+    let n = project_writes(&io).len();
+    let rep = write(&mut io, &mut meta, ALL);
+    assert!(rep.user_owned.is_empty(), "{rep:?}");
+    assert!(rep.unchanged.contains(&DOT_PROJECT.to_string()), "{rep:?}");
+    assert_eq!(project_writes(&io).len(), n, "not rewritten (jdtls would only add its filter again)");
+    assert_eq!(io.project_file(ROOT, DOT_PROJECT), Some(touched.as_str()));
+
+    // A rewrite (new project content: the directory was renamed) keeps jdtls' filter, and the result is still ours.
+    let old_text = gd_model_writers::eclipse_project("old");
+    let mut renamed_meta = Meta::new("/other/renamed");
+    renamed_meta.written.insert(DOT_PROJECT.into(), content_hash(&old_text));
+    io.add_project_file("/other/renamed", DOT_PROJECT, &jdtls_rewrite(&old_text));
+    let mut m = sample_model();
+    m.python = None;
+    let rep = write_files(&mut io, "/other/renamed", &mut renamed_meta, &m, "", ALL);
+    assert!(rep.written.contains(&DOT_PROJECT.to_string()), "{rep:?}");
+    let written = io.project_file("/other/renamed", DOT_PROJECT).unwrap().to_string();
+    assert!(written.contains("<name>renamed</name>") && written.contains(JDTLS_FILTER), "{written}");
+    assert_eq!(split_jdtls_filters(&written).0, gd_model_writers::eclipse_project("renamed"));
+    let rep = write_files(&mut io, "/other/renamed", &mut renamed_meta, &m, "", ALL);
+    assert!(rep.unchanged.contains(&DOT_PROJECT.to_string()), "ours after the rewrite: {rep:?}");
+
+    // Another edit is still the user's.
+    io.add_project_file(ROOT, DOT_PROJECT, &touched.replace("javanature", "javanature-x"));
+    let rep = write(&mut io, &mut meta, ALL);
+    assert_eq!(rep.user_owned, vec![DOT_PROJECT]);
+}
+
+#[test]
+fn jdtls_filters_are_split_off_and_put_back() {
+    // A `.project` without `<filteredResources>`: jdtls creates the block, which is removed with its filter.
+    let plain = "<projectDescription>\n\t<name>x</name>\n</projectDescription>\n";
+    let touched = format!(
+        "<projectDescription>\n\t<name>x</name>\n\t<filteredResources>\n{JDTLS_FILTER}\t</filteredResources>\n</projectDescription>\n"
+    );
+    let (stripped, removed) = split_jdtls_filters(&touched);
+    assert_eq!(stripped, plain);
+    assert_eq!(removed, vec![JDTLS_FILTER.to_string()]);
+    // Other filters stay.
+    let ours = gd_model_writers::eclipse_project("ws");
+    assert_eq!(split_jdtls_filters(&ours), (ours.clone(), Vec::new()));
+    let (back, removed) = split_jdtls_filters(&jdtls_rewrite(&ours));
+    assert_eq!(back, ours);
+    assert_eq!(with_jdtls_filters(&ours, &removed), jdtls_rewrite(&ours));
+    // No `<filteredResources>` in the new text: nothing to put back into.
+    assert_eq!(with_jdtls_filters(plain, &removed), plain);
 }
 
 #[test]
@@ -136,7 +210,7 @@ fn write_errors_are_reported() {
     io.revoke("project.write");
     let mut meta = Meta::new(ROOT);
     let rep = write(&mut io, &mut meta, ALL);
-    assert_eq!(rep.errors.len(), 3);
+    assert_eq!(rep.errors.len(), 4);
     assert!(meta.written.is_empty(), "no hash without a write");
 }
 
@@ -166,9 +240,11 @@ fn sync_writes_language_server_files_recorded() {
     assert!(cp.contains(r#"kind="src""#), "{cp}");
     assert!(io.project_file(ROOT, DOT_PROJECT).is_some());
     assert!(io.project_file(ROOT, PYRIGHT).is_some());
-    assert!(outputs(&effects).contains("language-server files written: .project, .classpath, pyrightconfig.json"));
+    assert!(outputs(&effects).contains(
+        "language-server files written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, pyrightconfig.json"
+    ));
     let meta = stored_meta(&io);
-    for f in [DOT_PROJECT, DOT_CLASSPATH, PYRIGHT] {
+    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT] {
         assert_eq!(meta.written.get(f), Some(&content_hash(io.project_file(ROOT, f).unwrap())), "{f}");
     }
 
@@ -229,8 +305,8 @@ fn write_model_request_cases() {
     e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
     let effects = run(&mut io, &mut e, &s);
     let (_, body, _) = notification(&effects, "Language-server files updated").unwrap();
-    assert_eq!(body, "Written: .project, .classpath, pyrightconfig.json.");
-    assert_eq!(stored_meta(&io).written.len(), 3);
+    assert_eq!(body, "Written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, pyrightconfig.json.");
+    assert_eq!(stored_meta(&io).written.len(), 4);
     // Again: up to date.
     e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
     let effects = run(&mut io, &mut e, &s);
@@ -340,23 +416,48 @@ fn gitignore_lists_only_generated_files() {
         Some("/bazel-*\n.project\n\n# gleisdreieck (Bazel)\n/.bazelbsp/\n")
     );
 
-    // After the model files are written: .classpath, bazel-ide-out and pyrightconfig.json (.project is present).
+    // After the model files are written: only jdtls' output dir. The language-server files themselves are never
+    // ignored (the IDE stops delivering changes of ignored files, so jdtls / pyright would not reload them).
     e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
     let _ = run(&mut io, &mut e, &s);
     io.advance(61_000); // identical notification titles are rate-limited (60 s)
     e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
     let effects = run(&mut io, &mut e, &s);
     let (_, body, _) = notification(&effects, "Generated files added to .gitignore").unwrap();
-    assert_eq!(body, "Added /.classpath, /bazel-ide-out/, /pyrightconfig.json.");
+    assert_eq!(body, "Added /bazel-ide-out/.");
     let gi = io.project_file(ROOT, ".gitignore").unwrap();
-    assert!(
-        gi.ends_with("# gleisdreieck (Bazel)\n/.bazelbsp/\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n"),
-        "{gi}"
-    );
+    assert!(gi.ends_with("# gleisdreieck (Bazel)\n/.bazelbsp/\n/bazel-ide-out/\n"), "{gi}");
     // Up to date now.
     e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
     let effects = run(&mut io, &mut e, &s);
     assert_eq!(notifications(&effects), vec![".gitignore is up to date"]);
+}
+
+/// Runtime finding (m3-model): `.classpath`, `.project` and `pyrightconfig.json` in `.gitignore` stop their live
+/// reload. Blocks written by earlier versions lose those entries; the user's own lines stay.
+#[test]
+fn gitignore_drops_live_model_files_from_our_block() {
+    let mut io = FakeIo::new();
+    commit_sync(&mut io, sample_model(), Outcome::Complete, &sample_index());
+    io.add_project_file(ROOT, ".bazelbsp/config/aspect.bzl", "");
+    let old = "/out\n.project\n\n# gleisdreieck (Bazel)\n/.bazelbsp/\n/.project\n/.classpath\n/bazel-ide-out/\n\
+               /pyrightconfig.json\n\n# more\n/x\n";
+    io.add_project_file(ROOT, ".gitignore", old);
+    let mut e = synced_engine(&mut io);
+    let s = Settings::default();
+    e.submit(&mut io, ROOT, &s, Request::AddGitignore).unwrap();
+    let effects = run(&mut io, &mut e, &s);
+    let (_, body, _) = notification(&effects, "Generated files added to .gitignore").unwrap();
+    assert_eq!(
+        body,
+        "Removed /.project, /.classpath, /pyrightconfig.json (ignored files are not reloaded by the language servers)."
+    );
+    assert_eq!(
+        io.project_file(ROOT, ".gitignore"),
+        Some("/out\n.project\n\n# gleisdreieck (Bazel)\n/.bazelbsp/\n/bazel-ide-out/\n\n# more\n/x\n")
+    );
+    assert_eq!(without_live_model_entries("# gleisdreieck (Bazel)\n/.bazelbsp/"), None);
+    assert_eq!(without_live_model_entries("# gleisdreieck (Bazel)\n/.project"), Some("# gleisdreieck (Bazel)".into()));
 }
 
 #[test]
@@ -387,16 +488,16 @@ fn line_diff_shows_changes() {
 fn header_of_a_committed_snapshot() {
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
-    assert!(committed(&mut io, &meta, &h()).is_none());
+    assert!(committed(&mut io, &meta).is_none());
     commit_sync(&mut io, sample_model(), Outcome::Partial { errors: 2 }, &sample_index());
     meta = stored_meta(&io);
-    let (model, info, outcome) = committed(&mut io, &meta, &h()).unwrap();
+    let (model, info, outcome) = committed(&mut io, &meta).unwrap();
     assert_eq!(model, sample_model());
     assert_eq!(info.workspace, ROOT);
     assert_eq!(outcome, Some(Outcome::Partial { errors: 2 }));
     // A damaged header is "no snapshot".
     io.write_data(&crate::persist::names::snap(&h(), 0), "{").unwrap();
-    assert!(committed(&mut io, &meta, &h()).is_none());
+    assert!(committed(&mut io, &meta).is_none());
 }
 
 #[test]

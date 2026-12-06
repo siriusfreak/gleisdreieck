@@ -9,6 +9,16 @@ fn foo_id() -> String {
     config_id(ConfigKind::Test, "//java/com/x:FooTest")
 }
 
+/// The per-root BEP file of a per-target config (`configs::root_bep_file`).
+fn bep_of(root: &str, id: &str) -> String {
+    let plain = ids::bep_file_for(id);
+    format!("{DATA}/bep-run-{}-{}", persist::root_hash(root), plain.strip_prefix("bep-run-").unwrap())
+}
+
+fn key(id: &str) -> String {
+    crate::run::tests::run_key(Some(ROOT), id)
+}
+
 #[test]
 fn a_listed_per_target_config_is_started_with_the_filter_only() {
     let host = MockHost::install().with_capabilities(ALL_CAPS);
@@ -27,12 +37,12 @@ fn a_listed_per_target_config_is_started_with_the_filter_only() {
     assert!(!runs[0].3, "never debug");
     let pending = p.pending.get(&op).unwrap();
     assert_eq!(pending.labels, ["//java/com/x:FooTest"]);
-    assert_eq!(pending.bep.as_deref(), Some(format!("{DATA}/{}", ids::bep_file_for(&id)).as_str()));
+    assert_eq!(pending.bep.as_deref(), Some(bep_of(ROOT, &id).as_str()));
     assert!(pending.args.ends_with(&["--test_filter=com.x.FooTest.testA$".to_string()]));
     // MRU (`v1/p/<h>/recent`) updated.
     assert_eq!(recent(ROOT), ["//java/com/x:FooTest"]);
     // A new tree for that config.
-    assert!(p.test_xml.is_token(&id, &op));
+    assert!(p.test_xml.is_token(&key(&id), &op));
 }
 
 #[test]
@@ -160,12 +170,12 @@ fn live_runs_read_their_bep_for_test_xml_locations_and_exit_drops_them() {
         &ctx,
     );
     assert!(poll_live(&mut p, ROOT));
-    assert_eq!(p.test_xml.get(&config, "//java/com/x:FooTest", 1, 1), Some("/out/a1/test.xml"));
+    assert_eq!(p.test_xml.get(&key(&config), "//java/com/x:FooTest", 1, 1), Some("/out/a1/test.xml"));
     // A second attempt (flaky) replaces the first; reads are throttled to every 2 s.
     let line2 = bep_test_result("//java/com/x:FooTest", 1, 2, "/out/a2/test.xml");
     host::fs::write_file(&bep, &format!("{started}\n{line1}\n{line2}\n")).unwrap();
     assert!(poll_live(&mut p, ROOT));
-    assert_eq!(p.test_xml.get(&config, "//java/com/x:FooTest", 1, 1), Some("/out/a1/test.xml"), "throttled");
+    assert_eq!(p.test_xml.get(&key(&config), "//java/com/x:FooTest", 1, 1), Some("/out/a1/test.xml"), "throttled");
     on_run_event(
         &mut p,
         "run-exited",
@@ -173,7 +183,7 @@ fn live_runs_read_their_bep_for_test_xml_locations_and_exit_drops_them() {
             .to_string(),
         &ctx,
     );
-    assert_eq!(p.test_xml.get(&config, "//java/com/x:FooTest", 1, 1), Some("/out/a2/test.xml"), "final read");
+    assert_eq!(p.test_xml.get(&key(&config), "//java/com/x:FooTest", 1, 1), Some("/out/a2/test.xml"), "final read");
     assert!(!p.pending.get(&op).unwrap().live, "kept (for reruns) but no longer live");
     assert!(!poll_live(&mut p, ROOT));
 }
@@ -214,16 +224,16 @@ fn user_started_runs_of_exported_configs_get_a_fresh_tree_and_bep_tracking() {
     export_to_host(&mut p, &host);
     let ctx = host.invocation();
     let id = foo_id();
-    p.tests.insert(id.clone(), gd_runtest::testtree::TestStreamParser::new());
-    p.test_xml.insert(&id, "//java/com/x:FooTest", 1, 1, 1, "/old/test.xml");
+    p.tests.insert(key(&id), gd_runtest::testtree::TestStreamParser::new());
+    p.test_xml.insert(&key(&id), "//java/com/x:FooTest", 1, 1, 1, "/old/test.xml");
     let data = serde_json::json!({"id": "run-7", "config": crate::run::full_config_id(&id), "debug": false});
     on_run_event(&mut p, "run-started", &data.to_string(), &ctx);
-    assert!(!p.tests.contains_key(&id), "a new parser for the new run");
-    assert_eq!(p.test_xml.get(&id, "//java/com/x:FooTest", 1, 1), None);
+    assert!(!p.tests.contains_key(&key(&id)), "a new parser for the new run");
+    assert_eq!(p.test_xml.get(&key(&id), "//java/com/x:FooTest", 1, 1), None);
     let run = p.pending.get("run-7").unwrap();
     assert_eq!(run.labels, ["//java/com/x:FooTest"]);
     assert_eq!(run.mode, Some(Mode::Test));
-    assert_eq!(run.bep.as_deref(), Some(format!("{DATA}/{}", ids::bep_file_for(&id)).as_str()));
+    assert_eq!(run.bep.as_deref(), Some(bep_of(ROOT, &id).as_str()));
     // Other plugins' runs are ignored.
     on_run_event(&mut p, "run-started", r#"{"id":"run-8","config":"plugin:other:bz-t-1","debug":false}"#, &ctx);
     assert!(p.pending.get("run-8").is_none());
@@ -274,4 +284,188 @@ fn ours_recognises_full_short_and_saved_ids() {
     assert_eq!(ours("plugin:gleisdreieck.bazel:bazel:abcd1234"), Some("bazel:abcd1234"));
     assert_eq!(ours("plugin:other.plugin:bz-t-1"), None);
     assert_eq!(ours("app"), None);
+}
+
+// ---------------------------------------------------------------- two windows on worktrees of one repository
+
+const OTHER: &str = "/other";
+
+/// A plugin with the sample index in `/project` and in `/other` (same labels, so the same config ids), both
+/// exported; the invoking window is `/other`.
+fn two_roots(host: &MockHost) -> Gleisdreieck {
+    let mut p = plugin(ALL_CAPS);
+    p.roots.insert(OTHER.to_string(), crate::state::ProjectUi::default());
+    crate::run::testutil::load_index(&mut p, OTHER, crate::run::testutil::sample_targets());
+    host.add_project(ROOT);
+    host.set_project_root(Some(OTHER));
+    // `/project` sorts first: the old `args_of(None, …)` lookup answered with it.
+    crate::run::configs::execution_configurations(&mut p, ROOT);
+    let other = crate::run::configs::execution_configurations(&mut p, OTHER);
+    host.set_execution_configurations(other);
+    p
+}
+
+#[test]
+fn user_started_runs_belong_to_the_window_they_run_in_not_the_first_root_exporting_the_id() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = two_roots(&host);
+    let ctx = host.invocation();
+    let id = foo_id();
+    assert_eq!(exported_root(&p, &id), None, "both roots export the id");
+    let full = crate::run::full_config_id(&id);
+    let data = serde_json::json!({"id": "run-b", "config": full, "debug": false});
+    on_run_event(&mut p, "run-started", &data.to_string(), &ctx);
+    let run = p.pending.get("run-b").unwrap();
+    assert_eq!(run.root, OTHER);
+    assert_eq!(run.bep.as_deref(), Some(bep_of(OTHER, &id).as_str()), "the window's own BEP file");
+    assert_ne!(bep_of(OTHER, &id), bep_of(ROOT, &id), "two roots never share a BEP file");
+    assert_eq!(p.test_xml.root_of(&crate::run::tests::run_key(Some(OTHER), &id)), Some(OTHER));
+    // The test tree of that run resolves locations in the window's root (the host rejects the whole batch
+    // otherwise).
+    let events = crate::run::tests::parse(&mut p, &full, "//java/com/x:FooTest    PASSED in 0.1s\n");
+    let start = events.iter().find_map(|e| match e {
+        openidea_plugin::PluginTestEvent::SuiteStarted(s) => Some(s),
+        _ => None,
+    });
+    let loc = start.and_then(|s| s.location.as_ref()).expect("target location");
+    assert_eq!(loc.path, "/other/java/com/x/BUILD.bazel");
+    // A run of the same label in the other window has its own parser state.
+    host.set_project_root(Some(ROOT));
+    let ctx_a = host.invocation();
+    let data = serde_json::json!({"id": "run-a", "config": full, "debug": false});
+    on_run_event(&mut p, "run-started", &data.to_string(), &ctx_a);
+    assert_eq!(p.pending.get("run-a").unwrap().root, ROOT);
+    assert!(
+        p.tests.contains_key(&crate::run::tests::run_key(Some(OTHER), &id)),
+        "starting the run in /project leaves /other's tree alone"
+    );
+    let events = crate::run::tests::parse(&mut p, &full, "//java/com/x:FooTest    PASSED in 0.1s\n");
+    assert!(events.iter().any(|e| matches!(e, openidea_plugin::PluginTestEvent::SuiteStarted(s)
+        if s.location.as_ref().is_some_and(|l| l.path == "/project/java/com/x/BUILD.bazel"))));
+}
+
+#[test]
+fn reruns_of_selected_tests_use_the_windows_own_config_and_adhoc_runs() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = two_roots(&host);
+    let id = foo_id();
+    let paths = vec![vec!["//java/com/x:FooTest".to_string(), "com.x.FooTest".to_string(), "testA".to_string()]];
+    let argv = crate::run::tests::select_tests(&mut p, &crate::run::full_config_id(&id), &paths).unwrap();
+    assert!(argv.contains(&format!("--build_event_json_file={}", bep_of(OTHER, &id))), "{argv:?}");
+    // Ad-hoc: a run in /project is not the base of a rerun in /other.
+    host.set_project_root(Some(ROOT));
+    let l = Launch::new(ROOT, Mode::Test, vec!["//go/pkg:pkg_test".into()]);
+    host.set_execution_configurations(crate::run::configs::execution_configurations(&mut p, ROOT));
+    p.exported.forget(ROOT);
+    launch(&mut p, &host.invocation(), l).unwrap();
+    host.set_project_root(Some(OTHER));
+    let full = crate::run::full_config_id(ids::ADHOC_TEST);
+    let started = serde_json::json!({"id": "run-b2", "config": full, "debug": false});
+    on_run_event(&mut p, "run-started", &started.to_string(), &host.invocation());
+    assert!(p.pending.get("run-b2").is_none(), "no ad-hoc run of /other to inherit from");
+    let go = vec![vec!["//go/pkg:pkg_test".to_string(), "TestA".to_string()]];
+    let argv = crate::run::tests::select_tests(&mut p, &full, &go).unwrap();
+    let a_bep = p.pending.newest_in(ROOT, ids::ADHOC_TEST).unwrap().bep.clone().unwrap();
+    assert!(!argv.contains(&format!("--build_event_json_file={a_bep}")), "not /project's run: {argv:?}");
+}
+
+#[test]
+fn reruns_of_one_adhoc_tab_never_take_another_tabs_test_args() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    export_to_host(&mut p, &host);
+    p.exported.forget(ROOT);
+    let ctx = host.invocation();
+    // Tab 1: a JVM test; tab 2 (newer): a pytest gutter run of one function.
+    launch(&mut p, &ctx, Launch::new(ROOT, Mode::Test, vec!["//java/com/x:FooTest".into()])).unwrap();
+    let py = gd_runtest::filter::FilterArgs { test_args: vec!["py/test_mod.py::test_x".into()], ..Default::default() };
+    let l = Launch::new(ROOT, Mode::Test, vec!["//py:test_mod".into()]).with_filter(py);
+    let Launched::Run { op: py_op, .. } = launch(&mut p, &ctx, l).unwrap() else { panic!() };
+    let py_args = p.pending.get(&py_op).unwrap().args.clone();
+    assert!(py_args.iter().any(|a| a == "--test_arg=py/test_mod.py::test_x"), "{py_args:?}");
+    // Rerun Failed in tab 1.
+    let full = crate::run::full_config_id(ids::ADHOC_TEST);
+    let paths = vec![vec!["//java/com/x:FooTest".to_string(), "com.x.FooTest".to_string(), "testA".to_string()]];
+    let argv = crate::run::tests::select_tests(&mut p, &full, &paths).unwrap();
+    assert_eq!(argv[..2], ["test".to_string(), "//java/com/x:FooTest".to_string()]);
+    assert!(!argv.iter().any(|a| a.starts_with("--test_arg=")), "{argv:?}");
+    assert!(!argv.iter().any(|a| a.contains("PYTEST_ADDOPTS")), "{argv:?}");
+    assert!(argv.contains(&"--test_filter=com.x.FooTest.testA$".to_string()), "{argv:?}");
+    let py_bep = p.pending.get(&py_op).unwrap().bep.clone().unwrap();
+    assert!(!argv.contains(&format!("--build_event_json_file={py_bep}")), "not the other run's BEP slot: {argv:?}");
+    // The rerun's run-started records exactly that argv (labels, BEP file).
+    let started = serde_json::json!({"id": "run-r", "config": full, "debug": false});
+    on_run_event(&mut p, "run-started", &started.to_string(), &ctx);
+    let rerun = p.pending.get("run-r").unwrap();
+    assert_eq!(rerun.args, argv);
+    assert_eq!(rerun.labels, ["//java/com/x:FooTest"]);
+    // A label no run covers: built afresh (settings, language env, a new BEP slot), no stale flags.
+    let go = vec![vec!["//go/pkg:pkg_test".to_string(), "TestA".to_string()]];
+    let argv = crate::run::tests::select_tests(&mut p, &full, &go).unwrap();
+    assert_eq!(argv[..2], ["test".to_string(), "//go/pkg:pkg_test".to_string()]);
+    assert!(argv.contains(&"--test_env=GO_TEST_WRAP_TESTV=1".to_string()), "{argv:?}");
+    assert!(!argv.iter().any(|a| a.starts_with("--test_arg=") || a.contains("PYTEST_ADDOPTS")), "{argv:?}");
+}
+
+#[test]
+fn launches_empty_a_stale_bep_file_unless_a_live_run_writes_it() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    export_to_host(&mut p, &host);
+    let ctx = host.invocation();
+    let bep = bep_of(ROOT, &foo_id());
+    let old = bep_test_result("//java/com/x:FooTest", 1, 1, "/out/old/test.xml");
+    host::fs::write_file(&bep, &format!("{old}\n")).unwrap();
+    let Launched::Run { op, .. } =
+        launch(&mut p, &ctx, Launch::new(ROOT, Mode::Test, vec!["//java/com/x:FooTest".into()])).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(host::fs::read_file(&bep).unwrap(), "", "the previous run's events are gone");
+    assert!(p.pending.get(&op).unwrap().live);
+    // While that run is live a second launch leaves its file alone.
+    host::fs::write_file(&bep, &format!("{old}\n")).unwrap();
+    launch(&mut p, &ctx, Launch::new(ROOT, Mode::Test, vec!["//java/com/x:FooTest".into()])).unwrap();
+    assert!(!host::fs::read_file(&bep).unwrap().is_empty());
+}
+
+#[test]
+fn output_streams_are_bounded() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    let ctx = host.invocation();
+    for i in 0..(MAX_STREAMS + 8) {
+        let out = serde_json::json!({
+            "runId": format!("run-{i}"),
+            "configId": crate::run::full_config_id("bz-adhoc-build"),
+            "stream": "stdout",
+            "text": "INFO: nothing\n"
+        });
+        on_run_event(&mut p, "run-output", &out.to_string(), &ctx);
+    }
+    assert_eq!(p.pending.streams.len(), MAX_STREAMS);
+    assert!(!p.pending.streams.contains_key("run-0"), "the oldest went first");
+    assert!(p.pending.streams.contains_key(&format!("run-{}", MAX_STREAMS + 7)));
+}
+
+#[test]
+fn plugin_jobs_arm_the_roots_tick_only_from_its_own_window() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    let tick = format!("{}{}", crate::events::TICK_TIMER_PREFIX, persist::root_hash(ROOT));
+    // From another window: queued, but the tick is left to the root's own window.
+    host.set_project_root(Some("/elsewhere"));
+    let req = || gd_engine::Request::Command {
+        args: vec!["build".into(), "//java/com/x:app".into()],
+        title: "bazel build".into(),
+        channel: BUILD_CHANNEL.into(),
+        diagnostics: true,
+    };
+    crate::hostio::set_capabilities(&p.caps);
+    submit(&mut p, &host.invocation(), ROOT, req()).unwrap();
+    assert!(p.engine.busy(ROOT));
+    assert!(!host.timers().contains_key(&tick), "{:?}", host.timers());
+    host.set_project_root(Some(ROOT));
+    submit(&mut p, &host.invocation(), ROOT, req()).unwrap();
+    assert!(host.timers().contains_key(&tick), "{:?}", host.timers());
 }

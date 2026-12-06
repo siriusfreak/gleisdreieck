@@ -467,7 +467,11 @@ fn referenced_files_exist_and_are_well_formed() {
         );
         assert!(format!("gleisdreieck_bazel__{name}").len() <= 64);
         assert!(!str_of(&t, "description").trim().is_empty());
-        assert_eq!(t["readOnly"].as_bool(), Some(true));
+        // Tools that start Bazel run project code (.bazelrc, repository rules): the host must gate them on trust,
+        // which it does only for tools that are not read-only (`OI/crates/ide-host/src/mcp/mod.rs` `allowed`,
+        // `Found::writes`). The index-only tools stay read-only so Restricted Mode keeps them.
+        let starts_bazel = name == "bazel_query";
+        assert_eq!(t["readOnly"].as_bool(), Some(!starts_bazel), "{name}: readOnly");
         assert_eq!(t["destructive"].as_bool(), Some(false));
         let path = file(str_of(&t, "inputSchema"));
         assert!(std::fs::metadata(&path).unwrap().len() <= 256 << 10);
@@ -485,6 +489,22 @@ fn referenced_files_exist_and_are_well_formed() {
         assert_eq!(Path::new(path).parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()), Some("bazel"));
     }
     file(str_of(&m["contributes"]["settings"], "schema"));
+}
+
+#[test]
+fn bazel_query_is_not_read_only_so_the_host_requires_trust() {
+    // The host lists and runs a plugin MCP tool in Restricted Mode iff it is read-only, and calls
+    // `require_trust` only for tools that are not (`OI/crates/ide-host/src/mcp/mod.rs` `allowed`, `writes`).
+    // `bazel_query` starts Bazel in the project (its `.bazelrc`, repository rules, bazelisk downloads): §4.11
+    // "requires trust".
+    let m = manifest();
+    let tools = decls(&m, "mcpTools");
+    let query = tools.iter().find(|t| str_of(t, "name") == "bazel_query").expect("bazel_query is declared");
+    assert_eq!(query["readOnly"].as_bool(), Some(false));
+    assert_eq!(query["destructive"].as_bool(), Some(false));
+    for t in tools.iter().filter(|t| str_of(t, "name") != "bazel_query") {
+        assert_eq!(t["readOnly"].as_bool(), Some(true), "{}: answers from the index only", str_of(t, "name"));
+    }
 }
 
 #[test]

@@ -349,7 +349,9 @@ destructive = false
 name = "bazel_query"
 description = "Run `bazel query <expr> --output=label_kind` in the project (short timeout; warm server needed)."
 inputSchema = "mcp/bazel_query.schema.json"
-readOnly = true
+# Not read-only: it starts Bazel in the project (applies its .bazelrc, runs repository rules, may fetch), so the
+# host must hide it in Restricted Mode and check trust before every call (DESIGN.md §4.11 "requires trust").
+readOnly = false
 destructive = false
 
 [[contributes.skills]]

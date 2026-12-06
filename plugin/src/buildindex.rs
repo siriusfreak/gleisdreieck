@@ -4,9 +4,10 @@
 //! marker files (`MODULE.bazel`, `WORKSPACE*`, `REPO.bazel`), the `.bzl` files and every directory these imply.
 //! Sources, in order: the target index's packages (`TargetIndex::packages`, quick sync; BUILD file names from
 //! `TargetSummary::build_file`), then the [`GLOBS`] through `Project::find_files` (one glob per step, so a warm-up tick
-//! stays short), then `files-changed` create/remove events. A glob result of exactly [`FIND_CAP`] files marks its
-//! category **partial**: negative answers for that category then become *unknown* and the world falls back to lazy
-//! per-path probes (§3.3).
+//! stays short), then `files-changed` create/remove events. A glob result of exactly [`FIND_CAP`] files, or one missing
+//! a file the index already knows (the host's disk walk without a project index stops silently after 200 000 entries),
+//! marks its category **partial**: negative answers for that category then become *unknown* and the world falls back
+//! to lazy per-path probes (§3.3).
 //!
 //! **Warm-up (13c):** call [`warm`] for every root with a workspace marker from the `gd.warm` timer until it returns
 //! `true` (one host glob per call, ≤ 4 calls). The document indexer runs it to completion on first use (its keys must
@@ -308,7 +309,7 @@ impl RootIndex {
         let Some(slot) = self.done.get_mut(i) else { return };
         *slot = true;
         let partial = match &result {
-            Some(files) => files.len() >= FIND_CAP as usize,
+            Some(files) => files.len() >= FIND_CAP as usize || !self.glob_has_known_files(i, files),
             None => true,
         };
         if let Some(p) = self.partial.get_mut(i) {
@@ -328,14 +329,53 @@ impl RootIndex {
         }
     }
 
-    /// Adds the packages of a target index (`build_file` = workspace-relative path of the real BUILD file).
+    /// Whether the result of glob step `i` holds every file of its kind the index already knows (from the target
+    /// index or events). The host does not say whether a `find_files` result is complete: without a project index it
+    /// walks the disk from the root and silently stops after 200 000 entries, so a result below [`FIND_CAP`] may
+    /// still be truncated. A missing known file makes the category partial (a git-ignored BUILD file too: Bazel sees
+    /// it, the host search does not).
+    fn glob_has_known_files(&self, i: usize, files: &[String]) -> bool {
+        let listed: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+        let has = |f: &str| listed.contains(f);
+        match i {
+            0 => self.plain_build.iter().all(|d| has(&paths::join(d, "BUILD"))),
+            1 => {
+                self.packages.iter().filter(|(_, n)| *n == "BUILD.bazel").all(|(d, n)| has(&paths::join(d, n)))
+                    && self.markers.iter().filter(|m| paths::file_name(m).ends_with(".bazel")).all(|m| has(m))
+            }
+            2 => self.markers.iter().filter(|m| paths::file_name(m).starts_with("WORKSPACE")).all(|m| has(m)),
+            _ => self.bzl.iter().all(|f| has(f)),
+        }
+    }
+
+    /// Adds the packages of a target index (`build_file` = workspace-relative path of the real BUILD file). A BUILD
+    /// file that a finished glob step did not list makes that step partial (its result was truncated, or the file is
+    /// git-ignored).
     pub fn add_index_packages(&mut self, workspace_root: &str, index: &gd_index::TargetIndex) {
         for t in &index.targets {
             if t.external {
                 continue;
             }
             if let Some(bf) = &t.build_file {
-                self.add_file(&paths::join(workspace_root, bf));
+                let abs = paths::normalize(&paths::join(workspace_root, bf));
+                if paths::is_within(&self.root, &abs)
+                    && let Some(dir) = paths::parent(&abs)
+                {
+                    let unlisted = match paths::file_name(&abs) {
+                        "BUILD" => (!self.plain_build.contains(dir)).then_some(0),
+                        "BUILD.bazel" => {
+                            (self.packages.get(dir).map(String::as_str) != Some("BUILD.bazel")).then_some(1)
+                        }
+                        _ => None,
+                    };
+                    if let Some(i) = unlisted
+                        && self.done.get(i).copied().unwrap_or(false)
+                        && let Some(p) = self.partial.get_mut(i)
+                    {
+                        *p = true;
+                    }
+                }
+                self.add_file(&abs);
             }
         }
     }
@@ -476,6 +516,44 @@ mod tests {
         assert_eq!(r.build_file_in("/ws/zzz").0, Known::Unknown);
         assert_eq!(r.file("/ws/a/WORKSPACE"), Known::Unknown, "the marker glob failed");
         assert_eq!(r.file("/ws/a/x.bzl"), Known::No);
+    }
+
+    /// Without a project index the host walks the disk and silently stops after 200 000 entries: a BUILD glob
+    /// missing a package the target index knows is partial, whether the index came before or after the glob.
+    #[test]
+    fn a_glob_missing_known_files_is_partial() {
+        let mut idx = gd_index::TargetIndex::default();
+        let mut t = gd_index::TargetSummary::new("//deep/pkg:lib", "java_library", gd_index::IndexSource::Query);
+        t.build_file = Some("deep/pkg/BUILD".into());
+        idx.targets.push(t);
+        idx.finish();
+        let mut fs = MemFs::new("/ws", &["MODULE.bazel", "a/BUILD", "deep/pkg/BUILD", "x.bzl"]);
+        fs.walk_cap = Some(1);
+        let mut bi = BuildIndex::default();
+        while !bi.warm_step("/ws", &fs, Some(("/ws", &idx))) {}
+        let r = bi.get("/ws").unwrap();
+        assert!(!r.packages_complete());
+        assert_eq!(r.build_file_in("/ws/elsewhere").0, Known::Unknown);
+        assert_eq!(r.build_file_in("/ws/deep/pkg"), (Known::Yes, Some("BUILD")));
+
+        // A complete glob, then a sync reports a package it did not list (here: git-ignored).
+        let mut fs = MemFs::new("/ws", &["MODULE.bazel", "a/BUILD", "deep/pkg/BUILD"]);
+        fs.ignored = vec!["deep".into()];
+        let mut bi = BuildIndex::default();
+        while !bi.warm_step("/ws", &fs, None) {}
+        assert!(bi.get("/ws").unwrap().packages_complete());
+        assert_eq!(bi.get("/ws").unwrap().build_file_in("/ws/deep/pkg").0, Known::No);
+        bi.root_mut("/ws").add_index_packages("/ws", &idx);
+        let r = bi.get("/ws").unwrap();
+        assert!(!r.packages_complete());
+        assert_eq!(r.build_file_in("/ws/deep/pkg"), (Known::Yes, Some("BUILD")));
+        assert_eq!(r.build_file_in("/ws/elsewhere").0, Known::Unknown);
+        // Re-adding packages the globs listed changes nothing.
+        let mut bi = BuildIndex::default();
+        let fs = MemFs::new("/ws", &["MODULE.bazel", "a/BUILD", "deep/pkg/BUILD"]);
+        while !bi.warm_step("/ws", &fs, None) {}
+        bi.root_mut("/ws").add_index_packages("/ws", &idx);
+        assert!(bi.get("/ws").unwrap().packages_complete());
     }
 
     #[test]

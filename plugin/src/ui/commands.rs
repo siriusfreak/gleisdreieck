@@ -5,7 +5,8 @@
 //! - `jump-to-build` (HG "Jump to BUILD file"): opens the BUILD file at the rule's line (index `build_line`, else the
 //!   `name = "…"` line found in the file).
 //! - `open-label`: console-link JSON `{"text", "line", "argument"}` or a plain label (input box without argument);
-//!   opens the rule's BUILD definition, a source-file label's file, or a package's BUILD file.
+//!   opens the rule's BUILD definition (indexed, else the `name = "…"` line of the package's BUILD file), a
+//!   source-file label's file (never a directory), or a package's BUILD file.
 //! - `status-menu`: the `bazel` status menu as a pick.
 
 use crate::run;
@@ -154,12 +155,23 @@ fn open_label(p: &mut Gleisdreieck, ctx: &Invocation, arg: Option<&str>) -> Resu
         host::open_location(&path, line, 0)?;
         return Ok(None);
     }
-    // A source-file label (`//pkg:dir/file.cc`) opens the file.
     if let Some((pkg, name)) = label.strip_prefix("//").and_then(|l| l.rsplit_once(':')) {
+        // A rule of a package outside the index (e.g. excluded by the project view): its `name = "…"` line, before
+        // a same-named path (`//broken:java` next to a directory `broken/java`).
+        if let Some(build_rel) = build_file_of(ctx, &root, &run::workspace_root(p, &root), pkg)
+            && let Some(build_abs) = run::abs_in_root(p, &root, &build_rel)
+            && let Some(line) = name_line(ctx, &root, &build_abs, name)
+        {
+            host::open_location(&build_abs, line, 0)?;
+            return Ok(None);
+        }
+        // A source-file label (`//pkg:dir/file.cc`) opens the file; a directory never does.
         let rel = if pkg.is_empty() { name.to_string() } else { format!("{pkg}/{name}") };
         if let Some(abs) = run::abs_in_root(p, &root, &rel)
             && let Some(project) = ctx.project()
-            && project.exists(gd_core::paths::strip_root(&root, &abs).unwrap_or(&rel)).unwrap_or(false)
+            && project
+                .stat(gd_core::paths::strip_root(&root, &abs).unwrap_or(&rel))
+                .is_ok_and(|st| matches!(st.kind, openidea_plugin::FileKind::File | openidea_plugin::FileKind::Symlink))
         {
             host::open_location(&abs, 0, 0)?;
             return Ok(None);

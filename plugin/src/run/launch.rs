@@ -8,8 +8,13 @@
 //!
 //! Every launched run is recorded in [`Pending`] under its operation id. While a `bz-*` run is live its BEP file is
 //! re-read at most every 2 s ([`poll_live`], called from the root's tick and from `run-output` events) for the
-//! test.xml locations of the test tree ([`super::tests::XmlMap`]); after `run-exited` it is read once more and the
-//! compiler diagnostics of failed actions are published (`DiagSet::Build`).
+//! test.xml locations of the test tree ([`super::tests::XmlMap`]; the test tree's lookup also reads it on demand,
+//! [`read_run_bep`]); after `run-exited` it is read once more and the compiler diagnostics of failed actions are
+//! published (`DiagSet::Build`).
+//!
+//! Run events carry only the config id, which is the same in every window for one label (`bz-t-<hash(label)>`), so
+//! a run's project root is the window the event comes from (never "the first root exporting that id"), and the test
+//! state is keyed by root and id ([`super::tests::run_key`]).
 
 use std::collections::BTreeMap;
 
@@ -28,6 +33,10 @@ const MAX_PENDING: usize = 32;
 const BEP_READ_INTERVAL_MS: u64 = 2_000;
 /// Recently used labels kept in `v1/p/<h>/recent`.
 const MAX_RECENT: usize = 50;
+/// Most `run-output` diagnostics streams kept (the oldest is dropped; `run-exited` normally drops them).
+const MAX_STREAMS: usize = 32;
+/// How long a `select_tests` argv of an ad-hoc config waits for its rerun's `run-started`.
+const SELECTION_TTL_MS: u64 = 60_000;
 /// Output channel of plugin builds (fallback runs).
 pub const BUILD_CHANNEL: &str = "Bazel Build";
 
@@ -66,6 +75,7 @@ pub struct RaLine {
 
 #[derive(Default)]
 struct OutputStream {
+    seq: u64,
     root: String,
     parser: Option<StreamParser>,
     diags: Vec<BuildDiag>,
@@ -81,6 +91,8 @@ pub struct Pending {
     adhoc_slot: u8,
     /// `run-output` diagnostics streams per run id.
     streams: BTreeMap<String, OutputStream>,
+    /// The last `select_tests` argv of an ad-hoc config: (root, config, argv, when).
+    selection: Option<(String, String, Vec<String>, u64)>,
 }
 
 impl Pending {
@@ -92,6 +104,44 @@ impl Pending {
     /// The newest run of a config (labels of ad-hoc runs, §4.4.4).
     pub fn newest_of(&self, config: &str) -> Option<&PendingRun> {
         self.runs.values().filter(|r| r.config == config).max_by_key(|r| r.seq)
+    }
+
+    /// The newest run of a config in `root`.
+    pub fn newest_in(&self, root: &str, config: &str) -> Option<&PendingRun> {
+        self.newest_matching(root, config, |_| true)
+    }
+
+    /// The newest run of a config in `root` that satisfies `pred`.
+    pub fn newest_matching(&self, root: &str, config: &str, pred: impl Fn(&PendingRun) -> bool) -> Option<&PendingRun> {
+        self.runs.values().filter(|r| r.root == root && r.config == config && pred(r)).max_by_key(|r| r.seq)
+    }
+
+    /// The run whose BEP the test tree of (`root`, `config`) reads: the newest live run, else the newest run (a rerun
+    /// the host announced with no `run-started` writes the same BEP file).
+    pub fn bep_source(&mut self, root: &str, config: &str) -> Option<&mut PendingRun> {
+        let key = self
+            .runs
+            .iter()
+            .filter(|(_, r)| r.root == root && r.config == config && r.bep.is_some())
+            .max_by_key(|(_, r)| (r.live, r.seq))
+            .map(|(k, _)| k.clone())?;
+        self.runs.get_mut(&key)
+    }
+
+    /// Remembers the argv `select_tests` returned for an ad-hoc config.
+    pub fn remember_selection(&mut self, root: &str, config: &str, args: Vec<String>) {
+        self.selection = Some((root.to_string(), config.to_string(), args, super::now_ms()));
+    }
+
+    /// The argv `select_tests` returned for (`root`, `config`) within the last minute, once.
+    fn take_selection(&mut self, root: &str, config: &str) -> Option<Vec<String>> {
+        let fresh = self.selection.as_ref().is_some_and(|(r, c, _, at)| {
+            r == root && c == config && super::now_ms().saturating_sub(*at) <= SELECTION_TTL_MS
+        });
+        if !fresh {
+            return None;
+        }
+        self.selection.take().map(|(_, _, a, _)| a)
     }
 
     /// All recorded runs, oldest first.
@@ -126,6 +176,9 @@ impl Pending {
         self.streams.retain(|_, s| s.root != root);
         if self.run_anything.as_ref().is_some_and(|l| l.root == root) {
             self.run_anything = None;
+        }
+        if self.selection.as_ref().is_some_and(|(r, ..)| r == root) {
+            self.selection = None;
         }
     }
 }
@@ -199,10 +252,11 @@ pub fn launch(p: &mut Gleisdreieck, ctx: &Invocation, l: Launch) -> Result<Launc
         if let Some((_, cfg_args)) = p.exported.args_of(Some(&root), &id) {
             let extra = argv::extra_args(&l.filter, cfg_args);
             let args = [cfg_args, extra.as_slice()].concat();
+            let bep = bep_of_args(&args);
             super::tests::new_run(p, &id, &root);
+            clear_stale_bep(p, bep.as_deref());
             match host::start_run(&id, &extra, false) {
                 Ok(op) => {
-                    let bep = super::data_dir().map(|d| persist::data_path(&d, &ids::bep_file_for(&id)));
                     record(p, ctx, &op, &root, &id, &labels, l.mode, bep, args);
                     return Ok(Launched::Run { op, config: id });
                 }
@@ -217,6 +271,7 @@ pub fn launch(p: &mut Gleisdreieck, ctx: &Invocation, l: Launch) -> Result<Launc
     let bep = super::data_dir().map(|d| persist::data_path(&d, &names::bep_run_adhoc(slot)));
     let args = adhoc_args(p, &l, &labels, bep.as_deref(), true);
     super::tests::new_run(p, adhoc, &root);
+    clear_stale_bep(p, bep.as_deref());
     match host::start_run(adhoc, &args, false) {
         Ok(op) => {
             record(p, ctx, &op, &root, adhoc, &labels, l.mode, bep, args);
@@ -243,6 +298,27 @@ pub fn adhoc_id(mode: Mode) -> &'static str {
         Mode::Run => ids::ADHOC_RUN,
         Mode::Build => ids::ADHOC_BUILD,
     }
+}
+
+/// Empties a BEP file before a launch writes it again, so a run whose Bazel fails before writing its own BEP never
+/// reads the previous run's results; a file another live run is writing is left alone.
+fn clear_stale_bep(p: &Gleisdreieck, bep: Option<&str>) {
+    let Some(bep) = bep else { return };
+    if p.pending.runs.values().any(|r| r.live && r.bep.as_deref() == Some(bep)) {
+        return;
+    }
+    if host::fs::stat(bep).is_ok_and(|st| st.size > 0) {
+        let _ = host::fs::write_file(bep, "");
+    }
+}
+
+/// The argv of a new ad-hoc run of `labels` in `root` (settings, language env, a fresh BEP slot), for reruns of
+/// selected tests that have no run to start from.
+pub(crate) fn fresh_adhoc_args(p: &mut Gleisdreieck, root: &str, mode: Mode, labels: Vec<String>) -> Vec<String> {
+    let slot = p.pending.next_adhoc_slot();
+    let bep = super::data_dir().map(|d| persist::data_path(&d, &names::bep_run_adhoc(slot)));
+    let l = Launch::new(root, mode, labels);
+    adhoc_args(p, &l, &l.labels, bep.as_deref(), true)
 }
 
 /// The full argv of an ad-hoc launch (`raw` verbatim plus the BEP flag before `--`).
@@ -287,7 +363,7 @@ fn record(
     bep: Option<String>,
     args: Vec<String>,
 ) {
-    p.test_xml.set_token(config, op);
+    p.test_xml.set_token(&super::tests::run_key(Some(root), config), op);
     let run = PendingRun {
         root: root.to_string(),
         config: config.to_string(),
@@ -314,16 +390,12 @@ pub fn submit(
     let mut io = crate::hostio::SdkHostIo::default();
     let (id, tick) = p.engine.submit(&mut io, root, &s, req).map_err(Error::Failed)?;
     crate::effects::apply(p, root, tick.effects, ctx);
-    arm_tick(p, root, tick.next_tick_ms.unwrap_or(250));
-    Ok(id)
-}
-
-/// Arms `gd.tick.<h>` of `root` (only call from a call bound to that root's window).
-pub fn arm_tick(p: &mut Gleisdreieck, root: &str, ms: u32) {
-    let id = format!("{}{}", crate::events::TICK_TIMER_PREFIX, persist::root_hash(root));
-    if host::schedule(&id, ms.max(250)).is_ok() {
-        p.roots.entry(root.to_string()).or_default().tick_armed = true;
+    // §3.4: only a call from the root's own window arms its tick; otherwise the next call from that window does
+    // (`events::adopt_invoking` re-arms the tick of a busy root).
+    if super::ctx_root(ctx).as_deref() == Some(root) {
+        crate::events::arm_tick(p, root, tick.next_tick_ms.unwrap_or(250));
     }
+    Ok(id)
 }
 
 // ---------------------------------------------------------------- MRU (`v1/p/<h>/recent`)
@@ -374,7 +446,7 @@ pub fn on_run_event(p: &mut Gleisdreieck, kind: &str, data: &str, ctx: &Invocati
     match kind {
         "run-started" => {
             if let Ok(e) = serde_json::from_str::<openidea_plugin::RunStarted>(data) {
-                run_started(p, &e.id, &e.config);
+                run_started(p, ctx, &e.id, &e.config);
             }
         }
         "run-exited" => {
@@ -399,31 +471,44 @@ fn ours(config: &str) -> Option<&str> {
     (mine && (short.starts_with(ids::PREFIX) || short.starts_with("bazel"))).then_some(short)
 }
 
-fn run_started(p: &mut Gleisdreieck, op: &str, config: &str) {
+/// The only root whose last export lists `short` (`None` when none or several do).
+pub(crate) fn exported_root(p: &Gleisdreieck, short: &str) -> Option<String> {
+    let mut roots = p.exported.roots_of(short);
+    let first = roots.next()?.to_string();
+    roots.next().is_none().then_some(first)
+}
+
+/// The root of a run event: the window it comes from, else the only root that knows the config.
+fn event_root(p: &Gleisdreieck, ctx: &Invocation, short: &str) -> Option<String> {
+    super::ctx_root(ctx).or_else(|| exported_root(p, short))
+}
+
+fn run_started(p: &mut Gleisdreieck, ctx: &Invocation, op: &str, config: &str) {
     let Some(short) = ours(config) else { return };
     let short = short.to_string();
     if let Some(r) = p.pending.runs.get_mut(op) {
         r.live = true;
         return;
     }
-    // A run the user started (Run button, rerun): a new tree for that config.
-    if !p.test_xml.is_token(&short, op) {
-        p.tests.remove(&short);
-        let root = p.exported.args_of(None, &short).map(|(r, _)| r.to_string());
-        p.test_xml.reset_config(&short, root.as_deref());
-        p.test_xml.set_token(&short, op);
+    let root = event_root(p, ctx, &short);
+    // A run the user started (Run button, rerun): a new tree for that config of that root.
+    let key = super::tests::run_key(root.as_deref(), &short);
+    if !p.test_xml.is_token(&key, op) {
+        p.tests.remove(&key);
+        p.test_xml.reset_config(&key, root.as_deref());
+        p.test_xml.set_token(&key, op);
     }
-    // Ad-hoc configurations are exported with empty args: a rerun (Rerun button, rerun of selected tests) repeats
-    // the newest launch of that config, so inherit its context (root, argv, BEP file).
-    let inherited = if short.starts_with("bz-adhoc-") {
-        p.pending.newest_of(&short).map(|r| (r.root.clone(), r.args.clone()))
+    let Some(root) = root else { return };
+    // Ad-hoc configurations are exported with empty args: a rerun of selected tests runs the argv `select_tests`
+    // just returned; a plain rerun (Rerun button) repeats the newest launch of that config in this root, so inherit
+    // its context (argv, BEP file).
+    let args = if short.starts_with("bz-adhoc-") {
+        p.pending.take_selection(&root, &short).or_else(|| p.pending.newest_in(&root, &short).map(|r| r.args.clone()))
     } else {
-        None
+        p.exported.args_of(Some(&root), &short).map(|(_, a)| a.to_vec())
     };
-    let known = inherited.or_else(|| p.exported.args_of(None, &short).map(|(r, a)| (r.to_string(), a.to_vec())));
-    if let Some((root, args)) = known {
-        let bep = bep_of_args(&args)
-            .or_else(|| super::data_dir().map(|d| persist::data_path(&d, &ids::bep_file_for(&short))));
+    if let Some(args) = args {
+        let bep = bep_of_args(&args);
         let labels = super::prepare::labels_of_args(&args);
         let mode = args.first().and_then(|c| Mode::parse(c));
         p.pending.insert(
@@ -448,11 +533,12 @@ fn run_exited(p: &mut Gleisdreieck, ctx: &Invocation, op: &str, config: &str) {
         Some(op.to_string())
     } else {
         let short = ours(config).map(str::to_string);
+        let window = super::ctx_root(ctx);
         short.and_then(|s| {
             p.pending
                 .runs
                 .iter()
-                .filter(|(_, r)| r.config == s && r.live)
+                .filter(|(_, r)| r.config == s && r.live && window.as_deref().is_none_or(|w| w == r.root))
                 .max_by_key(|(_, r)| r.seq)
                 .map(|(k, _)| k.clone())
         })
@@ -476,14 +562,24 @@ fn run_output(p: &mut Gleisdreieck, ctx: &Invocation, e: &openidea_plugin::RunOu
     }
     let root = p
         .pending
-        .newest_of(&short)
+        .get(&e.run_id)
         .map(|r| r.root.clone())
-        .or_else(|| p.exported.args_of(None, &short).map(|(r, _)| r.to_string()))
-        .or_else(|| super::ctx_root(ctx));
+        .or_else(|| super::ctx_root(ctx))
+        .or_else(|| exported_root(p, &short));
     let Some(root) = root else { return };
     let ws = super::workspace_root(p, &root);
     let exec_root = p.engine.project(&root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone());
-    let stream = p.pending.streams.entry(e.run_id.clone()).or_default();
+    if !p.pending.streams.contains_key(&e.run_id) {
+        while p.pending.streams.len() >= MAX_STREAMS {
+            let oldest = p.pending.streams.iter().min_by_key(|(_, s)| s.seq).map(|(k, _)| k.clone());
+            let Some(k) = oldest else { break };
+            p.pending.streams.remove(&k);
+        }
+        p.pending.seq += 1;
+    }
+    let seq = p.pending.seq;
+    let stream =
+        p.pending.streams.entry(e.run_id.clone()).or_insert_with(|| OutputStream { seq, ..OutputStream::default() });
     stream.root.clone_from(&root);
     let parser = stream.parser.get_or_insert_with(|| StreamParser::new(&ws, exec_root.as_deref().unwrap_or("")));
     let new = parser.feed(&e.text);
@@ -519,29 +615,35 @@ pub fn poll_live(p: &mut Gleisdreieck, root: &str) -> bool {
 
 /// Reads one run's BEP file (whole text; the reader skips what it consumed) and records its test.xml locations.
 fn read_bep(p: &mut Gleisdreieck, op: &str, last: bool) {
-    let now = super::now_ms();
+    let Some(run) = p.pending.runs.get(op) else { return };
+    let root = run.root.clone();
+    let exec_root =
+        p.engine.project(&root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
     let Some(run) = p.pending.runs.get_mut(op) else { return };
-    run.last_read_ms = now;
     if last {
         run.live = false;
     }
-    let Some(path) = run.bep.clone() else { return };
-    let Ok(text) = host::fs::read_file(&path) else { return };
+    let key = super::tests::run_key(Some(&root), &run.config);
+    for (label, shard, run_no, attempt, path) in read_run_bep(run, &exec_root) {
+        p.test_xml.insert(&key, &super::norm_label(&label), shard, run_no, attempt, &path);
+    }
+}
+
+/// Reads `run`'s BEP file (new events only; a rewritten file starts over, its `started` event resets the model) and
+/// returns the test.xml locations seen so far. Also used by the test tree when a summary needs a test.xml the map
+/// does not have yet.
+pub(crate) fn read_run_bep(run: &mut PendingRun, exec_root: &str) -> Vec<(String, u32, u32, u32, String)> {
+    run.last_read_ms = super::now_ms();
+    let Some(path) = run.bep.clone() else { return Vec::new() };
+    let Ok(text) = host::fs::read_file(&path) else { return Vec::new() };
     let events = run.reader.feed_full_text(&text);
     if events.is_empty() {
-        return;
+        return Vec::new();
     }
     for ev in &events {
         run.model.apply(ev);
     }
-    let config = run.config.clone();
-    let root = run.root.clone();
-    let exec_root = p.engine.project(&root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone());
-    let Some(run) = p.pending.runs.get(op) else { return };
-    let locations = run.model.test_xml_locations(exec_root.as_deref().unwrap_or(""));
-    for (label, shard, run_no, attempt, path) in locations {
-        p.test_xml.insert(&config, &super::norm_label(&label), shard, run_no, attempt, &path);
-    }
+    run.model.test_xml_locations(exec_root)
 }
 
 /// Compiler diagnostics of the run's failed actions (stderr files need an `fs.read` grant) → `DiagSet::Build`.

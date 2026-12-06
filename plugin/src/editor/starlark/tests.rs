@@ -748,11 +748,18 @@ fn big_build(n: usize) -> String {
             "cc_library(\n    name = \"lib{i}\",\n    srcs = [\"lib{i}.cc\"],\n    deps = [\":lib{}\"],\n)\n\n",
             i.saturating_sub(1)
         ));
+        // Native rules called without load() (call validation against the builtins on every call).
+        if i % 4 == 0 {
+            s.push_str(&format!(
+                "genrule(\n    name = \"gen{i}\",\n    srcs = [\":lib{i}\"],\n    outs = [\"gen{i}.txt\"],\n    cmd = \"cat $< > $@\",\n)\n\n"
+            ));
+        }
     }
     s
 }
 
-/// Large inputs: an 830-target (5 000-line) BUILD file and a 50 000-target index. Prints the per-call times;
+/// Large inputs: a 1 038-target (6 200-line) BUILD file (208 native `genrule`s without `load`) and a 50 000-target
+/// index. Prints the per-call times;
 /// asserts the hard limit of an editor call with the wasm slowdown in mind (500 ms / 5 = 100 ms native).
 #[test]
 #[ignore]

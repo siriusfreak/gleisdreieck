@@ -108,6 +108,14 @@ pub fn forget_root(root: &str) {
     });
 }
 
+/// Marks `root` untrusted when a host refusal names Restricted Mode (the same probe as `spawn`, for other process
+/// calls such as `Project::run_process`).
+pub fn note_refusal(root: &str, e: &Error) {
+    if is_restricted(e) {
+        with(|r| r.untrusted.insert(root.to_string()));
+    }
+}
+
 /// Whether an error of `start` says that the project is in Restricted Mode (U-5).
 fn is_restricted(e: &Error) -> bool {
     let text = match e {
@@ -117,11 +125,17 @@ fn is_restricted(e: &Error) -> bool {
     text.contains("restricted") || text.contains("not trusted") || text.contains("untrusted")
 }
 
-/// SDK error → engine error.
+/// Suffix of the host's refusal for a missing file under an `fs.read` grant (`fs::stat`/`fs::read-file` answer
+/// `invalid("<path>: no such file")`, `OI/crates/ide-plugin/src/sandbox.rs` `resolve`; the project-scoped calls map
+/// the same text to `not-found` themselves).
+const NO_SUCH_FILE: &str = ": no such file";
+
+/// SDK error → engine error. A missing file outside the project is `NotFound` (see [`NO_SUCH_FILE`]).
 pub fn io_error(e: Error) -> IoError {
     match e {
         Error::Denied(m) => IoError::Denied(m),
         Error::NotFound(m) => IoError::NotFound(m),
+        Error::Invalid(m) if m.ends_with(NO_SUCH_FILE) => IoError::NotFound(m),
         Error::Invalid(m) => IoError::Invalid(m),
         Error::Cancelled => IoError::Cancelled,
         Error::Failed(m) => IoError::Failed(m),
@@ -221,9 +235,7 @@ impl HostIo for SdkHostIo {
         let child = match started {
             Ok(c) => c,
             Err(e) => {
-                if is_restricted(&e) {
-                    with(|r| r.untrusted.insert(root.to_string()));
-                }
+                note_refusal(root, &e);
                 return Err(io_error(e));
             }
         };
@@ -296,8 +308,10 @@ impl HostIo for SdkHostIo {
     fn stat_external(&mut self, abs: &str) -> Result<Option<u64>, IoError> {
         match host::fs::stat(abs) {
             Ok(st) => Ok(Some(if st.kind == FileKind::File { st.size } else { 0 })),
-            Err(Error::NotFound(_)) => Ok(None),
-            Err(e) => Err(io_error(e)),
+            Err(e) => match io_error(e) {
+                IoError::NotFound(_) => Ok(None),
+                e => Err(e),
+            },
         }
     }
 

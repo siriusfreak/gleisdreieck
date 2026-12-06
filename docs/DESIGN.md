@@ -702,6 +702,8 @@ pub trait World {
                                                           // strings, source snippets, escape-exact dict keys)
     fn file_label(&self, abs_path: &str) -> Option<String> { None } // "@@<repo>//<pkg>:<rel>" from path + BuildIndex only
                                                           // (§4.7.6); None → no index edges / no cross-file target rename
+    fn disallow_empty_glob(&self) -> Option<bool> { None } // starlark-semantics `incompatible_disallow_empty_glob`
+                                                          // (None = not reported → Bazel-version default)
 }
 pub struct TargetHint { pub label: String, pub kind: String, pub is_test: bool, pub is_executable: bool }
 pub struct DefTarget { pub path: String, pub range: Option<TextRange> /* None = start of file */ }
@@ -1153,6 +1155,25 @@ JSON for unit tests, golden `materialize()` output tree in `crates/gd-sync/tests
 Memory acceptance (D12): processing a synthetic 50 000-target info set file by file (reduce → graph → index → model →
 shards) peaks ≤ 128 MiB heap natively (measured with a counting global allocator in the test); `index_from_graph`,
 `TargetIndex::finish` and one `next_shard` call each ≤ 200 ms for 50 000 targets (`perf_*`, release).
+
+> **Open issue — 128 MiB budget not met (measured 2026-12-06, release, counting allocator).** `index_from_graph`
+> returns an **unfinished** index (no lookup maps; the engine only merges it, and `merge` finishes the destination),
+> which cut its retained size from 81 to 50 MiB. `crates/gd-sync/tests/memory.rs` (50 000 targets): peak
+> **149.8 MiB** (was 182.2) = 100 MiB gd-sync pipeline (88 MiB reduced summaries, ≈1.8 KiB per target: deps,
+> resolved jar/source paths, struct size; content, not slack) + 50 MiB aspect index. The test guards ≤ 160 MiB
+> combined and ≤ 56 MiB for the aspect index. Through the engine (`gd-engine/tests/sync_memory.rs`): peak
+> **213.8 MiB** (was 249.5, then 234.3). The park step now takes the query index's data without its lookup maps and
+> serialises it into an exactly sized buffer (no doubling reallocation, no dead capacity kept through S8b–S9), which
+> removed the 234.3 MiB park-tick peak. The peak is now flat at 211–214 MiB from the end of S8 (summaries + the
+> finished query index that editor lookups still use) through the S8b index tick (summaries + aspect index + ≈ 32 MiB
+> parked JSON). Going below 128 MiB needs representation changes (interned dep labels, boxed language summaries, a
+> compact `TargetSummary`) or building the aspect index only after the graph is gone; not done. Parking the query
+> index already at the end of S7 would save ≈ 45 MiB during S8 but leave editor lookups empty for the whole S8 (tens of
+> seconds at 50 000 targets); not done. Why it is safe under the 256 MiB wasm instance limit (D12): the figure is
+> native 64-bit — on wasm32 every pointer/`usize`/`String`/`Vec` header halves, so the same data needs less (not measured on wasm32);
+> the native margin is ≈ 42 MiB (16 %) for dlmalloc fragmentation and the wasm stack; and 50 000 targets is the D12
+> sizing point, not a typical project (2 000 targets peak < 40 MiB, `sync_memory_small`). The regression guard in
+> `sync_memory.rs` fails above 232 MiB.
 
 #### 2.4.10a `gd-index` (WP2b — early delivery, implemented in week 1)
 
@@ -1640,15 +1661,22 @@ Engine job rules (normative for WP11):
 
 | What | Where (`persist::names` / `persist::keys`) | Format / size |
 |---|---|---|
-| Sync snapshot | `fs::plugin_dir()/snap-<h>-<n>.json`, n = 0.. | `gd_sync::snapshot::ShardWriter` (≤ 8 MiB each, one per tick); count stored in meta |
-| Target index (editor/run fast path) | `index-<h>.json` | `TargetIndex` serde (written at every sync) |
+| Sync snapshot | `fs::plugin_dir()/snap-<h>-<n>.json` (file set 0) or `snap-<h>-b<n>.json` (file set 1), n = 0.. | `gd_sync::snapshot::ShardWriter` (≤ 8 MiB each, one per tick); count and file set stored in meta |
+| Target index (editor/run fast path) | file set 0: `index-<h>.json`, then `index-<h>-<n>.json`; file set 1: `index-<h>-b<n>.json` | `TargetIndex` serde split into parts of ≤ 8 MiB (`persist::index_parts`; each part is a `TargetIndex` JSON with a slice of `targets`/`deps`); part count stored in meta (0 in older records = the single file `index-<h>.json`) |
 | Exported run configurations | `runconfigs-<h>.json` | `Vec<ConfigSpec>` ≤ 4 MiB (written by the engine, read by 13b) |
 | Project meta | `storage` key `v1/p/<h>/meta` | JSON: `{root, last_sync_ms, outcome, bazel_release, snapshot_shards, written: {path: fnv hash}, onboarding: {…}, job_in_progress?}` |
 | Recent targets | `storage` key `v1/p/<h>/recent` | up to 50 labels (MRU); written by 13b, read by the engine for `configs::Prefs.recent` |
 | Project-view override | `storage` key `v1/p/<h>/pv` | project-relative path |
+| Published build diagnostics | `storage` key `v1/p/<h>/diags` | JSON `{root, sets: [path → diagnostics] per DiagSet}`; written by the plugin when it changes, deleted when empty / on close; read by a re-instantiated plugin to clear them |
+| "Not in Bazel sync" notes | `storage` key `v1/p/<h>/notes` | JSON `{root, files}` (≤ the plugin's note cap); same lifecycle as `diags` |
 
 Write order at sync end: shards → index → runconfigs → meta (meta last = commit point). On load, a meta whose shard count
 does not match existing files, or whose snapshot version is not 2, is treated as "never synced".
+The host refuses plugin-dir reads and writes over 16 MiB (`sandbox::MAX_READ_BYTES`/`MAX_WRITE_BYTES`), hence the index
+parts (a 50 000-target index is ≈ 33 MiB of JSON). A commit writes its shards and index parts into the file set the
+committed meta does **not** use (`SnapshotCommit::for_meta`); only the meta write switches `meta.slot`. A cancel, crash or
+write error before that point leaves the previous commit intact and consistent. The quick sync's index (§4.2.1 step 4)
+goes to that uncommitted file set as well.
 
 ### 3.6 Activation and events
 
@@ -1664,7 +1692,7 @@ activation = ["on-startup-finished", "on-view:targets", "on-language:starlark",
 3. `host::subscribe` `EditorFocused`, `SettingsChanged`, `ProjectClosed`, `RunStarted`, `RunExited`,
    `ProjectTreeExpanded` (delivered per window, also for folders already expanded at subscription [U-24]); `RunOutput`
    if `run.output` granted.
-4. `host::set_console_links([label rule → "open-label"])` (regex in Appendix A).
+4. `host::set_console_links(&events::console_links())` (label rules → `open-label` / `copy-label`, Appendix A).
 5. `host::schedule("gd.warm", 50)` (client-less timer; it never spawns and never touches window APIs).
 
 **Warm-up** (`Timer("gd.warm")`, ≤ 200 ms per tick, re-armed until done): for each `host::projects()` root with a
@@ -2182,7 +2210,15 @@ run `bazel info`; start a full sync only if `execution_root` or `release` change
 last outcome was not `Complete`. `always`: full sync. `never`: nothing.
 
 **Interrupted job recovery**: `meta.job_in_progress` set at job start and cleared at the end; found at warm-up, shown at adoption →
-notification "The last Bazel sync was interrupted" [Sync] and status "out of date".
+notification "The last Bazel sync was interrupted" [Sync] and status "out of date". With `syncOnOpen = ifNeeded` nothing
+starts automatically then (a sync that kills the instance is not restarted at every adoption); `always` still syncs.
+A submitted `Sync` equal to the running one returns that job instead of queueing a second.
+
+**Re-adoption in the same host session**: idle reclaim (300 s) and plugin restarts (grant changes) create a new
+instance whose first event adopts the root again. With `Engine::set_host_session(token)` the engine stores the token
+(`meta.session`) and the shown once-per-session notification keys (`meta.session_once`); an adoption with the stored
+token skips `syncOnOpen` and those notifications. API 1.21 has no host-session id; the token source is the plugin's
+(open issue: request a session id in the activation `context` upstream, §1.4).
 
 ### 4.2 Sync
 
@@ -2295,8 +2331,12 @@ otherwise it is user-owned → do not touch; one notification offering an explic
   bazel-testlogs, bazel-<ws>, .bazelbsp]` (+ `-dir` entries of the project view), `[languages.java] jdk` (toolchain
   `java_home`), `[languages.python] interpreter`, `[languages.pluginFormatters] starlark = "gleisdreieck.bazel"` [U-11].
   Then notification "Reopen the project to apply" (settings are read only at open; verify-project-model §a.2).
-- `.gitignore` (`gitignore-add`): appends missing `/.bazelbsp/`, `/.project`, `/.classpath`, `/bazel-ide-out/`,
-  `/pyrightconfig.json` (only those we generated) under a `# gleisdreieck (Bazel)` header.
+- `.gitignore` (`gitignore-add`): appends missing `/.bazelbsp/` and `/bazel-ide-out/` (only those we generated) under a
+  `# gleisdreieck (Bazel)` header. Never `/.project`, `/.classpath` or `/pyrightconfig.json`: OpenIDEA honours
+  `.gitignore` (also outside git) and drops create/modify events of ignored files, so jdtls and pyright would stop
+  reloading them after a sync (runtime M3). Those three entries are removed from our block when earlier versions added them.
+- `.project` ownership ignores the `<filter>` jdtls adds at every start (`…__CREATED_BY_JAVA_LANGUAGE_SERVER__`);
+  a rewrite keeps it.
 
 ### 4.3 Build
 
@@ -3226,8 +3266,8 @@ goldens are JSONL with durations normalised to `<T>`.
 | UI flags (plugin jobs) | `--curses=no --color=no --noprogress_in_terminal_title` |
 | UI flags (Run window) | `--curses=no --color=yes` |
 | timer ids | `gd.tick.<h>` (per root; 500 ms while jobs run, 250 ms while output pending), `gd.warm` (client-less warm-up), `gd.ra` (Run Anything) |
-| data-dir files (`gd_engine::persist::names`) | `snap-<h>-<n>.json`, `index-<h>.json`, `runconfigs-<h>.json`, `bep-<h>-<0..3>.json`, `bep-probe-<h>.json`, `bep-run-<hex16 of config id>.json`, `bep-run-adhoc-<0..3>.json`, `targets-<h>.txt`, `query-<h>.txt` |
-| storage keys | `v1/p/<h>/meta`, `v1/p/<h>/recent`, `v1/p/<h>/pv` |
+| data-dir files (`gd_engine::persist::names`) | `snap-<h>-<n>.json` / `snap-<h>-b<n>.json`, `index-<h>.json` / `index-<h>-<n>.json` / `index-<h>-b<n>.json`, `runconfigs-<h>.json`, `bep-<h>-<0..3>.json`, `bep-probe-<h>.json`, `bep-run-<hex16 of config id>.json`, `bep-run-adhoc-<0..3>.json`, `targets-<h>.txt`, `query-<h>.txt` |
+| storage keys | `v1/p/<h>/meta`, `v1/p/<h>/recent`, `v1/p/<h>/pv`, `v1/p/<h>/diags`, `v1/p/<h>/notes` |
 | config ids | `bz-adhoc-{test,run,build}`, `bz-t-<hex16>`, `bz-r-<hex16>` |
 | view item keys | `d:`, `p:`, `tt:`, `tb:`, `tl:` |
 | output channels | `Bazel`, `Bazel Build` |
@@ -3237,37 +3277,37 @@ goldens are JSONL with durations normalised to `<T>`.
 | diagnostic regex (compiler) | `^((?:[a-zA-Z]:[\/\\])?[^:\r\n]+):(\d+)(?::(\d+))?: ([a-zA-Z ]+): (.*)$` |
 | Bazel message regex | `^(?:\(\d\d:\d\d:\d\d\)\s)?ERROR:\s*(.*)$` |
 | progress regex | `\[(?<done>[.,0-9]+)\s*/\s*(?<total>[.,0-9]+)\]\s*(?<detail>.*)` |
-| console label link | `(?:@@?[A-Za-z0-9_.~+-]*)?//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+` → command `open-label` |
+| console label links | three rules, in this order (an overlapping later match is dropped; one rule with an optional `(?:@@?repo)?` prefix is refused by the host's backtracking estimate): `@@?//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+` → `open-label`; `@[@A-Za-z0-9_.~+-]+//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+` (other repositories) → `copy-label` (`open-label` opens main-repository labels only; without this rule the third would link the `//…` tail); `//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+` → `open-label` (`events::console_links`) |
 
 ## Appendix B — Unverified assumptions register
 
 | Id | Assumption | Verify by | Fallback if false |
 |---|---|---|---|
 | U-1 | **Resolved (true, WP0.5, 8.2.0)**: `bazel aquery --aspects … --include_file_write_contents` lists the aspect's FileWrite actions of transitive deps (incl. a `data` dep and an exec-config tool) with full contents (checked with whole-document `jsonproto`; the only streamable formats are binary, see U-21) | — | moot: A10b cut by U-21 |
-| U-2 | `start_run` works from the `Timer` event scheduled by Run Anything `run()` | **source-verified** (feasibility review: client kept by `schedule`, timer events interactive); WP14 confirms | flip `RA_VIA_TIMER` to the notification-action fallback (both paths implemented and tested) |
-| U-3 | Editor behaviour (brackets, indent on Enter) without `ui-mode` | runtime | propose H3 |
-| U-4 | Indexer-based rename and the plugin `rename` provider do not double-edit | runtime | restrict provider (§4.7.7) |
-| U-5 | How Restricted Mode surfaces to process calls | WP13 code reading in `_ref` + runtime | treat any `Denied` from `start` as untrusted |
+| U-2 | **Resolved (true, WP14 runtime)**: `start_run` works from the `Timer` event scheduled by Run Anything `run()` (`bazel test //python:test` → `bz-adhoc-test` run via `gd.ra`; `docs/runtime-verification.md`) | — | (was: flip `RA_VIA_TIMER` to the notification-action fallback; not needed) |
+| U-3 | **Resolved (false, WP14 runtime; host limitation)**: brackets/quotes auto-close and Enter between brackets indents, but `def f():` + Enter does not indent (`LanguageConfig` has no on-enter/indent rules; `docs/runtime-verification.md` R18) | — | applied: H3 ([#8402](https://github.com/l0ng-ai/openidea/issues/8402)) requested; nothing the plugin can do |
+| U-4 | **Resolved (true, WP14 runtime)**: indexer-based rename and the plugin `rename` provider do not double-edit (3 Starlark renames, 0 duplicate or overlapping edits; `docs/runtime-verification.md`) | — | (was: restrict provider, §4.7.7) |
+| U-5 | How Restricted Mode surfaces to process calls. **WP14 runtime: not testable** on the remote host, which refuses every plugin call in Restricted Mode before the plugin runs ("Project is in Restricted Mode…"; `docs/runtime-verification.md`) | desktop runtime | treat any `Denied` from `start` as untrusted (applied) |
 | U-6 | **Resolved (partial, WP0.5)**: the server survives SIGKILL of the client process group, but the killed command runs on to completion; the next command waits for the lock (`Another command (pid=N) is running. Waiting for it to complete on the server …`) | WP12b re-confirms | applied: busy status via `BUSY_LOCK_MARKERS`, no watchdog, no failure (§3.4, §4.10) |
-| U-7 | Optional `fs.read:` grants for paths absent on the OS do not break install | `tools/manifest-check` / runtime | ship OS-specific grants as the user's choice via documentation |
-| U-8 | **Resolved (true, WP0.5)**: `--test_arg=--wrapper_script_flag=--debug=<p>` + `--test_output=streamed` (test) and `bazel run … -- --wrapper_script_flag=--debug=<p>` (java_binary) print the JDWP banner with port `<p>`; the banner repeats after a debugger detaches | WP14 (attach once per run) | (was: `--jvmopt=-agentlib:jdwp=…` / `--run_under`) |
-| U-9 | Built-in run gutters coexist with ours | runtime | none needed |
+| U-7 | **Resolved (true, WP14 runtime)**: an optional `fs.read:~/.cache/bazel` grant for a path absent on the OS does not break install (`{"failed":[]}`) | — | (was: OS-specific grants as the user's choice) |
+| U-8 | **Resolved (true, WP0.5)**: `--test_arg=--wrapper_script_flag=--debug=<p>` + `--test_output=streamed` (test) and `bazel run … -- --wrapper_script_flag=--debug=<p>` (java_binary) print the JDWP banner with port `<p>`; the banner repeats after a debugger detaches | WP14 runtime: banner with a custom port (5123) and a `jdb` attach + breakpoint verified; the IDE's own attach-once is not testable headless (source-verified, `javaDebug.ts`) | (was: `--jvmopt=-agentlib:jdwp=…` / `--run_under`) |
+| U-9 | Built-in run gutters coexist with ours. **WP14 runtime: not testable** (this nightly's web mode renders no plugin gutters; in host mode our list is complete and jdtls sends no run code lenses) | desktop runtime | none needed |
 | U-10 | `buildifier --type=auto --path=<p>` with stdin | WP13 if buildifier is installed | kind-based `--type` |
-| U-11 | `[languages.pluginFormatters]` honoured from the project settings file | runtime / `_ref` reading by WP9 | omit from the patch; document manual selection |
-| U-12 | jdtls tolerates `.classpath` libs whose jars do not exist yet | runtime | write libs only after Build and Sync; notify |
-| U-13 | Writing `.classpath` makes the IDE re-list run configurations | runtime | ad-hoc configs cover it |
-| U-14 | `host::projects()` lists all open projects in client-less calls (warm-up); a window-bound event arrives soon after a project opens (adoption, §3.6) | runtime (WP14) | adopt on the first user action in that window (status item appears late) |
+| U-11 | **Resolved (true, WP14 runtime)**: `[languages.pluginFormatters]` is honoured from the project settings file (Format Document → buildifier edits with the key only in `.openidea/settings.toml`) | — | (was: omit from the patch) |
+| U-12 | **Resolved (true, WP14 runtime)**: jdtls tolerates `.classpath` libs whose jars do not exist yet and recovers by itself once they are built; after an analysis-only sync most jars are missing, so S10 notifies "Run Build and Sync to resolve libraries" (applied fallback) | — | applied: notify after a sync that did not build (libs are still written) |
+| U-13 | **Resolved (true, WP14 runtime)**: writing `.classpath` gives `fsChanged` + `projectRootsChanged`, on which the window re-lists run configurations; holds with the plugin's `.gitignore` block, which no longer ignores the language-server files | — | ad-hoc configs cover it |
+| U-14 | **Resolved (true, WP14 runtime)**: the client-less warm-up finds the root through `host::projects()` and preloads the index; no Bazel process before adoption; adoption on the first window-bound event | — | (was: adopt on the first user action) |
 | U-15 | **Resolved (true with per-language caveats, WP0.5)**: markers incl. shard/run/flaky/cached/NO STATUS/FAILED TO BUILD observed; BEP lists test.xml for every result; Java text is dots-only, Go needs `-test.v`, Python/sh get Bazel's generic XML (§4.4.4) | WP12a (Go with `GO_TEST_WRAP_TESTV`, TIMEOUT, SKIPPED) | text-only tree |
 | U-16 | **Resolved (false for dotfiles)**: `resourceExtname` includes the dot but is `""` for `.bazelproject` (`OI/src/features/plugins/uiPoints.tsx:185-189`) | — | `resourceFilename == .bazelproject \|\| resourceExtname == .bazelproject` (applied) |
 | U-17 | **Resolved (true)**: `\|\|` is valid in `when`; `viewItemKind` = key part before the first `:` (`uiPoints.tsx:244`) | — | — |
-| U-18 | `prepareCommand` empty reply leaves dynamic configs unchanged; snapshot args exclude appended `run.start` args | runtime | do not use prepare for dynamic configs except debug |
+| U-18 | `prepareCommand` empty reply leaves dynamic configs unchanged; snapshot args exclude appended `run.start` args. **WP14 runtime: not testable** headless (needs the window's run service) | desktop runtime | do not use prepare for dynamic configs except debug |
 | U-19 | **Resolved (true, WP0.5)**: quick-sync `query --output=streamed_jsonproto` output identical on 7.5.0/8.2.0/9.3.3 apart from `location` and the rule hash; `--proto:output_rule_attrs` honoured; without `.bazelbsp/` the exclusion term yields `Skipping …` + exit 3 (§4.2.1) | WP12a re-runs on ws-multilang | (was: per-version adapters) |
 | U-20 | **Resolved (false, blocker)**: every chord stroke needs Ctrl/Alt/Meta (`ui_points.rs:397-421`) | — | `Ctrl+Alt+G Ctrl+Alt+H` (applied) + lint test |
 | U-21 | **Resolved (false, WP0.5)**: `aquery --output=streamed_jsonproto` does not exist on 7.5.0, 8.2.0, 9.3.3 (`Invalid output format`; valid: proto, streamed_proto, textproto, jsonproto, text, summary[, commands]) | — | applied (§5.1a exit rule, v2.1): A10b, `sync_aquery`, `aquery_out`, `Roots::Query`, `infoSource = aquery` cut; `auto` = outputBase → query |
 | U-22 | **Resolved (true, WP0.5)**: `bazel build --nobuild` without targets exits 0 and writes BEP `optionsParsed` whose `cmdLine` has the rc-expanded options (`explicitCmdLine` does not); `--remote_download_regex` keeps the analysis cache | — | (was: no probe / drop the regex flag) |
 | U-23 | **Resolved (true, WP0.5)**: `--noblock_for_lock` exits **9** in < 0.1 s with `Another command (pid=N) is running. Exiting immediately.`; server pid unchanged, holder unaffected | — | (was: busy check only); `BazelStatus::LockHeld` |
-| U-24 | `project-tree-expanded` is delivered per window right after subscription (adoption trigger) | runtime (WP14) | adoption on `EditorFocused`/first command |
-| U-25 | Client-less `gd.warm` timer from `activate` is delivered and may call `host::projects()`/`Project::read_file` | runtime (WP14); code reading by 13c | warm-up on the first window-bound call instead |
+| U-24 | **Resolved (true, WP14 runtime, emulated + source)**: `project-tree-expanded` is posted per window after every subscription refresh (`runtimeUi.tsx:455-464`) and adopts the root at once | — | adoption on `EditorFocused`/first command (also implemented) |
+| U-25 | **Resolved (true, WP14 runtime)**: the client-less `gd.warm` timer is delivered and may call `host::projects()`/read storage and data files (pre-adoption providers answer from the index only the timer preloads) | — | warm-up on the first window-bound call instead |
 
 ## Appendix C — Experimental route for Python/Go/C++ debugging (Later, B13)
 `bazel run --script_path=<data>/run-<h>.sh <label>` (plugin job) writes a launcher script into plugin-dir (readable

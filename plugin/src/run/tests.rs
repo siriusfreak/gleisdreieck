@@ -1,16 +1,21 @@
 //! `TestResults`: one `TestStreamParser` per config id, `select_tests`, BEP test.xml map (docs/DESIGN.md §4.4.4; 13b).
 //!
 //! The host feeds whole console lines of a `framework = "plugin"` run (≤ 16 000 chars per chunk, 50 ms soft /
-//! 500 ms hard budget, verify-run-test-ui §6). The parser state lives in `Gleisdreieck::tests` (key = short config
-//! id); a new run of a config starts a new parser (at the launch, or at `run-started` for runs the user started).
-//! test.xml locations come from the run's own BEP ([`XmlMap`], filled by `launch::poll_live` in the root's tick); the
-//! parser never reads BEP itself. Node locations are answered from the index (targets) and from cached
-//! `detect::scan`s of the target's sources (suites/cases), only for files inside the project root (the host rejects
-//! the whole batch otherwise).
+//! 500 ms hard budget, verify-run-test-ui §6). The parser state lives in `Gleisdreieck::tests` under [`run_key`]
+//! (project root + short config id: per-target ids hash only the label, so two windows on worktrees of one repo share
+//! ids); the root is the window the host serves the call for (`invoking_project`). A new run of a config starts a new
+//! parser: at the launch, at `run-started` for runs the user started, and — for reruns the host announces with no
+//! `run-started` — at the first line of a new Bazel invocation once the previous one printed its final
+//! `Executed …` line ([`starts_invocation`]).
+//! test.xml locations come from the run's own BEP ([`XmlMap`], filled by `launch::poll_live` in the root's tick, and
+//! read synchronously by the lookup when a summary needs a test.xml the map does not have yet). Node locations are
+//! answered from the index (targets) and from cached `detect::scan`s of the target's sources (suites/cases), only for
+//! files inside the project root (the host rejects the whole batch otherwise).
 
 use std::collections::{BTreeMap, HashMap};
 
 use crate::state::Gleisdreieck;
+use gd_bep::console::{self, ConsoleLine};
 use gd_index::{Lang, TargetIndex};
 use gd_runtest::detect::{self, Entry};
 use gd_runtest::testtree::{TargetLookup, TestEvent};
@@ -29,7 +34,7 @@ const MAX_SCANS: usize = 128;
 
 /// Per-config run context.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ConfigRun {
+pub(crate) struct ConfigRun {
     root: Option<String>,
     /// Operation/run id the parser was started for.
     token: Option<String>,
@@ -82,10 +87,41 @@ impl ScanCache {
     }
 }
 
-/// (config id, label, shard, run) → absolute test.xml from the run's BEP.
+/// (run key, label, shard, run) → (attempt, absolute test.xml) from the run's BEP.
+pub(crate) type XmlLocations = BTreeMap<(String, String, u32, u32), (u32, String)>;
+
+/// Key of a config's run state (parser, test.xml map, token): the project root and the short config id. Per-target
+/// ids hash only the label, so the root keeps two windows that run the same label apart.
+pub fn run_key(root: Option<&str>, short: &str) -> String {
+    match root {
+        Some(r) => format!("{short}@{r}"),
+        None => short.to_string(),
+    }
+}
+
+/// Records a test.xml location; a later attempt of a flaky test replaces an earlier one.
+pub(crate) fn insert_xml(
+    xml: &mut XmlLocations,
+    key: &str,
+    label: &str,
+    shard: u32,
+    run: u32,
+    attempt: u32,
+    path: &str,
+) {
+    let k = (key.to_string(), label.to_string(), shard.max(1), run.max(1));
+    match xml.get(&k) {
+        Some((a, _)) if *a > attempt => {}
+        _ => {
+            xml.insert(k, (attempt, path.to_string()));
+        }
+    }
+}
+
+/// (run key, label, shard, run) → absolute test.xml from the run's BEP; run state per [`run_key`].
 #[derive(Debug, Clone, Default)]
 pub struct XmlMap {
-    xml: BTreeMap<(String, String, u32, u32), (u32, String)>,
+    xml: XmlLocations,
     configs: HashMap<String, ConfigRun>,
     /// Source scans (gutters and test locations).
     pub scans: ScanCache,
@@ -94,13 +130,7 @@ pub struct XmlMap {
 impl XmlMap {
     /// Records a test.xml location; a later attempt of a flaky test replaces an earlier one.
     pub fn insert(&mut self, config: &str, label: &str, shard: u32, run: u32, attempt: u32, path: &str) {
-        let key = (config.to_string(), label.to_string(), shard.max(1), run.max(1));
-        match self.xml.get(&key) {
-            Some((a, _)) if *a > attempt => {}
-            _ => {
-                self.xml.insert(key, (attempt, path.to_string()));
-            }
-        }
+        insert_xml(&mut self.xml, config, label, shard, run, attempt, path);
     }
 
     /// The test.xml of (config, label, shard, run), 1-based shard/run.
@@ -133,47 +163,77 @@ impl XmlMap {
     pub fn root_of(&self, config: &str) -> Option<&str> {
         self.configs.get(config).and_then(|c| c.root.as_deref())
     }
+
+    /// Drops the run state of every key of `root` (project closed).
+    pub fn forget_root(&mut self, root: &str) {
+        let mine = |k: &str| k.split_once('@').is_some_and(|(_, r)| r == root);
+        self.xml.retain(|(k, ..), _| !mine(k));
+        self.configs.retain(|k, _| !mine(k));
+    }
 }
 
-/// Starts a new test tree for `config` (launch from the plugin).
+/// Starts a new test tree for `config` of `root` (launch from the plugin).
 pub fn new_run(p: &mut Gleisdreieck, config: &str, root: &str) {
-    p.tests.remove(config);
-    p.test_xml.prepare_run(config, root);
+    let key = run_key(Some(root), config);
+    p.tests.remove(&key);
+    p.test_xml.prepare_run(&key, root);
+}
+
+/// Forgets the parsers and test.xml locations of a closed project (13c's `ProjectClosed` handler may call this next
+/// to `Pending::forget_root`).
+pub fn forget_root(p: &mut Gleisdreieck, root: &str) {
+    p.tests.retain(|k, _| k.split_once('@').is_none_or(|(_, r)| r != root));
+    p.test_xml.forget_root(root);
+}
+
+/// The project root of the window a window-less provider call (`parse`, `select_tests`) serves: the host passes the
+/// run configuration's root as the invocation's workspace root.
+fn invoking_root() -> Option<String> {
+    host::invoking_project().and_then(|pr| pr.root().ok()).map(|r| super::norm_root(&r))
+}
+
+/// The root of a run of `short` when the host does not say: the newest recorded run, the only root exporting it,
+/// the only adopted root.
+fn guess_root(p: &Gleisdreieck, short: &str) -> Option<String> {
+    p.pending
+        .newest_of(short)
+        .map(|r| r.root.clone())
+        .or_else(|| super::launch::exported_root(p, short))
+        .or_else(|| if p.roots.len() == 1 { p.roots.keys().next().cloned() } else { None })
 }
 
 /// `TestResults::parse` (§4.4.4).
 pub fn parse(p: &mut Gleisdreieck, config: &str, chunk: &str) -> Vec<PluginTestEvent> {
     let short = super::short_config_id(config).to_string();
-    let root = p
-        .test_xml
-        .root_of(&short)
-        .map(str::to_string)
-        .or_else(|| p.pending.newest_of(&short).map(|r| r.root.clone()))
-        .or_else(|| p.exported.args_of(None, &short).map(|(r, _)| r.to_string()))
-        .or_else(|| if p.roots.len() == 1 { p.roots.keys().next().cloned() } else { None });
-    let restart = p.test_xml.configs.get(&short).is_some_and(|c| c.finished) && starts_invocation(chunk);
-    if restart || !p.test_xml.configs.contains_key(&short) {
-        p.tests.remove(&short);
-        let token = p.test_xml.configs.get(&short).and_then(|c| c.token.clone());
-        p.test_xml.reset_config(&short, root.as_deref());
+    let root = invoking_root().or_else(|| guess_root(p, &short));
+    let key = run_key(root.as_deref(), &short);
+    let restart = p.test_xml.configs.get(&key).is_some_and(|c| c.finished) && starts_invocation(chunk);
+    if restart || !p.test_xml.configs.contains_key(&key) {
+        p.tests.remove(&key);
+        let token = p.test_xml.configs.get(&key).and_then(|c| c.token.clone());
+        p.test_xml.reset_config(&key, root.as_deref());
         if let Some(t) = token {
-            p.test_xml.set_token(&short, &t);
+            p.test_xml.set_token(&key, &t);
         }
     }
-    let mut parser = p.tests.remove(&short).unwrap_or_default();
+    let mut parser = p.tests.remove(&key).unwrap_or_default();
     let ends = ends_run(chunk);
     let events = {
-        let Gleisdreieck { engine, test_xml, .. } = &mut *p;
+        let Gleisdreieck { engine, test_xml, pending, .. } = &mut *p;
         let state = root.as_deref().and_then(|r| engine.project(r));
+        let exec_root = state.and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
+        let bep = root.as_deref().and_then(|r| pending.bep_source(r, &short));
+        let XmlMap { xml, scans, .. } = test_xml;
         let mut lookup = Lookup {
-            config: &short,
+            config: &key,
             root: root.as_deref(),
             ws_root: root.as_deref().map(|r| ws_root_of(state, r)),
             index: state.map(|s| &s.index),
             testlogs: state.and_then(|s| s.info.as_ref()).map(|i| i.bazel_testlogs.clone()).filter(|t| !t.is_empty()),
-            xml: &test_xml.xml,
-            scans: &mut test_xml.scans,
+            xml,
+            scans,
             reads_left: READS_PER_CALL,
+            bep: bep.map(|run| BepSource { run, exec_root, read: false }),
         };
         let mut ev = parser.feed(chunk, &mut lookup);
         if ends {
@@ -181,8 +241,8 @@ pub fn parse(p: &mut Gleisdreieck, config: &str, chunk: &str) -> Vec<PluginTestE
         }
         ev
     };
-    p.tests.insert(short.clone(), parser);
-    if ends && let Some(c) = p.test_xml.configs.get_mut(&short) {
+    p.tests.insert(key.clone(), parser);
+    if ends && let Some(c) = p.test_xml.configs.get_mut(&key) {
         c.finished = true;
     }
     events.into_iter().map(to_sdk).collect()
@@ -205,13 +265,47 @@ fn ends_run(chunk: &str) -> bool {
     })
 }
 
-/// Lines that start a Bazel invocation (a rerun of a finished config in the same parser key).
+/// Lines Bazel prints near the start of every invocation (Bazel 6–9; `(HH:MM:SS) ` of `--show_timestamps` is
+/// skipped). A warm server prints neither `Invocation ID` nor `Starting local Bazel server`, but always the
+/// loading/analysis progress and `INFO: Analyzed …` (`INFO: Found …`) before any test output.
+const INVOCATION_MARKERS: [&str; 10] = [
+    "INFO: Invocation ID:",
+    "Starting local Bazel server",
+    "Extracting Bazel installation",
+    "Computing main repo mapping:",
+    "Loading:",
+    "Analyzing:",
+    "INFO: Analyzed ",
+    "INFO: Found ",
+    "INFO: Build option ",
+    "WARNING: Build option ",
+];
+
+/// Whether `chunk` belongs to a new Bazel invocation of a config whose previous invocation already printed its final
+/// `Executed …` line: an invocation start line, or any test output header or summary line (a finished invocation
+/// prints none after `Executed …`, so the next run's first test line restarts the tree even when Bazel's progress
+/// output is filtered). The host sends no `run-started` for some reruns (a rerun that keeps the session's
+/// `plugin.operation` parameter, OI `ops/run.rs`), so this is the only sign of a new run there.
 fn starts_invocation(chunk: &str) -> bool {
     chunk.lines().any(|l| {
         let s = gd_core::strip_ansi(l);
-        let t = s.trim_start();
-        t.starts_with("INFO: Invocation ID:") || t.starts_with("Starting local Bazel server")
+        let t = strip_timestamp(s.trim_start());
+        INVOCATION_MARKERS.iter().any(|m| t.starts_with(m))
+            || matches!(console::classify(t), ConsoleLine::TestOutputHeader { .. } | ConsoleLine::Summary { .. })
     })
+}
+
+/// `(12:34:56) INFO: …` → `INFO: …` (`--show_timestamps`).
+fn strip_timestamp(line: &str) -> &str {
+    let Some(stamp) = line.get(..11) else { return line };
+    let stamped = stamp.bytes().enumerate().all(|(i, c)| match i {
+        0 => c == b'(',
+        3 | 6 => c == b':',
+        9 => c == b')',
+        10 => c == b' ',
+        _ => c.is_ascii_digit(),
+    });
+    if stamped { line.get(11..).unwrap_or(line) } else { line }
 }
 
 /// `TestEvent` → SDK event (`location` → a zero-width range at the start of the line).
@@ -236,33 +330,71 @@ pub fn to_sdk(e: TestEvent) -> PluginTestEvent {
 }
 
 /// `TestResults::select_tests` (§4.4.4): the full argv `test <labels> <base flags of the config> <filters>`.
+///
+/// The base is the config's exported argv in the invoking window's root. Ad-hoc configs (`bz-adhoc-*`) are exported
+/// with empty args and every gutter, targets-view or Run Anything test launch shares one, so the base is the newest
+/// ad-hoc run of that root whose labels include every selected label; when none does (another window's run, a run
+/// before a restart) the argv is built afresh for the selected labels with a new BEP slot, never another run's
+/// `--test_arg`/`--test_env` flags. The result is remembered so the rerun's `run-started` records this argv.
 pub fn select_tests(p: &mut Gleisdreieck, config: &str, tests: &[Vec<String>]) -> Option<Vec<String>> {
-    let short = super::short_config_id(config);
-    let (root, base): (String, Vec<String>) = match p.exported.args_of(None, short) {
-        Some((r, a)) if !short.starts_with("bz-adhoc-") => (r.to_string(), a.to_vec()),
-        _ => {
-            let run = p.pending.newest_of(short)?;
-            (run.root.clone(), run.args.clone())
-        }
+    let short = super::short_config_id(config).to_string();
+    let root = invoking_root().or_else(|| guess_root(p, &short))?;
+    let adhoc = short.starts_with("bz-adhoc-");
+    let exported = (!adhoc).then(|| p.exported.args_of(Some(&root), &short).map(|(_, a)| a.to_vec())).flatten();
+    let base = match exported {
+        Some(a) => a,
+        None if adhoc => adhoc_base(p, &root, &short, tests)?,
+        None => p.pending.newest_in(&root, &short)?.args.clone(),
     };
     let index = super::index(p, &root);
     let lang_of = |label: &str| -> Option<Lang> {
         let t = index?.get(&super::norm_label(label))?;
         t.langs.first().copied()
     };
-    gd_runtest::testtree::select_tests(&base, tests, &lang_of)
+    let argv = gd_runtest::testtree::select_tests(&base, tests, &lang_of)?;
+    if adhoc {
+        p.pending.remember_selection(&root, &short, argv.clone());
+    }
+    Some(argv)
+}
+
+/// The base argv of a rerun of selected tests of an ad-hoc config (see [`select_tests`]).
+fn adhoc_base(p: &mut Gleisdreieck, root: &str, short: &str, tests: &[Vec<String>]) -> Option<Vec<String>> {
+    let mut labels: Vec<String> = Vec::new();
+    for l in tests.iter().filter_map(|t| t.first()).map(|l| super::norm_label(l)) {
+        if !labels.contains(&l) {
+            labels.push(l);
+        }
+    }
+    if labels.is_empty() {
+        return None;
+    }
+    if let Some(run) = p.pending.newest_matching(root, short, |r| labels.iter().all(|l| r.labels.contains(l))) {
+        return Some(run.args.clone());
+    }
+    let mode = if short == gd_runtest::ids::ADHOC_TEST { gd_runtest::argv::Mode::Test } else { return None };
+    Some(super::launch::fresh_adhoc_args(p, root, mode, labels))
+}
+
+/// The run whose BEP a [`Lookup`] may read once per call when the map lacks a test.xml.
+struct BepSource<'a> {
+    run: &'a mut super::launch::PendingRun,
+    exec_root: String,
+    read: bool,
 }
 
 /// Answers the parser's questions from the index, the BEP map and cached scans.
 struct Lookup<'a> {
+    /// The [`run_key`] of the run.
     config: &'a str,
     root: Option<&'a str>,
     ws_root: Option<String>,
     index: Option<&'a TargetIndex>,
     testlogs: Option<String>,
-    xml: &'a BTreeMap<(String, String, u32, u32), (u32, String)>,
+    xml: &'a mut XmlLocations,
     scans: &'a mut ScanCache,
     reads_left: u32,
+    bep: Option<BepSource<'a>>,
 }
 
 impl Lookup<'_> {
@@ -317,7 +449,19 @@ impl TargetLookup for Lookup<'_> {
     }
 
     fn test_xml(&mut self, label: &str, shard: u32, run: u32) -> Option<String> {
-        let from_bep = self.xml.get(&(self.config.to_string(), label.to_string(), shard, run)).map(|(_, p)| p.clone());
+        let key = (self.config.to_string(), label.to_string(), shard, run);
+        let mut from_bep = self.xml.get(&key).map(|(_, p)| p.clone());
+        // The summary line can arrive before the root's tick (every 2 s) read the BEP event that names this test.xml:
+        // read the run's BEP now, once per call.
+        if from_bep.is_none()
+            && let Some(src) = self.bep.as_mut().filter(|s| !s.read)
+        {
+            src.read = true;
+            for (l, sh, r, attempt, path) in super::launch::read_run_bep(src.run, &src.exec_root) {
+                insert_xml(self.xml, self.config, &super::norm_label(&l), sh, r, attempt, &path);
+            }
+            from_bep = self.xml.get(&key).map(|(_, p)| p.clone());
+        }
         let path = from_bep.or_else(|| {
             // Fallback (wrong under -c opt/--config, §4.4.4): bazel-testlogs/<pkg>/<name>/test.xml.
             if shard != 1 || run != 1 {

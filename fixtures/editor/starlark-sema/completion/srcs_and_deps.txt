@@ -4,6 +4,5 @@ a.h | insert="a.h" | File | sort=1_a.h | replace=""
 internal/b.cc | insert="internal/b.cc" | File | sort=1_internal/b.cc | replace=""
 :app | insert=":app" | Value | detail=cc_binary | sort=2_:app | replace=""
 //other:util | insert="//other:util" | Value | detail=cc_library | sort=3_//other:util | replace=""
-//pkg:lib | insert="//pkg:lib" | Value | detail=cc_library | sort=3_//pkg:lib | replace=""
 # deps
 :app | insert=":app" | Value | detail=cc_binary | sort=2_:app | replace=":"

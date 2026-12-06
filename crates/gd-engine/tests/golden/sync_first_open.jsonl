@@ -39,10 +39,10 @@
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] target graph: 7 targets, 7 imported\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (1)","tooltip":"Writing the snapshot (one file per tick)"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (2)","tooltip":"Writing the snapshot (one file per tick)"}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync finished: 16 targets","body":"Targets, run configurations and language-server files are up to date.","actions":[{"label":"Apply recommended IDE settings","command":"apply-ide-settings","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Format BUILD and .bzl files with buildifier","body":"Select \"Bazel (gleisdreieck)\" under Settings › Editor › Code Style › Formatter › Plugin Formatters (or apply the recommended IDE settings) to format Starlark files with buildifier.","actions":[]}}
 {"IndexChanged":{"root":"$WORKSPACE"}}
 {"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync finished: 16 targets","body":"Targets, run configurations and language-server files are up to date.","actions":[{"label":"Apply recommended IDE settings","command":"apply-ide-settings","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Format BUILD and .bzl files with buildifier","body":"Select \"Bazel (gleisdreieck)\" under Settings › Editor › Code Style › Formatter › Plugin Formatters (or apply the recommended IDE settings) to format Starlark files with buildifier.","actions":[]}}
 {"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[],"replace":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced","tooltip":"Last sync just now · Info source: output base ($OUTPUT_BASE)"}}
 {"JobFinished":{"root":"$WORKSPACE","job":2,"kind":"Sync","ok":true}}

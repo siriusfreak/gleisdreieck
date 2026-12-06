@@ -23,17 +23,17 @@
   ],
   "chunks": [
     {
-      "after_ms": 138,
-      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:sharded_test (0 packages loaded, 0 targets configured).\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:sharded_test up-to-date:\n  bazel-bin/tests/sharded_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.088s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 2 action cache hit, 1 internal.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 1 total action\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
-      "stdout": "\u001b[0m\u001b[32mPASSED: \u001b[0m//tests:sharded_test (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_2_of_2/test.log $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_1_of_2/test.log)\n\u001b[0m\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test\n==================== Test output for //tests:sharded_test:\ncase b ... ok\ncase d ... ok\nran shard 1 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:sharded_test:\ncase a ... ok\ncase c ... ok\nran shard 0 of 2 (total cases: 4)\n================================================================================\n//tests:sharded_test                                            \u001b[0m\u001b[32m(cached) PASSED\u001b[0m in 0.3s\n  Stats over 2 runs: max = 0.3s, min = 0.3s, avg = 0.3s, dev = 0.0s\n\nExecuted 0 out of 1 test: 1 test passes.\n"
+      "after_ms": 129,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:sharded_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:sharded_test (0 packages loaded, 0 targets configured).\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:sharded_test up-to-date:\n  bazel-bin/tests/sharded_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.084s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 2 action cache hit, 1 internal.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 1 total action\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "\u001b[0m\u001b[32mPASSED: \u001b[0m//tests:sharded_test (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_2_of_2/test.log $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_1_of_2/test.log)\n\u001b[0m\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test\n==================== Test output for //tests:sharded_test:\ncase b ... ok\ncase d ... ok\nran shard 1 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:sharded_test:\ncase a ... ok\ncase c ... ok\nran shard 0 of 2 (total cases: 4)\n================================================================================\n//tests:sharded_test                                            \u001b[0m\u001b[32m(cached) PASSED\u001b[0m in 0.2s\n  Stats over 2 runs: max = 0.2s, min = 0.2s, avg = 0.2s, dev = 0.0s\n\nExecuted 0 out of 1 test: 1 test passes.\n"
     },
     {
-      "after_ms": 1,
+      "after_ms": 2,
       "stderr": "",
       "stdout": ""
     }
   ],
-  "duration_ms": 139,
+  "duration_ms": 131,
   "exit": 0,
   "writes": [
     {

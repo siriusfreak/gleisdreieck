@@ -33,7 +33,7 @@ fn perf_index_from_graph() {
     let imported = g.imported(-1);
     let t = Instant::now();
     let idx = gd_sync::index_from_graph(&g, &imported, &|pkg: &str| Some(format!("{pkg}/BUILD.bazel")));
-    check("index_from_graph (50 000 targets, incl. finish)", BUDGET, t.elapsed());
+    check("index_from_graph (50 000 targets, unfinished)", BUDGET, t.elapsed());
     assert_eq!(idx.targets.len(), common::TARGETS);
 }
 

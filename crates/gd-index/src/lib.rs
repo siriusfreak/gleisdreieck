@@ -101,6 +101,26 @@ impl TargetSummary {
         }
     }
 
+    /// An allocation-free stand-in, only used while a summary is moved out of its slot.
+    fn placeholder() -> Self {
+        TargetSummary {
+            label: String::new(),
+            kind: String::new(),
+            is_test: false,
+            is_executable: false,
+            tags: Vec::new(),
+            langs: Vec::new(),
+            srcs: Vec::new(),
+            main_class: None,
+            test_class: None,
+            main_file: None,
+            build_file: None,
+            build_line: None,
+            external: false,
+            source: IndexSource::Query,
+        }
+    }
+
     /// HG `kind.isExecutable` (binary **or** test): can be `bazel run`/`bazel test`-ed.
     pub fn is_runnable(&self) -> bool {
         self.is_executable || self.is_test
@@ -266,12 +286,17 @@ impl TargetIndex {
     }
 
     /// Per label, newer wins; aspect keeps fields the query lacks. Exactly:
-    /// - same source on both sides, or a label only in one index: the newer summary replaces the old one;
+    /// - query over query, or a label only in one index: the newer summary replaces the old one;
     /// - query over aspect: the query's values win, but `None`/empty fields keep the aspect's values, the aspect's
     ///   `langs` and `is_executable` (from `executable_info`) are kept, and the result stays `Aspect`-sourced so the
     ///   next query merge keeps them as well;
     /// - aspect over query: the aspect's values win; `None`/empty fields are filled from the query (BUILD file and
-    ///   line, `main_file`, …).
+    ///   line, `main_file`, …);
+    /// - aspect over aspect (every sync after the first): the newer summary replaces the old one, except for the BUILD
+    ///   location, which only the query provides (`gd_sync::index_from_graph` leaves `build_line` unset).
+    ///
+    /// In every case the BUILD location is merged as a pair: a missing `build_file` is taken from the old summary,
+    /// and the old `build_line` is kept only while the BUILD file is unchanged (a line of another file is dropped).
     ///
     /// `deps` of a label present in `newer.deps` are replaced. The index is finished afterwards.
     pub fn merge(&mut self, newer: TargetIndex) {
@@ -281,7 +306,7 @@ impl TargetIndex {
             n.label = display_label(&n.label);
             match pos.get(&n.label).and_then(|&i| self.targets.get_mut(i)) {
                 Some(old) => {
-                    let o = std::mem::replace(old, n.clone());
+                    let o = std::mem::replace(old, TargetSummary::placeholder());
                     *old = merge_one(o, n);
                 }
                 None => {
@@ -557,13 +582,15 @@ fn push_unique(v: &mut Vec<String>, s: String) {
     }
 }
 
-fn merge_one(old: TargetSummary, new: TargetSummary) -> TargetSummary {
+fn merge_one(mut old: TargetSummary, mut new: TargetSummary) -> TargetSummary {
     fn fill<T>(n: Option<T>, o: Option<T>) -> Option<T> {
         n.or(o)
     }
     fn fill_vec<T>(n: Vec<T>, o: Vec<T>) -> Vec<T> {
         if n.is_empty() { o } else { n }
     }
+    let (build_file, build_line) =
+        merge_location((new.build_file.take(), new.build_line), (old.build_file.take(), old.build_line));
     match (old.source, new.source) {
         (IndexSource::Aspect, IndexSource::Query) => TargetSummary {
             label: new.label,
@@ -576,8 +603,8 @@ fn merge_one(old: TargetSummary, new: TargetSummary) -> TargetSummary {
             main_class: fill(new.main_class, old.main_class),
             test_class: fill(new.test_class, old.test_class),
             main_file: fill(new.main_file, old.main_file),
-            build_file: fill(new.build_file, old.build_file),
-            build_line: fill(new.build_line, old.build_line),
+            build_file,
+            build_line,
             external: new.external,
             source: IndexSource::Aspect,
         },
@@ -592,12 +619,25 @@ fn merge_one(old: TargetSummary, new: TargetSummary) -> TargetSummary {
             main_class: fill(new.main_class, old.main_class),
             test_class: fill(new.test_class, old.test_class),
             main_file: fill(new.main_file, old.main_file),
-            build_file: fill(new.build_file, old.build_file),
-            build_line: fill(new.build_line, old.build_line),
+            build_file,
+            build_line,
             external: new.external,
             source: IndexSource::Aspect,
         },
-        _ => new,
+        (IndexSource::Aspect, IndexSource::Aspect) => TargetSummary { build_file, build_line, ..new },
+        (IndexSource::Query, IndexSource::Query) => TargetSummary { build_file, build_line, ..new },
+    }
+}
+
+/// The BUILD location (file, line) of a merged summary: `new`'s, with gaps filled from `old` — the line only while
+/// both name the same BUILD file (or `new` names none).
+fn merge_location(
+    (new_file, new_line): (Option<String>, Option<u32>),
+    (old_file, old_line): (Option<String>, Option<u32>),
+) -> (Option<String>, Option<u32>) {
+    match (new_file, old_file) {
+        (Some(n), Some(o)) if n != o => (Some(n), new_line),
+        (n, o) => (n.or(o), new_line.or(old_line)),
     }
 }
 

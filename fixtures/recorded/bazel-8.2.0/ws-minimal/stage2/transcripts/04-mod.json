@@ -11,17 +11,17 @@
   ],
   "chunks": [
     {
-      "after_ms": 84,
+      "after_ms": 74,
       "stderr": "",
       "stdout": "{\"\":\"\",\"ws_minimal\":\"\",\"bazel_tools\":\"bazel_tools\",\"local_config_platform\":\"local_config_platform\"}\n"
     },
     {
-      "after_ms": 3,
+      "after_ms": 2,
       "stderr": "",
       "stdout": ""
     }
   ],
-  "duration_ms": 87,
+  "duration_ms": 76,
   "exit": 0,
   "writes": []
 }

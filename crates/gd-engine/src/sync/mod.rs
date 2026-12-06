@@ -21,7 +21,7 @@
 //! "a full sync is between S3 and S9") lives in [`SyncSession`]; the engine keeps one per project and hands it to
 //! every sync job it creates ([`job_for`]).
 
-mod commit;
+pub(crate) mod commit;
 mod diags;
 mod infos;
 mod job;

@@ -255,3 +255,141 @@ fn set_keys_are_stable() {
     assert_eq!(set_key(DiagSet::Sync), 0);
     assert_eq!(set_key(DiagSet::Build), 1);
 }
+
+fn build_effect(files: Vec<(&str, Vec<BuildDiag>)>) -> Effect {
+    diagnostics(DiagSet::Build, files)
+}
+
+fn records(host: &MockHost, suffix: &str) -> Vec<String> {
+    host.storage().into_keys().filter(|k| k.ends_with(suffix)).collect()
+}
+
+#[test]
+fn a_build_after_an_idle_reclaim_clears_the_errors_of_the_previous_instance() {
+    let host = MockHost::install().with_capabilities(CAPS);
+    let a = "/project/a/Foo.java";
+    let b = "/project/a/BUILD";
+    let mut p = plugin();
+    apply(
+        &mut p,
+        ROOT,
+        vec![diagnostics(DiagSet::Sync, vec![(b, vec![diag(b, 1, None, "sync error")])])],
+        &host.invocation(),
+    );
+    apply(
+        &mut p,
+        ROOT,
+        vec![build_effect(vec![(a, vec![diag(a, 3, Some(5), "cannot find symbol")])])],
+        &host.invocation(),
+    );
+    assert_eq!(host.diagnostics()[a][0].message, "cannot find symbol");
+    assert_eq!(records(&host, "/diags").len(), 1, "what was published is stored");
+    // Idle reclaim: the instance (and its memory) is gone, the host keeps the problems.
+    forget_instance();
+    let mut p = plugin();
+    // The fixed file builds: the engine publishes an empty Build set.
+    apply(&mut p, ROOT, vec![build_effect(vec![])], &host.invocation());
+    assert!(!host.diagnostics().contains_key(a), "the old error is cleared");
+    assert_eq!(host.diagnostics()[b][0].message, "sync error", "the Sync set of the earlier instance stays");
+    assert_eq!(published_for(b).len(), 1);
+    // A Build error on that file is merged with the Sync set of the earlier instance; a new sync clears that set.
+    apply(&mut p, ROOT, vec![build_effect(vec![(b, vec![diag(b, 2, None, "build error")])])], &host.invocation());
+    let msgs: Vec<String> = host.diagnostics()[b].iter().map(|d| d.message.clone()).collect();
+    assert_eq!(msgs, ["sync error", "build error"]);
+    forget_instance();
+    let mut p = plugin();
+    apply(&mut p, ROOT, vec![diagnostics(DiagSet::Sync, vec![])], &host.invocation());
+    assert_eq!(host.diagnostics()[b].len(), 1);
+    assert_eq!(host.diagnostics()[b][0].message, "build error");
+    // Closing the project clears everything and drops the stored record.
+    clear_root(&mut p, ROOT);
+    assert!(host.diagnostics().is_empty());
+    assert!(records(&host, "/diags").is_empty());
+}
+
+#[test]
+fn unsynced_notes_of_a_reclaimed_instance_are_dropped_by_the_next_index_change() {
+    let host = MockHost::install().with_capabilities(CAPS);
+    host.add_file("a/New.java", "class New {}");
+    let mut p = plugin();
+    let notes = || Effect::FileNotes { root: ROOT.into(), unsynced: vec!["/project/a/New.java".into()] };
+    apply(&mut p, ROOT, vec![notes()], &host.invocation());
+    assert_eq!(host.file_notes().len(), 1);
+    assert_eq!(records(&host, "/notes").len(), 1);
+    forget_instance();
+    let mut p = plugin();
+    let mut t = gd_index::TargetSummary::new("//a:a", "java_library", gd_index::IndexSource::Aspect);
+    t.srcs = vec!["a/New.java".into()];
+    crate::run::testutil::load_index(&mut p, ROOT, vec![t]);
+    apply(&mut p, ROOT, vec![Effect::IndexChanged { root: ROOT.into() }], &host.invocation());
+    assert!(host.file_notes().is_empty(), "the note of the earlier instance is gone");
+    assert!(records(&host, "/notes").is_empty());
+}
+
+#[test]
+fn stored_notes_are_shown_again_after_a_restart() {
+    let host = MockHost::install().with_capabilities(CAPS);
+    host.add_file("a/New.java", "class New {}");
+    let mut p = plugin();
+    let notes = || Effect::FileNotes { root: ROOT.into(), unsynced: vec!["/project/a/New.java".into()] };
+    apply(&mut p, ROOT, vec![notes()], &host.invocation());
+    // IDE restart: the host shows no notes any more, the stored record remains.
+    host::clear_file_decorations(NOTE_SET).unwrap();
+    forget_instance();
+    let mut p = plugin();
+    assert_eq!(notes_of(ROOT), ["/project/a/New.java"]);
+    apply(&mut p, ROOT, vec![notes()], &host.invocation());
+    assert_eq!(host.file_notes().len(), 1, "a file the record lists gets its note again");
+    // Turning the notes off drops the records too.
+    clear_notes();
+    assert!(records(&host, "/notes").is_empty());
+}
+
+#[test]
+fn a_status_the_host_refuses_is_kept_for_the_next_call() {
+    let host = MockHost::install().with_capabilities(CAPS);
+    let mut p = plugin();
+    let st = |text: &str| Effect::Status { root: ROOT.into(), text: text.into(), tooltip: "tip".into() };
+    // A view render: window-bound, but not interactive.
+    STATUS_REFUSED.with(|r| r.set(true));
+    apply(&mut p, ROOT, vec![st("Bazel: not synced")], &host.invocation());
+    assert!(!host.status_items().contains_key("bazel"));
+    assert_eq!(p.roots[ROOT].status, Some(("Bazel: not synced".to_string(), "tip".to_string())));
+    // The next call fails as well (another render): it is kept again.
+    let (text, tooltip) = p.roots.get_mut(ROOT).unwrap().status.take().unwrap();
+    show_status(&mut p, ROOT, &text, &tooltip);
+    assert_eq!(p.roots[ROOT].status.as_ref().map(|s| s.0.as_str()), Some("Bazel: not synced"));
+    // A command or event shows it.
+    STATUS_REFUSED.with(|r| r.set(false));
+    let (text, tooltip) = p.roots.get_mut(ROOT).unwrap().status.take().unwrap();
+    show_status(&mut p, ROOT, &text, &tooltip);
+    assert_eq!(host.status_items()["bazel"].text, "Bazel: not synced");
+    assert!(p.roots[ROOT].status.is_none());
+    // A status shown later drops an older kept one.
+    p.roots.get_mut(ROOT).unwrap().status = Some(("Bazel: syncing".into(), String::new()));
+    apply(&mut p, ROOT, vec![st("Bazel: synced")], &host.invocation());
+    assert!(p.roots[ROOT].status.is_none());
+    assert_eq!(host.status_items()["bazel"].text, "Bazel: synced");
+}
+
+#[test]
+fn adoption_in_a_view_render_shows_the_status_item_at_the_next_event() {
+    let host = MockHost::install().with_capabilities(&["project.read", "project.write", "events", "storage"]);
+    host.add_file("MODULE.bazel", "module(name = \"ws\")\n");
+    let mut p = Gleisdreieck::default();
+    crate::events::activate(&mut p, &host.context("gleisdreieck.bazel")).unwrap();
+    // First window-bound call: the targets view render (not interactive).
+    STATUS_REFUSED.with(|r| r.set(true));
+    crate::events::adopt_invoking(&mut p, &host.invocation());
+    assert!(!host.status_items().contains_key("bazel"));
+    // Next call: an editor event.
+    STATUS_REFUSED.with(|r| r.set(false));
+    crate::events::route(&mut p, &[], &host.invocation());
+    assert_eq!(host.status_items()["bazel"].text, "Bazel: no permission");
+    assert!(
+        host.status_menu("bazel").iter().any(
+            |e| matches!(e, openidea_plugin::StatusMenuEntry::Action { command, .. } if command == "open-permissions")
+        ),
+        "without a Bazel grant the menu offers Grant permissions"
+    );
+}

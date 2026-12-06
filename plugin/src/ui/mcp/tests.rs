@@ -125,3 +125,21 @@ fn unsynced_projects_say_so() {
     assert!(e.to_string().contains("not been synced"), "{e}");
     assert_eq!(tail("a\n\nb\nc\n", 2), "b\nc");
 }
+
+#[test]
+fn query_refuses_a_root_known_to_be_in_restricted_mode() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    host.on_process("bazel", |_, _| Err(Error::Denied("the project is in Restricted Mode".into())));
+    let mut p = plugin(ALL_CAPS);
+    let e = call(&mut p, "bazel_query", r#"{"expression":"//..."}"#, &host.invocation()).unwrap_err();
+    assert!(matches!(e, Error::Denied(_)), "{e}");
+    let runs = host.process_runs().len();
+    let e = call(&mut p, "bazel_query", r#"{"expression":"//..."}"#, &host.invocation()).unwrap_err();
+    assert_eq!(e, Error::Denied(UNTRUSTED.into()));
+    assert_eq!(host.process_runs().len(), runs, "no Bazel process in a root marked untrusted");
+    // The index-only tools keep working in Restricted Mode.
+    assert!(call(&mut p, "bazel_targets", "{}", &host.invocation()).is_ok());
+    crate::hostio::forget_root(ROOT);
+    let e = call(&mut p, "bazel_query", r#"{"expression":"//..."}"#, &host.invocation()).unwrap_err();
+    assert!(e != Error::Denied(UNTRUSTED.into()), "trust is probed again once the root is forgotten");
+}

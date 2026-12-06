@@ -324,7 +324,15 @@ impl TestStreamParser {
     ) {
         self.target(label, lookup, out);
         self.current_label = Some(label.to_string());
+        let skipped = detail.contains("SKIPPED");
+        // A target that did not run in this invocation (FAILED TO BUILD, NO STATUS, SKIPPED, halted before testing)
+        // has no test.xml of its own: the lookup's `bazel-testlogs` fallback would return the previous run's file,
+        // whose cases are not results of this run. Blocks of this run were already merged when they closed.
+        let ran =
+            !matches!(status, TestStatus::FailedToBuild | TestStatus::NoStatus | TestStatus::ToolHaltedBeforeTesting)
+                && !skipped;
         let keys: Vec<(u32, u32)> = match self.targets.get(label) {
+            _ if !ran => Vec::new(),
             Some(ts) if !ts.blocks.is_empty() => ts.blocks.keys().copied().collect(),
             _ => vec![(1, 1)],
         };
@@ -333,7 +341,6 @@ impl TestStreamParser {
         }
         let id = target_id(label);
         let generic = self.targets.get(label).and_then(|t| t.generic_failure.clone());
-        let skipped = detail.contains("SKIPPED");
         let event = match status {
             TestStatus::Passed | TestStatus::Flaky => {
                 if status == TestStatus::Flaky || cached {
@@ -595,6 +602,56 @@ fn is_label(s: &str) -> bool {
     s.starts_with("//") || (s.starts_with('@') && s.contains("//"))
 }
 
+/// What the word after a `--name` flag without `=` is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Value {
+    /// Not a flag value.
+    None,
+    /// The value of a dropped flag (`--test_filter X`).
+    Drop,
+    /// Certainly the flag's value (a label-valued flag: `--platforms //p`).
+    Keep,
+    /// The flag's value unless it looks like a target pattern (`--config ci` vs `--keep_going //a:b`).
+    Maybe,
+}
+
+/// Flags whose value is a label (the following word is kept although it looks like a target pattern).
+const LABEL_VALUED: &[&str] = &[
+    "--platforms",
+    "--host_platform",
+    "--extra_toolchains",
+    "--extra_execution_platforms",
+    "--run_under",
+    "--crosstool_top",
+    "--host_crosstool_top",
+];
+
+/// Common boolean flags (never followed by a value).
+const BOOLEAN: &[&str] =
+    &["--keep_going", "-k", "--verbose_failures", "--build_tests_only", "--announce_rc", "--subcommands", "-s"];
+
+fn flag_value(name: &str, dropped: bool) -> Value {
+    if dropped && matches!(name, "--test_filter" | "--test_arg") {
+        Value::Drop
+    } else if LABEL_VALUED.contains(&name) {
+        Value::Keep
+    } else if BOOLEAN.contains(&name) || name.starts_with("--no") {
+        Value::None
+    } else {
+        Value::Maybe
+    }
+}
+
+/// Whether a word of an argv looks like a target pattern rather than a flag value.
+fn looks_like_pattern(w: &str) -> bool {
+    !w.contains('=') && (is_label(w) || w.starts_with(':') || w.contains(':') || w.contains("..."))
+}
+
+/// A pytest selection argument (`path/x_test.py`, `path/x_test.py::Class::test`).
+fn is_pytest_selection(arg: &str) -> bool {
+    arg.ends_with(".py") || arg.contains(".py::")
+}
+
 /// Language family for combining filters across targets.
 fn family(l: Lang) -> u8 {
     match l {
@@ -687,19 +744,49 @@ pub fn select_tests(
     let mut out = vec![cmd];
     out.extend(groups.iter().map(|(l, _)| l.clone()));
     let replace_args = !filter.test_args.is_empty();
-    let mut in_labels = true;
+    // A whole Python target drops an earlier run's pytest selection (`--test_arg=<path>.py[::…]`), which would
+    // otherwise rerun only the old selection.
+    let drop_py_selection = whole > 0 && groups.iter().any(|(l, _)| lang_of(l) == Some(Lang::Python));
+    // The base's target patterns are dropped wherever they stand (Run Anything keeps the user's order, e.g.
+    // `test --config=ci //a:b //c:d`): every word that is not a flag, unless it is the value of a preceding
+    // `--name value` flag (a value never looks like a target pattern).
+    let mut value = Value::None;
     for a in iter {
         if a == "--" {
             break;
         }
-        if in_labels && !a.starts_with('-') {
-            continue;
+        match std::mem::replace(&mut value, Value::None) {
+            Value::Drop => continue,
+            Value::Keep if !a.starts_with('-') => {
+                out.push(a.clone());
+                continue;
+            }
+            Value::Maybe if !a.starts_with('-') && !looks_like_pattern(a) => {
+                out.push(a.clone());
+                continue;
+            }
+            Value::Keep | Value::Maybe | Value::None => {}
         }
-        in_labels = false;
-        if a.starts_with("--test_filter=") || (replace_args && a.starts_with("--test_arg=")) {
-            continue;
+        if !a.starts_with('-') {
+            continue; // a target pattern of the base
         }
-        out.push(a.clone());
+        if is_label(a.get(1..).unwrap_or("")) || a.starts_with("-:") {
+            continue; // a negative target pattern
+        }
+        let (name, has_value) = match a.split_once('=') {
+            Some((n, _)) => (n, true),
+            None => (a.as_str(), false),
+        };
+        let dropped = name == "--test_filter"
+            || (name == "--test_arg"
+                && (replace_args
+                    || (drop_py_selection && a.strip_prefix("--test_arg=").is_some_and(is_pytest_selection))));
+        if !has_value {
+            value = flag_value(name, dropped);
+        }
+        if !dropped {
+            out.push(a.clone());
+        }
     }
     for f in filter.flags() {
         if !out.contains(&f) {

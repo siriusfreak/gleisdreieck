@@ -564,7 +564,7 @@ fn bep_over_16_mib_is_reported_not_read() {
     let (job, log) = ScriptJob::new(vec![r]);
     e.push_job(ROOT, None, job);
     io.tick(&mut e, ROOT, &s);
-    io.write_data(&bep, &"e".repeat(17 * MIB)).unwrap();
+    io.put_data_file(&bep, &"e".repeat(17 * MIB));
     let _ = io.run_until_idle(&mut e, ROOT, &s, 20);
     assert_eq!(log.borrow().beps, vec![format!("too-large:{}", 17 * MIB)]);
 }
@@ -1008,6 +1008,129 @@ fn open_synced_project_shows_age_and_recovers() {
     assert_eq!(st[0], ("Bazel: synced".to_string(), "Last sync 5 min ago".to_string()));
     assert_eq!(st[1].0, "Bazel: out of date");
     assert_eq!(notifications(&t.effects), vec!["The last Bazel sync was interrupted"]);
+}
+
+/// A synced project whose last sync was interrupted (`meta.job_in_progress` set).
+fn interrupted_project(io: &mut FakeIo, outcome: gd_sync::snapshot::Outcome) {
+    io.add_project_file(ROOT, "MODULE.bazel", "");
+    synced_meta(io, 1, 1, outcome);
+    let mut m = stored_meta(io).unwrap();
+    m.job_in_progress = Some(JobMarker { kind: "Sync".into(), title: "Sync".into(), started_ms: 0 });
+    m.save(io).unwrap();
+    io.write_data(&names::index(&persist::root_hash(ROOT)), &sample_index()).unwrap();
+}
+
+fn nothing_started(e: &Engine) -> bool {
+    let p = e.projects.get(ROOT).unwrap();
+    p.queue.is_empty() && p.active.is_none()
+}
+
+/// Review finding (engine-host): recovery set "out of date", so `ifNeeded` then started a full sync by itself and the
+/// notification's [Sync] queued a second one. Now `ifNeeded` only notifies; `always` still syncs.
+#[test]
+fn interrupted_sync_is_offered_not_started() {
+    use gd_sync::snapshot::Outcome;
+    for outcome in [Outcome::Complete, Outcome::Partial { errors: 1 }] {
+        // Adoption without an earlier `recover` (open_project recovers).
+        let mut io = FakeIo::new();
+        interrupted_project(&mut io, outcome.clone());
+        let mut e = engine();
+        let t = e.open_project(&mut io, ROOT, &settings());
+        assert_eq!(notifications(&t.effects), vec!["The last Bazel sync was interrupted"]);
+        assert!(nothing_started(&e), "{outcome:?}: no automatic job");
+        assert_eq!(e.project(ROOT).unwrap().status, SyncStatus::OutOfDate);
+        assert_eq!(t.next_tick_ms, None);
+
+        // Warm-up recovers first (§3.6), adoption follows.
+        let mut io = FakeIo::new();
+        interrupted_project(&mut io, outcome.clone());
+        let mut e = engine();
+        assert!(e.preload(&mut io, ROOT, 200));
+        assert_eq!(notifications(&e.recover(&mut io, ROOT).effects), vec!["The last Bazel sync was interrupted"]);
+        let t = e.open_project(&mut io, ROOT, &settings());
+        assert!(notifications(&t.effects).is_empty());
+        assert!(nothing_started(&e), "{outcome:?}: no automatic job after warm-up recovery");
+    }
+    // `always` keeps its meaning.
+    let mut io = FakeIo::new();
+    interrupted_project(&mut io, Outcome::Complete);
+    let mut always = settings();
+    always.sync_on_open = "always".into();
+    let mut e = engine();
+    e.open_project(&mut io, ROOT, &always);
+    let p = e.projects.get(ROOT).unwrap();
+    assert_eq!(
+        p.queue.iter().filter_map(|q| q.request.clone()).collect::<Vec<_>>(),
+        vec![Request::Sync { build: false }]
+    );
+}
+
+/// Review finding (engine-host): after an idle reclaim or a plugin restart the next event creates a new instance,
+/// whose adoption repeated the open logic (syncOnOpen, once-per-session notifications). With a host-session token the
+/// engine runs it once per root and session.
+#[test]
+fn readoption_in_the_same_host_session_skips_the_open_logic() {
+    use gd_sync::snapshot::Outcome;
+    let mut io = FakeIo::new();
+    io.add_project_file(ROOT, "MODULE.bazel", "");
+    synced_meta(&mut io, 1, 1, Outcome::Partial { errors: 1 });
+    io.write_data(&names::index(&persist::root_hash(ROOT)), &sample_index()).unwrap();
+    let instance = |token: Option<&str>| {
+        let mut e = engine();
+        e.set_host_session(token);
+        e
+    };
+    let queued = |e: &Engine| e.projects.get(ROOT).unwrap().queue.len();
+
+    let mut e = instance(Some("run-1"));
+    e.open_project(&mut io, ROOT, &settings());
+    assert_eq!(queued(&e), 1, "ifNeeded after a partial sync: full sync on open");
+    assert_eq!(stored_meta(&io).unwrap().session.as_deref(), Some("run-1"));
+    drop(e); // idle reclaim
+
+    let mut e = instance(Some("run-1"));
+    let t = e.open_project(&mut io, ROOT, &settings());
+    assert_eq!(queued(&e), 0, "same host session: not opened again");
+    assert_eq!(statuses(&t.effects), vec!["Bazel: synced (partial)"]);
+
+    // Once-per-session notifications survive the instance as well.
+    io.revoke("process:bazel");
+    let mut e = instance(Some("run-2"));
+    let t = e.open_project(&mut io, ROOT, &settings());
+    assert_eq!(notifications(&t.effects), vec!["Bazel workspace detected"]);
+    drop(e);
+    let mut e = instance(Some("run-2"));
+    assert!(notifications(&e.open_project(&mut io, ROOT, &settings()).effects).is_empty());
+    io.grant("process:bazel");
+
+    // A new host session (IDE restart) opens the project again; so does an engine without a token.
+    let mut e = instance(Some("run-3"));
+    e.open_project(&mut io, ROOT, &settings());
+    assert_eq!(queued(&e), 1);
+    let mut e = instance(None);
+    e.open_project(&mut io, ROOT, &settings());
+    assert_eq!(queued(&e), 1);
+}
+
+/// Review finding (engine-host): a submitted sync was de-duplicated only against queued jobs, not the running one.
+#[test]
+fn submitting_the_running_sync_again_returns_it() {
+    let mut io = FakeIo::new();
+    io.add_project_file(ROOT, "MODULE.bazel", "");
+    io.push_transcript(Transcript::simple(&["info"], "", "", 0).chunk(60_000, "", ""));
+    let mut e = engine();
+    let s = settings();
+    let (id, _) = e.submit(&mut io, ROOT, &s, Request::Sync { build: false }).unwrap();
+    io.tick(&mut e, ROOT, &s);
+    assert_eq!(e.projects.get(ROOT).unwrap().active.as_ref().map(|a| a.id), Some(id));
+    let (again, _) = e.submit(&mut io, ROOT, &s, Request::Sync { build: false }).unwrap();
+    assert_eq!(again, id);
+    assert!(e.projects.get(ROOT).unwrap().queue.is_empty());
+    // A different request still queues.
+    let (other, _) = e.submit(&mut io, ROOT, &s, Request::Sync { build: true }).unwrap();
+    assert_ne!(other, id);
+    assert_eq!(e.projects.get(ROOT).unwrap().queue.len(), 1);
+    e.close_project(&mut io, ROOT);
 }
 
 #[test]

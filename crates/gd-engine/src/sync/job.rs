@@ -7,7 +7,7 @@
 use super::diags::{self, BuildFailures};
 use super::infos::{self, InfoError, ModelFns};
 use super::query::{self, ErrLine, QueryAcc};
-use super::session::{LastQuery, SessionRef};
+use super::session::{CachedAspect, LastQuery, SessionRef};
 use super::view::{self, Placement, ViewData};
 use super::{commit, repos};
 use crate::engine::job::{Abort, BazelRun, BepRead, CHANNEL_BAZEL, Job, JobCx, JobEnd, RunExit, Step};
@@ -23,7 +23,7 @@ use gd_label::RepoMapping;
 use gd_label::patterns::TargetPattern;
 use gd_sync::aspect::{self, AspectConfig};
 use gd_sync::graph::{Roots, TargetGraph};
-use gd_sync::model::{ModelInputs, ProjectModel};
+use gd_sync::model::{ModelInputs, ModelOptions, ProjectModel};
 use gd_sync::paths::PathResolver;
 use gd_sync::reduce::InfoSummary;
 use gd_sync::scope::SyncScope;
@@ -48,6 +48,8 @@ const MAX_ERRORS: usize = 20;
 const MAX_SHOW_RETRIES: u32 = 8;
 /// CPU time per step before yielding (the engine slice is ≈ 200 ms).
 const STEP_MS: u64 = 150;
+/// Library jars whose existence S10 checks after an analysis-only sync (U-12).
+const LIBRARY_JAR_CHECKS: usize = 32;
 /// From this many graph targets on, the query index is parked as compact JSON while the aspect index, summaries and
 /// snapshot are alive (S8b–S9), and restored for the merge at commit (D12: ≈ −80 MiB for 50 000 targets natively).
 /// Editor lookups see an empty index during those few ticks.
@@ -258,6 +260,44 @@ fn usable(s: BazelStatus) -> bool {
     matches!(s, BazelStatus::Success | BazelStatus::QueryPartial | BazelStatus::NoTests)
 }
 
+/// The parked query index (S8b–S9): the same JSON as `persist::index_to_json`, in a buffer of exactly its length.
+/// `serde_json::to_string` grows its buffer by doubling, so the park tick would briefly hold up to 2× the JSON and
+/// keep up to half of it as dead capacity through the S8b–S9 memory peak; a counting pass sizes the buffer first.
+fn parked_json(index: &TargetIndex) -> String {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    if serde_json::to_writer(&mut count, index).is_err() {
+        return crate::persist::index_to_json(index);
+    }
+    let mut buf = Vec::with_capacity(count.0);
+    match serde_json::to_writer(&mut buf, index).map(|()| String::from_utf8(buf)) {
+        Ok(Ok(mut json)) => {
+            json.shrink_to_fit();
+            json
+        }
+        _ => crate::persist::index_to_json(index),
+    }
+}
+
+/// Takes the session index without its lookup maps (they are rebuilt by `finish` when it is restored), so that they
+/// are freed before the index is serialised for parking.
+fn take_index_data(index: &mut TargetIndex) -> TargetIndex {
+    let mut out = TargetIndex::default();
+    out.targets = std::mem::take(&mut index.targets);
+    out.deps = std::mem::take(&mut index.deps);
+    *index = TargetIndex::default();
+    out
+}
+
 /// HG `merge` of two outcomes (gd-sync's is private): `QueryOnly` wins, errors add up.
 fn merge_outcomes(prev: &Outcome, new: &Outcome) -> Outcome {
     match (prev, new) {
@@ -311,7 +351,11 @@ pub(crate) struct SyncJob {
     route: Option<QueryOnly>,
     eff: EffectiveOptions,
     probe_key: u64,
+    /// [`CachedAspect::key`] of this sync (non-quick syncs, set at S2).
+    aspect_key: u64,
     // S4
+    /// `fnv1a64` of the query expression ([`LastQuery::key`]).
+    query_key: u64,
     query_labels: Option<BTreeSet<u64>>,
     query_index: Option<TargetIndex>,
     // S5
@@ -324,6 +368,8 @@ pub(crate) struct SyncJob {
     show_retries: u32,
     show_results: Vec<ShowRepo>,
     mapping: RepoMapping,
+    /// [`CachedAspect::nonlocal`]: repositories S5/S8a learnt are not local.
+    nonlocal: BTreeSet<String>,
     aspect: Option<AspectConfig>,
     // S7
     roots: Vec<String>,
@@ -354,12 +400,16 @@ pub(crate) struct SyncJob {
     next_read: usize,
     packages: BTreeMap<String, String>,
     model: ProjectModel,
+    /// [`ModelOptions::built`] of the model.
+    built: bool,
     failures: BuildFailures,
     outcome: Outcome,
     // S9
     snapshot: Option<SyncSnapshot>,
     writer: Option<ShardWriter>,
     commit: Option<SnapshotCommit>,
+    /// Non-external targets of a committed full sync: the onboarding notifications follow S10 (§4.1 step 5).
+    onboarding: Option<usize>,
     // S11
     sync_diags: Vec<BuildDiag>,
 }
@@ -382,6 +432,8 @@ impl SyncJob {
             route: None,
             eff: EffectiveOptions::default(),
             probe_key: 0,
+            aspect_key: 0,
+            query_key: 0,
             query_labels: None,
             query_index: None,
             root_names: None,
@@ -393,6 +445,7 @@ impl SyncJob {
             show_retries: 0,
             show_results: Vec::new(),
             mapping: RepoMapping::main_only(""),
+            nonlocal: BTreeSet::new(),
             aspect: None,
             roots: Vec::new(),
             build_status: None,
@@ -420,11 +473,13 @@ impl SyncJob {
             next_read: 0,
             packages: BTreeMap::new(),
             model: ProjectModel::default(),
+            built: false,
             failures: BuildFailures::default(),
             outcome: Outcome::Complete,
             snapshot: None,
             writer: None,
             commit: None,
+            onboarding: None,
             sync_diags: Vec::new(),
         }
     }
@@ -435,6 +490,12 @@ impl SyncJob {
             Mode::Quick => false,
         };
         b || cx.settings.build_on_sync
+    }
+
+    /// `ModelOptions::built`: every target of the committed snapshot was built by a "Build and Sync" (class jars
+    /// exist, §4.2.6). A partial "Build and Sync" only counts when the snapshot it is merged into was built too.
+    fn model_built(&self, cx: &JobCx<'_>) -> bool {
+        self.build_flag(cx) && self.header.as_ref().is_none_or(|h| matches!(h.scope, SyncScope::Full { build: true }))
     }
 
     fn is_full(&self) -> bool {
@@ -505,6 +566,22 @@ impl SyncJob {
                 Err(e) => self.note(format!("cannot restore the parked query index: {e}")),
             }
         }
+    }
+
+    /// Starts over as a full sync (same `build` flag): a partial sync cannot be merged into the previous result
+    /// (query-only or unreadable). The log so far is kept.
+    fn restart_full(&mut self, why: &str) -> Step {
+        let build = match &self.mode {
+            Mode::Full { build } | Mode::IfNeeded { build } | Mode::Partial { build, .. } => *build,
+            Mode::Quick => false,
+        };
+        let log = std::mem::take(&mut self.log);
+        let threshold = self.park_threshold;
+        *self = SyncJob::new(Mode::Full { build }, self.session.clone(), self.model_writer);
+        self.log = log;
+        self.park_threshold = threshold;
+        self.note(format!("{why}: running a full sync instead"));
+        Step::Continue
     }
 
     fn done(&mut self, cx: &mut JobCx<'_>, ok: bool, status: Option<(String, String)>) -> Step {
@@ -708,7 +785,25 @@ impl SyncJob {
             self.phase = Phase::Query;
             return Step::Continue;
         }
+        self.aspect_key = self.aspect_key(cx, &info);
+        if matches!(self.mode, Mode::Partial { .. })
+            && self.session.borrow().aspect.as_ref().is_some_and(|c| c.key != self.aspect_key)
+        {
+            self.note(
+                "MODULE.bazel, WORKSPACE, the Bazel version or the project view's aspect settings changed since the \
+                 last full sync: repositories and rule sets are resolved again",
+            );
+        }
         self.route = self.choose_route(cx, &info);
+        // A query-only snapshot has no aspect results: a partial result merged into it would only cover the partial
+        // patterns (and keep the QueryOnly outcome), so the first aspect-capable sync after it is a full one.
+        if matches!(self.mode, Mode::Partial { .. })
+            && self.route.is_none()
+            && cx.meta.claims_snapshot()
+            && cx.meta.outcome == Some(Outcome::QueryOnly)
+        {
+            return self.restart_full("the previous sync was query-only");
+        }
         match &self.route {
             None => {
                 self.note(format!("info source: output base ({})", info.output_base));
@@ -720,6 +815,44 @@ impl SyncJob {
             }
         }
         Step::Continue
+    }
+
+    /// [`CachedAspect::key`]: what S5 and the rule-set detection depend on — the `bazel info` release, paths and
+    /// semantics, the MODULE/WORKSPACE files and `.bazelversion` (read at the workspace root), and the project view's
+    /// aspect settings. A partial sync re-runs S5 when it differs from the cached one (§4.2.4).
+    fn aspect_key(&self, cx: &mut JobCx<'_>, info: &BazelInfo) -> u64 {
+        let v = self.view.view();
+        let mut text = format!(
+            "{:?}\u{0}{}\u{0}{}\u{0}{:?}\u{0}{}\u{0}{:?}\u{0}{:?}\u{0}{}",
+            info.release,
+            info.workspace,
+            info.output_base,
+            info.semantics,
+            self.prefix,
+            v.enabled_rules,
+            v.aspects_attrs,
+            v.drop_no_ide
+        );
+        for f in ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod", ".bazelversion"] {
+            let content = if self.prefix.is_empty() {
+                cx.io.read_project_file(cx.root, f)
+            } else {
+                cx.io.read_external(&paths::join(&info.workspace, f))
+            };
+            text.push_str(&format!("\u{0}{f}\u{1}"));
+            if let Ok(c) = content {
+                text.push_str(&c);
+            }
+        }
+        gd_core::fnv1a64(text.as_bytes())
+    }
+
+    /// The session's S5/S6 results for a partial sync, when they were computed from the same inputs.
+    fn cached_aspect(&self) -> Option<CachedAspect> {
+        if !matches!(self.mode, Mode::Partial { .. }) {
+            return None;
+        }
+        self.session.borrow().aspect.as_ref().filter(|c| c.key == self.aspect_key).cloned()
     }
 
     /// §4.2.3 info-source selection (+ S0 `project.write`), with the one-per-project grant notifications.
@@ -855,7 +988,8 @@ impl SyncJob {
 
     fn after_query_phase(&self) -> Phase {
         if matches!(self.mode, Mode::Partial { .. }) && self.route.is_none() {
-            if self.session.borrow().aspect.is_some() { Phase::Aspect } else { Phase::DumpRoot }
+            let cached = self.session.borrow().aspect.as_ref().is_some_and(|c| c.key == self.aspect_key);
+            if cached { Phase::Aspect } else { Phase::DumpRoot }
         } else {
             Phase::DumpRoot
         }
@@ -865,19 +999,6 @@ impl SyncJob {
         if matches!(self.mode, Mode::Partial { .. }) && self.route.is_none() {
             self.phase = self.after_query_phase();
             return Step::Continue;
-        }
-        if self.is_full() {
-            let now = cx.now();
-            let mut s = self.session.borrow_mut();
-            if let Some(lq) = s.last_query.as_mut()
-                && now.saturating_sub(lq.at_ms) < QUERY_FRESH_MS
-            {
-                self.query_labels = lq.labels.take();
-                let secs = now.saturating_sub(lq.at_ms) / 1000;
-                drop(s);
-                self.note(format!("quick sync ran {secs} s ago: S4 skipped"));
-                return self.after_query(cx);
-            }
         }
         let expr = match gd_label::patterns::query_expression(&self.patterns) {
             Ok(e) => e,
@@ -892,6 +1013,23 @@ impl SyncJob {
         };
         let allow_manual = self.view.view().allow_manual_targets_sync;
         let full = cli::quick_sync_expression(&expr, &self.prefix, allow_manual);
+        self.query_key = gd_core::fnv1a64(full.as_bytes());
+        // §4.2.2 S4: skipped after a quick sync of the same expression less than 60 s ago (never after a partial
+        // sync's query, which is not recorded).
+        if self.is_full() {
+            let now = cx.now();
+            let mut s = self.session.borrow_mut();
+            if let Some(lq) = s.last_query.as_mut()
+                && lq.key == self.query_key
+                && now.saturating_sub(lq.at_ms) < QUERY_FRESH_MS
+            {
+                self.query_labels = lq.labels.take();
+                let secs = now.saturating_sub(lq.at_ms) / 1000;
+                drop(s);
+                self.note(format!("quick sync ran {secs} s ago: S4 skipped"));
+                return self.after_query(cx);
+            }
+        }
         let name = names::query(cx.h);
         let abs = match cx.data_path(&name) {
             Ok(a) => a,
@@ -936,7 +1074,12 @@ impl SyncJob {
                 || (status == BazelStatus::QueryPartial && run.errors.is_empty() && run.pattern_errors.is_empty());
             let labels: Option<BTreeSet<u64>> =
                 complete.then(|| q.targets.iter().map(|t| label_hash(&t.label)).collect());
-            self.session.borrow_mut().last_query = Some(LastQuery { at_ms: cx.now(), labels: labels.clone() });
+            // Only queries of the project view's patterns count as "a quick sync ran" for S4 (§4.2.2); a partial
+            // sync's query (query-only route) covers only its own patterns.
+            if !matches!(self.mode, Mode::Partial { .. }) {
+                let lq = LastQuery { at_ms: cx.now(), key: self.query_key, labels: labels.clone() };
+                self.session.borrow_mut().last_query = Some(lq);
+            }
             self.query_labels = labels;
             self.note(format!("quick sync: {n} targets"));
             // Merging and persisting are sliced over the next ticks (merge, index JSON, run configurations).
@@ -1163,7 +1306,7 @@ impl SyncJob {
         self.mapping = match self.root_names.take() {
             Some(root) if self.bzlmod(cx) => {
                 let names = repos::merge_name_maps(root, std::mem::take(&mut self.transitive_maps));
-                repos::bzlmod_mapping(&info, names, &self.show_results)
+                repos::bzlmod_mapping(&info, names, &self.show_results, &mut self.nonlocal)
             }
             _ => repos::workspace_mapping(&info),
         };
@@ -1177,12 +1320,11 @@ impl SyncJob {
         let Some(info) = cx.state.info.clone() else {
             return self.fail(cx, "Bazel sync failed", "no bazel info", Vec::new());
         };
-        let cached =
-            if matches!(self.mode, Mode::Partial { .. }) { self.session.borrow().aspect.clone() } else { None };
-        let cfg = match cached {
-            Some((cfg, mapping)) => {
-                self.mapping = mapping;
-                cfg
+        let cfg = match self.cached_aspect() {
+            Some(c) => {
+                self.mapping = c.mapping;
+                self.nonlocal = c.nonlocal;
+                c.cfg
             }
             None => {
                 let v = self.view.view();
@@ -1233,7 +1375,12 @@ impl SyncJob {
         }
         let names: Vec<&str> = cfg.bindings.keys().map(|r| r.ia_name()).collect();
         self.note(format!("aspect: {written} of {total} files written; rule sets: [{}]", names.join(", ")));
-        self.session.borrow_mut().aspect = Some((cfg.clone(), self.mapping.clone()));
+        self.session.borrow_mut().aspect = Some(CachedAspect {
+            cfg: cfg.clone(),
+            mapping: self.mapping.clone(),
+            nonlocal: self.nonlocal.clone(),
+            key: self.aspect_key,
+        });
         self.aspect = Some(cfg);
         self.phase = Phase::Build;
         Step::Continue
@@ -1400,17 +1547,15 @@ impl SyncJob {
         }
         let reader = self.prev_reader.get_or_insert_with(ShardReader::new);
         if self.prev_next < cx.meta.snapshot_shards {
-            let name = names::snap(cx.h, self.prev_next);
+            let name = cx.meta.snap_name(self.prev_next);
             let fed = match cx.io.read_data(&name) {
                 Ok(Some(text)) => reader.feed(&text),
                 Ok(None) => Err(format!("{name} is missing")),
                 Err(e) => Err(e.to_string()),
             };
             if let Err(e) = fed {
-                self.note(format!("previous snapshot unreadable ({e}): the partial result is not merged"));
-                self.prev_reader = None;
-                self.phase = Phase::ReadInfos;
-                return Step::Continue;
+                // Committing the partial result alone would drop the rest of the project (index, model files).
+                return self.restart_full(&format!("previous snapshot unreadable ({e})"));
             }
             self.prev_next += 1;
             cx.status(&format!("Bazel: loading previous sync {}/{}", self.prev_next, cx.meta.snapshot_shards), "");
@@ -1418,7 +1563,7 @@ impl SyncJob {
         }
         match self.prev_reader.take().map(ShardReader::finish) {
             Some(Ok(s)) => self.prev = Some(s),
-            Some(Err(e)) => self.note(format!("previous snapshot unreadable ({e}): the partial result is not merged")),
+            Some(Err(e)) => return self.restart_full(&format!("previous snapshot unreadable ({e})")),
             None => {}
         }
         self.phase = Phase::ReadInfos;
@@ -1522,7 +1667,8 @@ impl SyncJob {
     /// S8a: `mod show_repo` for canonical repositories seen in infos but not in the mapping (HG `extendRepoMapping`).
     fn s8a_local_repos(&mut self, cx: &mut JobCx<'_>) -> Step {
         if self.s8a_requested.is_empty() && self.show_queue.is_empty() {
-            let unknown = self.graph.as_ref().map(|g| g.unknown_repos(&self.mapping)).unwrap_or_default();
+            let unknown =
+                self.graph.as_ref().map(|g| repos::unknown_repos(g, &self.mapping, &self.nonlocal)).unwrap_or_default();
             if unknown.is_empty() {
                 self.phase = Phase::Index;
                 return Step::Continue;
@@ -1540,7 +1686,16 @@ impl SyncJob {
             return self.fail(cx, "Bazel sync failed", "no bazel info", Vec::new());
         };
         let requested = std::mem::take(&mut self.s8a_requested);
-        let new_local = repos::add_show_results(&mut self.mapping, &info, &self.show_results, &requested);
+        let new_local =
+            repos::add_show_results(&mut self.mapping, &mut self.nonlocal, &info, &self.show_results, &requested);
+        // Partial syncs of this session start from the extended mapping (and do not ask about these repositories
+        // again).
+        if let Some(c) = self.session.borrow_mut().aspect.as_mut()
+            && c.key == self.aspect_key
+        {
+            c.mapping = self.mapping.clone();
+            c.nonlocal = self.nonlocal.clone();
+        }
         if new_local > 0 {
             if matches!(self.mode, Mode::Partial { .. }) {
                 self.note(format!(
@@ -1578,8 +1733,9 @@ impl SyncJob {
             // The infos are not read again after S8a: free their paths.
             self.files = Vec::new();
             if graph.len() >= self.park_threshold {
-                self.parked_index = Some(crate::persist::index_to_json(&cx.state.index));
-                cx.state.index = TargetIndex::default();
+                let data = take_index_data(&mut cx.state.index);
+                self.parked_index = Some(parked_json(&data));
+                drop(data);
                 self.log.push(format!("{} targets: query index parked until the commit (memory)", graph.len()));
             }
             return Step::Yield;
@@ -1634,7 +1790,9 @@ impl SyncJob {
         let fns: ModelFns = infos::model_fns(cx.io);
         let inputs =
             ModelInputs { graph: &graph, imported: &self.imported, resolver: &resolver, view: self.view.view() };
-        let model = (fns.build)(&inputs, &self.packages);
+        self.built = self.model_built(cx);
+        let opts = ModelOptions { package_prefix: self.prefix.clone(), built: self.built };
+        let model = (fns.build)(&inputs, &self.packages, &opts);
         self.packages.clear();
         let info = cx.state.info.clone().unwrap_or_default();
         let this = match self.build_status {
@@ -1709,7 +1867,8 @@ impl SyncJob {
     fn s9_shards(&mut self, cx: &mut JobCx<'_>) -> Step {
         let Some(snap) = &self.snapshot else { return self.fail(cx, "Bazel sync failed", "no snapshot", Vec::new()) };
         let writer = self.writer.get_or_insert_with(|| ShardWriter::new(snapshot::MAX_SHARD_BYTES));
-        let commit = self.commit.get_or_insert_with(|| SnapshotCommit::new(cx.h));
+        // The file set the committed meta does not use: the previous snapshot stays intact until the meta switches.
+        let commit = self.commit.get_or_insert_with(|| SnapshotCommit::for_meta(cx.meta));
         match writer.next_shard(snap) {
             Some(text) => {
                 if let Err(e) = commit.write_shard(cx.io, &text) {
@@ -1795,8 +1954,7 @@ impl SyncJob {
             cx.meta.execution_root = Some(info.execution_root.clone());
         }
         if self.is_full() && self.outcome != Outcome::QueryOnly {
-            let n = cx.state.index.targets.iter().filter(|t| !t.external).count();
-            commit::onboarding(cx, n);
+            self.onboarding = Some(cx.state.index.targets.iter().filter(|t| !t.external).count());
         }
         let now = cx.now();
         if let Err(e) = commit.commit(cx.io, cx.meta, now, self.outcome.clone()) {
@@ -1822,11 +1980,54 @@ impl SyncJob {
             && let Some(w) = self.model_writer
         {
             let model = std::mem::take(&mut self.model);
+            if cx.settings.write_eclipse && !self.built {
+                self.check_library_jars(cx, &model);
+            }
             let lines = w(cx, &model);
             self.log.extend(lines);
         }
+        if let Some(n) = self.onboarding.take()
+            && commit::onboarding(cx, n)
+            && let Err(e) = cx.save_meta()
+        {
+            self.note(format!("cannot save meta: {e}"));
+        }
         self.phase = Phase::Finish;
         Step::Continue
+    }
+
+    /// U-12 (§4.2.6): an analysis-only sync does not build the dependencies' jars, so `.classpath` libraries may not
+    /// exist yet (jdtls then cannot resolve external imports until they do). A sample of the library jars is checked;
+    /// when some are missing, the user is told once per session to run "Build and Sync".
+    fn check_library_jars(&mut self, cx: &mut JobCx<'_>, model: &ProjectModel) {
+        let Some(java) = &model.java else { return };
+        let (mut checked, mut missing) = (0u32, 0u32);
+        for lib in java.libraries.iter().take(LIBRARY_JAR_CHECKS) {
+            match cx.io.stat_external(&lib.class_jar) {
+                Ok(Some(_)) => checked += 1,
+                Ok(None) => {
+                    checked += 1;
+                    missing += 1;
+                }
+                Err(_) => {}
+            }
+        }
+        if missing == 0 {
+            return;
+        }
+        self.note(format!(
+            "{missing} of {checked} checked library jars do not exist yet (the sync did not build them): run Build \
+             and Sync"
+        ));
+        cx.notify_once(
+            "libraries-not-built",
+            Level::Info,
+            "Run Build and Sync to resolve libraries",
+            "The sync analysed the targets but did not build their dependencies, so some library jars listed in \
+             .classpath do not exist yet and the Java language server cannot resolve their imports. Build and Sync \
+             builds them.",
+            vec![UiAction::new("Build and Sync", "sync-build")],
+        );
     }
 
     fn s11_finish(&mut self, cx: &mut JobCx<'_>) -> Step {
@@ -2021,6 +2222,25 @@ impl Job for SyncJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review finding: the parked query index kept `serde_json`'s doubling buffer (up to 2× its length) alive through
+    /// the S8b–S9 memory peak.
+    #[test]
+    fn parked_index_has_no_spare_capacity() {
+        let mut idx = TargetIndex::default();
+        for i in 0..2_000 {
+            let mut t =
+                gd_index::TargetSummary::new(&format!("//p{i}:t{i}"), "java_library", gd_index::IndexSource::Query);
+            t.build_file = Some(format!("p{i}/BUILD.bazel"));
+            idx.targets.push(t);
+        }
+        idx.finish();
+        let json = parked_json(&idx);
+        assert_eq!(json.capacity(), json.len());
+        let mut back = crate::persist::index_from_json(&json).unwrap();
+        back.finish();
+        assert_eq!(back, idx);
+    }
 
     #[test]
     fn os_from_info() {

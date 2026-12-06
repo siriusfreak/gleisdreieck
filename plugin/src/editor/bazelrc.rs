@@ -2,7 +2,7 @@
 //!
 //! - highlights: `rc::highlights` (commands, `:config`, flags, values, imports, comments).
 //! - completion: `rc::completions` (commands at line start, flags for the line's command, `--flag=` values); config
-//!   names after `cmd:` and after `--config=` come from this file and the files it imports (hirschgarten
+//!   names after `cmd:`, `--config=` and `--config ` come from this file and the files it imports (hirschgarten
 //!   `BazelrcConfigDeclarationsProcessor`, which follows imports; here at most [`common::MAX_READS`] imported files
 //!   are read per call).
 //! - hover, diagnostics, code actions: `rc::{hover, diagnostics, code_actions}`.
@@ -137,8 +137,22 @@ fn at_config_position(text: &str, off: usize) -> bool {
     first_word && text.get(ws..off).is_some_and(|w| w.contains(':'))
 }
 
-/// Completion (§4.9): commands and `import`/`try-import` at line start, configs after `cmd:` and `--config=`, flags for
-/// the line's command, values of boolean/tri-state/enum flags.
+/// The typed value when the word at `ws` is the separate value of `--config <value>` (the previous word on the same
+/// line is `--config`, and the word itself is not a flag).
+fn spaced_config_value<'a>(text: &str, ws: usize, word: &'a str) -> Option<&'a str> {
+    if word.starts_with('-') || word.starts_with('"') || word.starts_with('\'') {
+        return None;
+    }
+    let before = text.get(..ws)?.trim_end_matches([' ', '\t']);
+    if before.len() == ws {
+        return None;
+    }
+    let prev = before.get(word_start(before, before.len())..)?;
+    (prev == CONFIG_FLAG).then_some(word)
+}
+
+/// Completion (§4.9): commands and `import`/`try-import` at line start, configs after `cmd:`, `--config=` and
+/// `--config `, flags for the line's command, values of boolean/tri-state/enum flags.
 pub fn completion(p: &mut Gleisdreieck, doc: &Document, at: Position, _trigger: Option<&str>) -> Vec<CompletionItem> {
     let text = doc.text.as_str();
     let li = LineIndex::new(text);
@@ -152,7 +166,7 @@ pub fn completion(p: &mut Gleisdreieck, doc: &Document, at: Position, _trigger: 
     let word = text.get(ws..offu).unwrap_or("");
     // One parse on the common path (flags, commands): `rc::completions` parses and skips comments itself; the
     // document is parsed again here only for config names (which also read the imported files).
-    if let Some(typed) = word.strip_prefix("--config=") {
+    if let Some(typed) = word.strip_prefix("--config=").or_else(|| spaced_config_value(text, ws, word)) {
         if in_comment(text, off) {
             return Vec::new();
         }

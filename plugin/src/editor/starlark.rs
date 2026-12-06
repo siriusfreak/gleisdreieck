@@ -255,7 +255,8 @@ fn indexable(path: &str) -> bool {
 /// The BUILD index of the file's project is loaded on first use (≤ 4 globs, once), so keys never depend on whether
 /// the warm-up has run yet.
 pub fn index(p: &mut Gleisdreieck, doc: &indexing::Document) -> Edges {
-    if !indexable(&doc.path) {
+    // Too large or too dense to parse within the memory budget (the same rule as the document cache).
+    if !indexable(&doc.path) || !crate::doccache::parsable(&doc.text) {
         return Edges::default();
     }
     let path = paths::normalize(&doc.path);

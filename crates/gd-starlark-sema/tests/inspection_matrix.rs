@@ -418,6 +418,37 @@ fn glob_empty_follows_bazel_version_default() {
     }
 }
 
+/// `--incompatible_disallow_empty_glob` from the starlark semantics wins over the version default (DESIGN §2.4.3):
+/// Bazel 8 with `--noincompatible_disallow_empty_glob` accepts empty globs, Bazel 7 with the flag rejects them.
+#[test]
+fn glob_empty_follows_disallow_empty_glob_semantics() {
+    let text = "filegroup(name = \"x\", srcs = glob([\"*.none\"]))\n";
+    for (version, flag, reported) in [
+        (Some("8.2.0"), Some(false), false),
+        (Some("7.6.0"), Some(true), true),
+        (None, Some(false), false),
+        (None, Some(true), true),
+        (Some("8.2.0"), None, true),
+        (Some("7.6.0"), None, false),
+    ] {
+        let mut w = TestWorld::new("pkg/BUILD", text);
+        if let Some(v) = version {
+            w = w.version(v);
+        }
+        w.disallow_empty_glob = flag;
+        let (p, a) = w.parse();
+        let d = diagnostics(&p, &a, &w);
+        assert_eq!(d.iter().any(|d| d.code == "glob-empty"), reported, "{version:?} {flag:?}: {d:?}");
+    }
+    // An explicit `allow_empty` still wins over the semantics.
+    let mut w =
+        TestWorld::new("pkg/BUILD", "filegroup(name = \"x\", srcs = glob([\"*.none\"], allow_empty = False))\n")
+            .version("8.2.0");
+    w.disallow_empty_glob = Some(false);
+    let (p, a) = w.parse();
+    assert!(diagnostics(&p, &a, &w).iter().any(|d| d.code == "glob-empty"));
+}
+
 #[test]
 fn undefined_variable() {
     check(

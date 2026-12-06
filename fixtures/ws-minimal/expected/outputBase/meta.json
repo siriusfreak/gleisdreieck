@@ -1,6 +1,7 @@
 {
   "bazel_release": "8.2.0",
   "execution_root": "$EXEC_ROOT",
+  "index_parts": 1,
   "job_in_progress": null,
   "last_sync_ms": 0,
   "onboarding": {
@@ -9,6 +10,9 @@
   },
   "outcome": "Complete",
   "root": "$WORKSPACE",
+  "session": null,
+  "session_once": [],
+  "slot": 0,
   "snapshot_shards": 2,
   "snapshot_version": 2,
   "written": {}

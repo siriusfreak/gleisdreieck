@@ -544,3 +544,24 @@ Behaviour fixed by the implementation (no type change):
   `fs.read` grant) replace `DiagSet::Build`; when failed actions exist but none was readable the set is left alone.
 - `run.prepare` also sets `command` to the granted program (bazelisk when only it is granted) for saved configs, and
   `env` for saved `run` configs; debug of a target the index does not know is refused with "sync first".
+
+## gd-model-writers runtime fixes (2026-12-06): additive, plus a changed recommendation for `EclipseOpts`
+- New: `JDT_CORE_PREFS` (`".settings/org.eclipse.jdt.core.prefs"`) and `eclipse_jdt_core_prefs(java_level:
+  Option<&str>) -> String`, a byte-stable file carrying `GENERATED_MARK`. It sets
+  `builder.resourceCopyExclusionFilter=*`, so JDT copies no `BUILD`/`.kt`/… into `bazel-ide-out/` (otherwise that
+  folder becomes a Bazel package). It also sets compliance/source/target/`release` from the level.
+  **gd-engine must write it** next to `.project`/`.classpath`, under the same ownership rules, and pass
+  `EclipseOpts { jre_container: None, .. }`. The plain `JRE_CONTAINER` is the default runtime, which the IDE sets to the
+  project JDK.
+- New: `BAZEL_SYMLINK_FILTER`. `eclipse_project` now uses `org.eclipse.core.resources.regexFilterMatcher` with
+  `bazel-(?!ide-out$).*`. The `org.eclipse.ui.ide.multiFilter` matcher does not exist in headless jdtls.
+- `eclipse_classpath` skips source roots at or below the output directory.
+
+## Final fixes (2026-12-06): additive only, no frozen signature changed
+- gd-starlark-sema: `World::disallow_empty_glob(&self) -> Option<bool>` (provided method, default `None`):
+  `incompatible_disallow_empty_glob` of `bazel info starlark-semantics`. `glob-empty` passes it to
+  `gd_label::glob::default_allow_empty`, so an explicit flag wins over the Bazel-version default. The plugin's
+  `SdkWorld` answers it from `Facts::disallow_empty_glob` (filled from the engine's `ProjectState.info.semantics`).
+- gd-engine: `persist::keys::{PREFIX, diags, notes}`: `v1/p/<h>/diags` and `v1/p/<h>/notes`, the plugin's stored
+  build diagnostics and "not in Bazel sync" notes (so a re-instantiated plugin can clear what an earlier instance
+  published). Written and read only by the plugin (`plugin/src/effects.rs`).

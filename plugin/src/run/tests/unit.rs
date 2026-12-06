@@ -90,8 +90,9 @@ fn java_run_builds_the_tree_from_console_and_bep_test_xml() {
     new_run(&mut p, ADHOC, ROOT);
     host.add_external_file("/out/test/test.xml", &read(&format!("{ML}/testlogs/java/java/test/test.xml")));
     host.add_external_file("/out/failing/test.xml", &read(&format!("{ML}/testlogs/java/java/failing_test/test.xml")));
-    p.test_xml.insert(ADHOC, "//java:test", 1, 1, 1, "/out/test/test.xml");
-    p.test_xml.insert(ADHOC, "//java:failing_test", 1, 1, 1, "/out/failing/test.xml");
+    let key = run_key(Some(ROOT), ADHOC);
+    p.test_xml.insert(&key, "//java:test", 1, 1, 1, "/out/test/test.xml");
+    p.test_xml.insert(&key, "//java:failing_test", 1, 1, 1, "/out/failing/test.xml");
     let events = feed_console(
         &mut p,
         &format!("plugin:gleisdreieck.bazel:{ADHOC}"),
@@ -121,7 +122,7 @@ fn java_run_builds_the_tree_from_console_and_bep_test_xml() {
     assert_eq!((failed.expected.as_deref(), failed.actual.as_deref()), (Some("5"), Some("4")));
     assert!(events.iter().any(|e| matches!(e, PluginTestEvent::Failed(f) if f.id == "T://java:failing_test")));
     // The final line finished the run.
-    assert!(p.test_xml.configs.get(ADHOC).unwrap().finished);
+    assert!(p.test_xml.configs.get(&key).unwrap().finished);
 }
 
 #[test]
@@ -167,7 +168,7 @@ fn mutated_transcripts_never_panic() {
         let mut p = plugin(ALL_CAPS);
         let _ = parse(&mut p, ADHOC, &m);
         let _ = parse(&mut p, ADHOC, "\u{0}\u{1b}[31m==================== Test output for //x:\n");
-        assert!(p.tests.contains_key(ADHOC), "mutation {i}");
+        assert!(p.tests.contains_key(&run_key(Some(ROOT), ADHOC)), "mutation {i}");
     }
 }
 
@@ -197,8 +198,12 @@ fn select_tests_uses_the_exported_args_or_the_newest_adhoc_run() {
     assert_eq!(argv[..2], ["test".to_string(), "//java/com/x:FooTest".to_string()]);
     assert!(argv.contains(&"--test_filter=com.x.FooTest.testA$".to_string()), "{argv:?}");
     assert!(argv.iter().any(|a| a.starts_with("--build_event_json_file=")), "base flags kept: {argv:?}");
-    // Ad-hoc: the newest run's argv is the base.
-    assert_eq!(select_tests(&mut p, ADHOC, &paths), None, "no ad-hoc run yet");
+    // Ad-hoc without any run (e.g. after a restart): a fresh argv for the selected labels.
+    let fresh = select_tests(&mut p, ADHOC, &paths).expect("argv built afresh");
+    assert_eq!(fresh[..2], ["test".to_string(), "//java/com/x:FooTest".to_string()]);
+    assert!(fresh.contains(&"--test_filter=com.x.FooTest.testA$".to_string()), "{fresh:?}");
+    assert!(fresh.iter().any(|a| a.starts_with("--build_event_json_file=") && a.contains("bep-run-adhoc-")));
+    // Ad-hoc: the newest run of the selected labels is the base.
     let l = crate::run::launch::Launch::new(ROOT, gd_runtest::argv::Mode::Test, vec!["//go/pkg:pkg_test".into()]);
     p.exported.forget(ROOT);
     crate::run::launch::launch(&mut p, &host.invocation(), l).unwrap();
@@ -215,7 +220,7 @@ fn locations_outside_the_root_and_without_index_are_omitted() {
     let host = MockHost::install().with_capabilities(ALL_CAPS);
     let p = plugin(ALL_CAPS);
     let state = p.engine.project(ROOT);
-    let xml = BTreeMap::new();
+    let mut xml = BTreeMap::new();
     let mut scans = ScanCache::default();
     let mut l = Lookup {
         config: ADHOC,
@@ -223,9 +228,10 @@ fn locations_outside_the_root_and_without_index_are_omitted() {
         ws_root: Some(ROOT.to_string()),
         index: state.map(|s| &s.index),
         testlogs: None,
-        xml: &xml,
+        xml: &mut xml,
         scans: &mut scans,
         reads_left: READS_PER_CALL,
+        bep: None,
     };
     assert_eq!(l.location("//java/com/x:FooTest", Some("S"), Some("c"), Some(("../../etc/passwd", 3))), None);
     assert_eq!(
@@ -257,9 +263,10 @@ fn test_xml_reads_are_capped_at_one_mib() {
         ws_root: None,
         index: None,
         testlogs: Some("/out/testlogs".into()),
-        xml: &xml,
+        xml: &mut xml,
         scans: &mut scans,
         reads_left: 0,
+        bep: None,
     };
     assert_eq!(l.test_xml("//a:b", 1, 1), None);
     assert_eq!(l.test_xml("//a:c", 1, 1).as_deref(), Some("<testsuites/>"));
@@ -294,4 +301,72 @@ fn xml_map_keeps_the_newest_attempt() {
     m.reset_config("c", Some("/r"));
     assert_eq!(m.get("c", "//a:b", 1, 1), None);
     assert_eq!(m.root_of("c"), Some("/r"));
+}
+
+/// `rerun.ts` reuses a session config that still carries `plugin.operation`, and the host then sends no
+/// `run-started`: the plugin sees only the console of the new Bazel invocation (runtime-m2-run §5).
+#[test]
+fn a_rerun_without_run_started_gets_a_fresh_tree_at_the_new_invocation() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = java_plugin(&host);
+    let text = read(&format!("{ML}/test-output/java.txt"));
+    let first = feed_console(&mut p, ADHOC, &text);
+    assert!(check_tree(&first).contains("T://java:failing_test"));
+    // Warm-server Bazel 8 output: no `Invocation ID`, no `Starting local Bazel server`.
+    assert!(!text.contains("Invocation ID") && !text.contains("Starting local"));
+    let second = feed_console(&mut p, ADHOC, &text);
+    let ids = check_tree(&second);
+    assert!(ids.contains("T://java:failing_test") && ids.iter().any(|i| i.ends_with(":fails")), "{ids:?}");
+    // Even with every progress/INFO line filtered out, the first test output line starts the new tree.
+    let bare: String =
+        text.lines().skip_while(|l| !gd_core::strip_ansi(l).starts_with("FAIL:")).flat_map(|l| [l, "\n"]).collect();
+    let third = feed_console(&mut p, ADHOC, &bare);
+    assert!(check_tree(&third).contains("T://java:failing_test"));
+    // `--show_timestamps`.
+    assert!(starts_invocation("(12:34:56) \u{1b}[32mINFO: \u{1b}[0mAnalyzed 2 targets\n"));
+    assert!(starts_invocation("Computing main repo mapping: \n"));
+    assert!(!starts_invocation("JUnit4 Test Runner\n.E\nThere were tests whose specified size is too big\n"));
+}
+
+#[test]
+fn a_finished_tree_is_not_restarted_by_its_own_trailer() {
+    let _host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    let text = "//go/pkg:pkg_test    PASSED in 0.1s\nExecuted 1 out of 1 test: 1 test passes.\n";
+    check_tree(&parse(&mut p, ADHOC, text));
+    let tail = "There were tests whose specified size is too big. Use the --test_verbose_timeout_warnings command \
+                line option to see which ones these are.\n";
+    assert!(parse(&mut p, ADHOC, tail).is_empty());
+    assert!(p.test_xml.configs.get(&run_key(Some(ROOT), ADHOC)).unwrap().finished, "still the finished run");
+}
+
+/// First run after an IDE restart: no `bazel info` yet (no bazel-testlogs fallback), and the summary line arrives
+/// before the root's 2 s tick read the BEP event naming the test.xml.
+#[test]
+fn passing_java_cases_come_from_the_runs_bep_even_before_the_tick_read_it() {
+    let host = MockHost::install().with_capabilities(&[ALL_CAPS, &["fs.read:/out"]].concat());
+    let mut p = java_plugin(&host);
+    assert!(p.engine.project(ROOT).unwrap().info.is_none(), "no bazel info in this session");
+    export_to_host(&mut p, &host);
+    let ctx = host.invocation();
+    let l = crate::run::launch::Launch::new(ROOT, gd_runtest::argv::Mode::Test, vec!["//java:failing_test".into()]);
+    let crate::run::launch::Launched::Run { op, config } = crate::run::launch::launch(&mut p, &ctx, l).unwrap() else {
+        panic!("not started")
+    };
+    assert!(config.starts_with("bz-t-"), "{config}");
+    host.add_external_file("/out/failing/test.xml", &read(&format!("{ML}/testlogs/java/java/failing_test/test.xml")));
+    let bep = p.pending.get(&op).unwrap().bep.clone().unwrap();
+    let started = r#"{"id":{"started":{}},"started":{"uuid":"u","buildToolVersion":"8.2.0","command":"test"}}"#;
+    let result = serde_json::json!({
+        "id": {"testResult": {"label": "//java:failing_test", "run": 1, "shard": 1, "attempt": 1}},
+        "testResult": {"testActionOutput": [{"name": "test.xml", "uri": "file:///out/failing/test.xml"}],
+                       "status": "FAILED"}
+    });
+    host::fs::write_file(&bep, &format!("{started}\n{result}\n")).unwrap();
+    let events =
+        feed_console(&mut p, &crate::run::full_config_id(&config), &read(&format!("{ML}/test-output/java.txt")));
+    let ids = check_tree(&events);
+    let passes = "C://java:failing_test:com.example.multilang.FailingTest:passes";
+    assert!(ids.contains(passes), "{ids:?}");
+    assert!(events.iter().any(|e| matches!(e, PluginTestEvent::Passed(t) if t.id == passes)));
 }

@@ -23,7 +23,16 @@ impl SigParam {
     }
 }
 
+/// The signature of a builtin with its doc summary (signature help, public API).
 pub(crate) fn from_builtin(f: &gd_builtins::Function) -> CallSignature {
+    let mut sig = params_of_builtin(f);
+    sig.doc_markdown = f.doc_html.as_deref().map(gd_builtins::docs::summary).filter(|d| !d.is_empty());
+    sig
+}
+
+/// The signature of a builtin without documentation: call validation never reads the doc, and converting the HTML
+/// of a rule to Markdown costs tens of µs per call (review:editor finding on native rule calls).
+pub(crate) fn params_of_builtin(f: &gd_builtins::Function) -> CallSignature {
     CallSignature {
         name: f.name.clone(),
         params: f
@@ -38,7 +47,7 @@ pub(crate) fn from_builtin(f: &gd_builtins::Function) -> CallSignature {
                 aliases: p.aliases.clone(),
             })
             .collect(),
-        doc_markdown: f.doc_html.as_deref().map(gd_builtins::docs::summary).filter(|d| !d.is_empty()),
+        doc_markdown: None,
     }
 }
 
@@ -370,25 +379,32 @@ pub(crate) fn param_label(p: &Param) -> String {
     s
 }
 
+/// What a call is validated against.
+pub(crate) enum ValidationTarget<'w> {
+    /// A builtin (also checked for the environment); its signature is built (and cached) by the caller.
+    Builtin(&'w gd_builtins::Function),
+    /// A user `def` / lambda.
+    User(CallSignature),
+}
+
 /// HG `StarlarkGlobalFunctionInfoProvider.resolve` (top-level calls whose callee resolves to nothing, `glob`
-/// always) then `StarlarkCallableFunctionInfoProvider`: the signature to validate a call against, with the builtin
-/// (for the environment check) when it comes from the builtins.
+/// always) then `StarlarkCallableFunctionInfoProvider`: what to validate a call against.
 pub(crate) fn validation_target<'w>(
     p: &Parse,
     a: &Analysis,
     w: &'w dyn World,
     call: &CallExpr,
-) -> Option<(CallSignature, Option<&'w gd_builtins::Function>)> {
+) -> Option<ValidationTarget<'w>> {
     let name = util::callee_name(call);
     let is_glob = name.as_deref() == Some("glob");
     if util::is_top_level_call(&p.file, call) && (is_glob || callee_binding(a, call).is_none()) {
         let b = w.builtins();
         let env = util::env_of(a.file_kind());
         if let Some(f) = name.as_deref().and_then(|n| b.get(n, env).or_else(|| b.get_any(n))) {
-            return Some((from_builtin(f), Some(f)));
+            return Some(ValidationTarget::Builtin(f));
         }
     }
-    user_callable(p, a, w, call).map(|u| (u.sig, None))
+    user_callable(p, a, w, call).map(|u| ValidationTarget::User(u.sig))
 }
 
 /// The callee for signature help / argument completion: a user callable when the callee resolves, else the builtin

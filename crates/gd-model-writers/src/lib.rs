@@ -29,6 +29,15 @@ pub const GITIGNORE_ENTRIES: [&str; 5] =
 /// Default Eclipse output directory (DESIGN.md §2.4.11).
 pub const DEFAULT_OUTPUT_DIR: &str = "bazel-ide-out";
 
+/// The JDT project preferences [`eclipse_jdt_core_prefs`] generates, project-relative (next to `.project`).
+pub const JDT_CORE_PREFS: &str = ".settings/org.eclipse.jdt.core.prefs";
+
+/// The `.project` resource filter's regular expression (`org.eclipse.core.resources.regexFilterMatcher`, matched with
+/// `Matcher.matches()` against the bare file name): every `bazel-*` entry (the Bazel convenience symlinks into the
+/// output base) except the jdtls output folder [`DEFAULT_OUTPUT_DIR`], which the Java builder must be able to create
+/// and refresh.
+pub const BAZEL_SYMLINK_FILTER: &str = "bazel-(?!ide-out$).*";
+
 const JRE_CONTAINER: &str = "org.eclipse.jdt.launching.JRE_CONTAINER";
 const STANDARD_VM: &str = "org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType";
 
@@ -55,7 +64,11 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// javanature + `bazel-*` resource filter (verify-project-model §b; the filter keeps jdtls out of the Bazel
-/// convenience symlinks: type 26 = folders, exclude-all, inheritable).
+/// convenience symlinks: type 26 = inheritable (16) + folders (8) + exclude-all (2)).
+///
+/// The matcher is `org.eclipse.core.resources.regexFilterMatcher` ([`BAZEL_SYMLINK_FILTER`]): headless jdtls ships
+/// only `org.eclipse.core.resources`, so a filter naming the IDE's `org.eclipse.ui.ide.multiFilter` is ignored and
+/// jdtls walks every external repository below `bazel-<ws>/external`.
 pub fn eclipse_project(name: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -80,21 +93,60 @@ pub fn eclipse_project(name: &str) -> String {
 			<name></name>
 			<type>26</type>
 			<matcher>
-				<id>org.eclipse.ui.ide.multiFilter</id>
-				<arguments>1.0-name-matches-true-false-bazel-*</arguments>
+				<id>org.eclipse.core.resources.regexFilterMatcher</id>
+				<arguments>{}</arguments>
 			</matcher>
 		</filter>
 	</filteredResources>
 </projectDescription>
 "#,
-        xml_escape(name)
+        xml_escape(name),
+        xml_escape(BAZEL_SYMLINK_FILTER)
     )
+}
+
+/// The Eclipse compliance value of a Java level: `"8"`/`"1.8"` → `"1.8"`, `"21"` → `"21"`; `None` for non-numeric
+/// levels.
+fn jdt_compliance(level: &str) -> Option<String> {
+    let l = level.trim();
+    let l = l.strip_prefix("1.").unwrap_or(l);
+    let n: u32 = l.parse().ok()?;
+    Some(if n <= 8 { format!("1.{n}") } else { n.to_string() })
+}
+
+/// `.settings/org.eclipse.jdt.core.prefs` ([`JDT_CORE_PREFS`]) next to `.project`, as a Java properties file. Byte-stable.
+///
+/// - `org.eclipse.jdt.core.builder.resourceCopyExclusionFilter=*`: the JDT builder copies no non-Java resource of the
+///   source roots into the output folder. Without it, `BUILD` files (and `.kt`, `.py`, … sources) of the source
+///   roots land in `bazel-ide-out/`, which then is a Bazel package: `bazel build //...` breaks on its missing inputs
+///   and the next sync imports its targets.
+/// - With a numeric `java_level` (the Bazel toolchain's `source_version`): compliance, source and target level, and
+///   `release=enabled` (API restricted to that level, like Bazel's `-source/-target` with the level's bootclasspath;
+///   only for levels ≥ 8, the oldest `--release` modern JDKs accept). The `.classpath` then names the workspace
+///   default JRE container (`EclipseOpts::jre_container` = `None`), which the IDE binds to the project JDK
+///   (`[languages.java] jdk`), instead of an execution environment that jdtls binds to any installed JDK.
+pub fn eclipse_jdt_core_prefs(java_level: Option<&str>) -> String {
+    let mut x = String::new();
+    let _ = writeln!(x, "# {GENERATED_MARK}");
+    x.push_str("eclipse.preferences.version=1\n");
+    x.push_str("org.eclipse.jdt.core.builder.resourceCopyExclusionFilter=*\n");
+    if let Some(c) = java_level.and_then(jdt_compliance) {
+        let release_ok = c.strip_prefix("1.").is_none_or(|n| n == "8");
+        let _ = writeln!(x, "org.eclipse.jdt.core.compiler.codegen.targetPlatform={c}");
+        let _ = writeln!(x, "org.eclipse.jdt.core.compiler.compliance={c}");
+        let _ =
+            writeln!(x, "org.eclipse.jdt.core.compiler.release={}", if release_ok { "enabled" } else { "disabled" });
+        let _ = writeln!(x, "org.eclipse.jdt.core.compiler.source={c}");
+    }
+    x
 }
 
 /// Options of [`eclipse_classpath`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct EclipseOpts {
-    /// `"JavaSE-21"` ([`jre_container_name`]); `None` = the workspace default JRE container.
+    /// `"JavaSE-21"` ([`jre_container_name`]); `None` = the workspace default JRE container. Prefer `None` together
+    /// with [`eclipse_jdt_core_prefs`] (which carries the language level): the IDE makes the project JDK the default
+    /// runtime, while jdtls binds an execution environment to whichever installed JDK of that version it finds first.
     pub jre_container: Option<String>,
     /// `"bazel-ide-out"` ([`DEFAULT_OUTPUT_DIR`]; empty = that default), project-relative.
     pub output_dir: String,
@@ -122,7 +174,8 @@ fn below<'a>(root: &str, child: &'a str) -> Option<&'a str> {
 }
 
 /// `.classpath` for jdtls (verify-project-model §b): `kind="src"` per source root (sorted; `excluding=` nested roots
-/// and an output directory below the root; test roots get the `test` attribute and share the default output),
+/// and an output directory below the root; roots at or below the output directory are skipped (JDT rejects a source
+/// folder inside the output, and its content is a copy written by the Java builder); test roots get the `test` attribute and share the default output),
 /// `kind="lib"` per library (model order; `sourcepath` when there is a source jar), the JRE container and the output
 /// directory. Byte-stable.
 pub fn eclipse_classpath(m: &JvmModel, o: &EclipseOpts) -> String {
@@ -137,6 +190,9 @@ pub fn eclipse_classpath(m: &JvmModel, o: &EclipseOpts) -> String {
     x.push_str("<classpath>\n");
     for r in roots {
         let path = r.path.trim_matches('/');
+        if path == out_dir || below(out_dir, path).is_some() {
+            continue;
+        }
         let mut excluding: Vec<String> = r.excluding.iter().map(|e| format!("{}/", e.trim_matches('/'))).collect();
         if let Some(rel) = below(path, out_dir).filter(|r| !r.is_empty()) {
             excluding.push(format!("{rel}/"));

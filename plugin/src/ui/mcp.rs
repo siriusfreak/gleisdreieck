@@ -1,5 +1,6 @@
-//! `McpProvider`: read-only tools `bazel_targets`, `bazel_target_info`, `bazel_owners`, `bazel_query`
-//! (docs/DESIGN.md §4.11; 13b).
+//! `McpProvider`: read-only tools `bazel_targets`, `bazel_target_info`, `bazel_owners`, and `bazel_query`
+//! (docs/DESIGN.md §4.11; 13b). `bazel_query` starts Bazel in the project, so it is declared `readOnly = false`: the
+//! host hides it in Restricted Mode and checks trust before each call.
 //!
 //! MCP calls are non-interactive (no `start_run`, no prompts, C4) with a 5 s budget. The first three tools answer
 //! from the index of the last sync. `bazel_query` runs `bazel --noblock_for_lock query <expr> --output=<o>` as one
@@ -19,6 +20,8 @@ const MAX_LIMIT: usize = 500;
 const MAX_RESULT_BYTES: usize = 3 << 20;
 /// Busy answer (§4.11).
 pub const BUSY: &str = "Bazel is busy (a sync or build is running); try again later";
+/// Restricted Mode answer of `bazel_query` (§4.11 "requires trust").
+pub const UNTRUSTED: &str = "bazel_query runs Bazel in the project, which needs a trusted project (Restricted Mode)";
 /// Timeout answer (§4.11).
 pub const TIMEOUT: &str = "query did not finish within 5 s; run it in a terminal";
 
@@ -141,6 +144,11 @@ fn query(p: &Gleisdreieck, ctx: &Invocation, root: &str, args: &Value) -> Result
     if !matches!(output, "label" | "label_kind") {
         return Err(Error::Invalid(format!("output must be label or label_kind (got {output})")));
     }
+    // The host gates this tool on trust (declared `readOnly = false`); refuse too when the root is known to be in
+    // Restricted Mode, since `run_process` itself has no trust check (U-5).
+    if !gd_engine::HostIo::trusted(&crate::hostio::SdkHostIo::default(), root) {
+        return Err(Error::Denied(UNTRUSTED.into()));
+    }
     if p.engine.busy(root) {
         return Err(Error::Failed(BUSY.into()));
     }
@@ -156,6 +164,7 @@ fn query(p: &Gleisdreieck, ctx: &Invocation, root: &str, args: &Value) -> Result
     let out = match project.run_process(program, &argv, None) {
         Ok(o) => o,
         Err(Error::Denied(c)) => {
+            crate::hostio::note_refusal(root, &Error::Denied(c.clone()));
             return Err(Error::Denied(format!("{c} (Bazel needs the program grant and a trusted project)")));
         }
         Err(Error::Cancelled) => return Err(Error::Failed(TIMEOUT.into())),

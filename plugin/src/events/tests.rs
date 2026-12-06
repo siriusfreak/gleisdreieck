@@ -26,6 +26,7 @@ const NO_PROGRAM: &[&str] = &["project.read", "project.write", "events", "storag
 fn host(caps: &[&str]) -> MockHost {
     let h = MockHost::install().with_capabilities(caps);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.add_file("MODULE.bazel", "module(name = \"ws\")\n");
     h
 }
@@ -34,6 +35,7 @@ fn host(caps: &[&str]) -> MockHost {
 fn windowless(caps: &[&str], roots: &[&str]) -> MockHost {
     let h = MockHost::install().with_capabilities(caps);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.set_project_root(None);
     for r in roots {
         h.add_project(r);
@@ -108,9 +110,16 @@ fn activation_only_subscribes_and_arms_the_warm_up() {
     assert!(subs.contains(&EventKind::FilesChanged));
     assert!(subs.contains(&EventKind::RunOutput), "run.output is granted");
     assert_eq!(h.path_subscriptions()["files-changed"], WATCHED_GLOBS.map(str::to_string));
-    let links = h.console_links();
-    assert_eq!(links.len(), 1);
-    assert_eq!((links[0].pattern.as_str(), links[0].command.as_str()), (LABEL_LINK_PATTERN, "open-label"));
+    let links: Vec<(String, String)> = h.console_links().into_iter().map(|l| (l.pattern, l.command)).collect();
+    let expected: Vec<(String, String)> = [
+        (REPO_MAIN_LABEL_LINK_PATTERN, "open-label"),
+        (EXTERNAL_LABEL_LINK_PATTERN, "copy-label"),
+        (MAIN_LABEL_LINK_PATTERN, "open-label"),
+    ]
+    .iter()
+    .map(|(p, c)| ((*p).to_string(), (*c).to_string()))
+    .collect();
+    assert_eq!(links, expected);
     assert_eq!(h.timers().into_iter().collect::<Vec<_>>(), [(WARM_TIMER.to_string(), MIN_TIMER_MS)]);
     // Nothing else: no adoption, no status, no notification, no process, no storage write.
     assert!(p.roots.is_empty());
@@ -236,6 +245,7 @@ fn adoption_with_sync_on_open_queues_the_first_sync_and_arms_only_that_roots_tic
 fn non_bazel_projects_are_never_adopted() {
     let h = MockHost::install().with_capabilities(ALL);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     let mut p = activated(&h);
     send(&mut p, &h, Event::EditorFocused(None));
     assert!(p.roots.is_empty());
@@ -323,6 +333,7 @@ fn sync_cancel_kills_the_running_job() {
 fn project_closed_kills_only_that_roots_jobs() {
     let h = MockHost::install().with_capabilities(ALL);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.set_setting("syncOnOpen", "\"never\"");
     h.set_project_root(Some("/a"));
     h.add_project("/b");
@@ -358,6 +369,7 @@ fn project_closed_kills_only_that_roots_jobs() {
 fn ticks_of_one_root_never_advance_another() {
     let h = MockHost::install().with_capabilities(ALL);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.set_setting("syncOnOpen", "\"never\"");
     h.set_project_root(Some("/a"));
     h.add_project("/b");
@@ -424,6 +436,7 @@ fn a_lost_tick_timer_is_re_armed_by_the_next_call_from_the_window() {
 fn status_produced_for_another_window_is_shown_at_its_next_call() {
     let h = MockHost::install().with_capabilities(ALL);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.set_setting("syncOnOpen", "\"never\"");
     h.set_project_root(Some("/a"));
     h.add_project("/b");
@@ -512,6 +525,7 @@ fn tick_ids_use_the_root_hash() {
 fn a_tick_fired_in_another_window_spawns_nothing_and_is_re_armed_from_the_roots_window() {
     let h = MockHost::install().with_capabilities(ALL);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.set_setting("syncOnOpen", "\"never\"");
     h.set_project_root(Some("/a"));
     h.add_project("/b");
@@ -574,6 +588,7 @@ fn a_tick_timer_the_host_dropped_is_re_armed_once_overdue() {
 fn a_debounced_partial_sync_from_another_window_is_armed_by_the_roots_next_call() {
     let h = MockHost::install().with_capabilities(ALL);
     h.on_own_command("open-label", |_| Ok(None));
+    h.on_own_command("copy-label", |_| Ok(None));
     h.set_setting("syncOnOpen", "\"never\"");
     h.set_setting("autoSync", "\"partial\"");
     h.set_project_root(Some("/a"));
@@ -626,4 +641,144 @@ fn a_warm_up_timer_dropped_with_a_closed_window_is_re_armed_from_another_window(
     warm(&mut p, &h);
     assert!(p.warm.is_done());
     assert_eq!(p.warm.due_ms, None);
+}
+
+/// One compiled atom of a link pattern: its character ranges, minimum and maximum count.
+type LinkAtom = (Vec<(char, char)>, usize, usize);
+
+/// The subset of `RegExp` the console link patterns use: literals, `[…]` classes with ranges and `\` escapes, and the
+/// greedy quantifiers `?`, `*`, `+` on single atoms.
+fn compile_link_pattern(pattern: &str) -> Vec<LinkAtom> {
+    let mut out = Vec::new();
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        let atom = match c {
+            '[' => {
+                let mut ranges = Vec::new();
+                let mut prev: Option<char> = None;
+                loop {
+                    let c = chars.next().expect("unterminated class");
+                    match c {
+                        ']' => break,
+                        '\\' => {
+                            let e = chars.next().unwrap();
+                            ranges.push((e, e));
+                            prev = Some(e);
+                        }
+                        '-' if prev.is_some() && chars.peek() != Some(&']') => {
+                            let hi = chars.next().unwrap();
+                            let lo = prev.take().unwrap();
+                            ranges.pop();
+                            ranges.push((lo, hi));
+                        }
+                        c => {
+                            ranges.push((c, c));
+                            prev = Some(c);
+                        }
+                    }
+                }
+                ranges
+            }
+            '\\' => {
+                let e = chars.next().unwrap();
+                vec![(e, e)]
+            }
+            c => {
+                assert!(!"()|.^$*+?{".contains(c), "unsupported {c:?} in {pattern}");
+                vec![(c, c)]
+            }
+        };
+        let (min, max) = match chars.peek() {
+            Some('?') => (0, 1),
+            Some('*') => (0, usize::MAX),
+            Some('+') => (1, usize::MAX),
+            _ => (1, 1),
+        };
+        if max != 1 || min == 0 {
+            chars.next();
+        }
+        out.push((atom, min, max));
+    }
+    out
+}
+
+fn match_here(re: &[LinkAtom], text: &[char], at: usize) -> Option<usize> {
+    let Some(((atom, min, max), rest)) = re.split_first() else { return Some(at) };
+    let mut n = 0;
+    while n < *max && text.get(at + n).is_some_and(|c| atom.iter().any(|(lo, hi)| (lo..=hi).contains(&c))) {
+        n += 1;
+    }
+    (*min..=n).rev().find_map(|k| match_here(rest, text, at + k))
+}
+
+/// `src/ui/consoleRules.ts` `evaluateLinks`: each rule in order over the whole line, overlapping later matches dropped.
+fn console_link_matches(line: &str) -> Vec<(String, String)> {
+    let text: Vec<char> = line.chars().collect();
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
+    for rule in console_links() {
+        let re = compile_link_pattern(&rule.pattern);
+        let mut at = 0;
+        while at < text.len() {
+            match match_here(&re, &text, at) {
+                Some(end) if end > at => {
+                    if !out.iter().any(|(s, e, _)| at < *e && *s < end) {
+                        out.push((at, end, rule.command.clone()));
+                    }
+                    at = end;
+                }
+                _ => at += 1,
+            }
+        }
+    }
+    out.sort_by_key(|(s, ..)| *s);
+    out.into_iter().map(|(s, e, c)| (text[s..e].iter().collect(), c)).collect()
+}
+
+#[test]
+fn console_links_open_only_main_repository_labels_and_copy_the_others() {
+    let lines = [
+        (
+            "[20 / 40] Stamping the manifest of @maven//:org_hamcrest_hamcrest_core; 0s darwin-sandbox",
+            vec![("@maven//:org_hamcrest_hamcrest_core", "copy-label")],
+        ),
+        (
+            "Analyzing: target //java:failing_test (0 packages loaded, 0 targets configured)",
+            vec![("//java:failing_test", "open-label")],
+        ),
+        (
+            "ERROR: no such target '@@rules_java+//java:x': and @//pkg:t @@//:root (@@protobuf~//:protobuf)",
+            vec![
+                ("@@rules_java+//java:x", "copy-label"),
+                ("@//pkg:t", "open-label"),
+                ("@@//:root", "open-label"),
+                ("@@protobuf~//:protobuf", "copy-label"),
+            ],
+        ),
+        ("//a:b //c/d:e+f", vec![("//a:b", "open-label"), ("//c/d:e+f", "open-label")]),
+    ];
+    for (line, want) in lines {
+        let got = console_link_matches(line);
+        let want: Vec<(String, String)> = want.into_iter().map(|(t, c)| (t.to_string(), c.to_string())).collect();
+        assert_eq!(got, want, "{line}");
+        for (text, command) in &got {
+            // `open-label` refuses everything that is not a main-repository label (ui/commands.rs): no such link may
+            // reach it, and every main-repository label must.
+            let main = crate::run::norm_label(text).starts_with("//");
+            assert_eq!(*command == "open-label", main, "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_click_on_an_external_label_link_copies_the_label() {
+    let h = host(ALL);
+    h.set_setting("syncOnOpen", "\"never\"");
+    let mut p = activated(&h);
+    let line = "[20 / 40] Stamping the manifest of @maven//:org_hamcrest_hamcrest_core; 0s";
+    let (text, command) = console_link_matches(line).remove(0);
+    // What `ConsoleView.tsx` hands the command on a click.
+    let arg = serde_json::json!({ "text": text, "line": line, "argument": null }).to_string();
+    let out = crate::commands::route(&mut p, &command, &h.invocation(), Some(&arg)).unwrap();
+    assert_eq!(out.as_deref(), Some("@maven//:org_hamcrest_hamcrest_core"));
+    assert_eq!(h.clipboard().as_deref(), Some("@maven//:org_hamcrest_hamcrest_core"));
 }

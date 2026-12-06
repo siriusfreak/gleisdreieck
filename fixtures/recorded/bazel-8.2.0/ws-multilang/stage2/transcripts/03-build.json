@@ -21,8 +21,8 @@
   ],
   "chunks": [
     {
-      "after_ms": 261,
-      "stderr": "Computing main repo mapping: \nWARNING: Usage: bazel build <options> <targets>.\nInvoke `bazel help build` for full description of usage and options.\nYour request is correct, but requested an empty set of targets. Nothing will be built.\nLoading: \nLoading: 0 packages loaded\nAnalyzing: 0 targets (0 packages loaded, 0 targets configured)\nINFO: Analyzed 0 targets (0 packages loaded, 0 targets configured).\nINFO: Found 0 targets...\nINFO: Elapsed time: 0.220s, Critical Path: 0.00s\nINFO: 0 processes.\nINFO: Build completed successfully, 0 total actions\n\nINFO: Build Event Protocol files produced successfully.\n",
+      "after_ms": 272,
+      "stderr": "Computing main repo mapping: \nWARNING: Usage: bazel build <options> <targets>.\nInvoke `bazel help build` for full description of usage and options.\nYour request is correct, but requested an empty set of targets. Nothing will be built.\nLoading: \nLoading: 0 packages loaded\nAnalyzing: 0 targets (0 packages loaded, 0 targets configured)\nINFO: Analyzed 0 targets (0 packages loaded, 0 targets configured).\nINFO: Found 0 targets...\nINFO: Elapsed time: 0.217s, Critical Path: 0.00s\nINFO: 0 processes.\nINFO: Build completed successfully, 0 total actions\n\nINFO: Build Event Protocol files produced successfully.\n",
       "stdout": ""
     },
     {
@@ -31,7 +31,7 @@
       "stdout": ""
     }
   ],
-  "duration_ms": 263,
+  "duration_ms": 274,
   "exit": 0,
   "writes": [
     {

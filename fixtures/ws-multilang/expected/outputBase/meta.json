@@ -1,6 +1,7 @@
 {
   "bazel_release": "8.2.0",
   "execution_root": "$EXEC_ROOT",
+  "index_parts": 1,
   "job_in_progress": null,
   "last_sync_ms": 0,
   "onboarding": {
@@ -9,11 +10,15 @@
   },
   "outcome": "Complete",
   "root": "$WORKSPACE",
+  "session": null,
+  "session_once": [],
+  "slot": 0,
   "snapshot_shards": 2,
   "snapshot_version": 2,
   "written": {
-    ".classpath": "389f8cb9579a22bc",
-    ".project": "93665f1dd1a2c2b5",
+    ".classpath": "8b6777e2ba69b6d2",
+    ".project": "6a723c079ab7c040",
+    ".settings/org.eclipse.jdt.core.prefs": "081ad7b6928547a7",
     "pyrightconfig.json": "19dd6ff09e2485fc"
   }
 }

@@ -52,9 +52,10 @@ pub(crate) fn apply_edits(text: &str, edits: &[Edit]) -> Option<String> {
     Some(out)
 }
 
-/// The project-relative path of the active project view and its current text (`None` text: create it with the
-/// returned contents).
-fn active_view(p: &Gleisdreieck, project: &Project, root: &str) -> (String, String, bool) {
+/// The project-relative path of the active project view, its current text and whether it is to be created (the text
+/// is then the template). An existing view that cannot be read (not UTF-8, too large, no permission) is an error:
+/// editing from an empty text would overwrite the user's file with a lone `directories:` section.
+fn active_view(p: &Gleisdreieck, project: &Project, root: &str) -> Result<(String, String, bool), Error> {
     let setting = p.roots.get(root).map(|u| u.settings.project_view_file.clone()).filter(|s| !s.trim().is_empty());
     let stored = || {
         let key = gd_engine::persist::keys::pv(&gd_engine::persist::root_hash(root));
@@ -64,11 +65,17 @@ fn active_view(p: &Gleisdreieck, project: &Project, root: &str) -> (String, Stri
     let exists = |rel: &str| project.exists(rel).unwrap_or(false);
     let mut read = |rel: &str| project.read_file(rel).ok();
     match gd_projectview::locate(override_path.as_deref(), &exists, &mut read) {
-        gd_projectview::Located::Existing(path) => {
-            let text = project.read_file(&path).unwrap_or_default();
-            (path, text, false)
-        }
-        gd_projectview::Located::CreateDefault { path, contents } => (path, contents, true),
+        gd_projectview::Located::Existing(path) => match project.read_file(&path) {
+            Ok(text) => Ok((path, text, false)),
+            Err(e) => Err(Error::Failed(format!("cannot read the project view {path}: {e}"))),
+        },
+        // `locate` saw no project view, but only through `exists`, which reads a failed check as "missing": confirm
+        // the default path is really free before creating it, so an existing file is never replaced by the template.
+        gd_projectview::Located::CreateDefault { path, contents } => match project.exists(&path) {
+            Ok(false) => Ok((path, contents, true)),
+            Ok(true) => Err(Error::Failed(format!("cannot read the project view {path}"))),
+            Err(e) => Err(Error::Failed(format!("cannot check the project view {path}: {e}"))),
+        },
     }
 }
 
@@ -86,7 +93,14 @@ pub(super) fn project_view_directory(
     };
     let rel = paths::strip_root(&root, &dir).unwrap_or("");
     let rel = if rel.is_empty() { "." } else { rel };
-    let (view, text, create) = active_view(p, &project, &root);
+    let (view, text, create) = match active_view(p, &project, &root) {
+        Ok(v) => v,
+        Err(e) => {
+            // Reported like the other refusals of this command (`Ok(None)` + notification), never written.
+            host::notify(NotificationLevel::Error, "Bazel", &format!("{e}. The project view was not changed."));
+            return Ok(None);
+        }
+    };
     let edits = gd_projectview::edit_directories(&text, rel, include);
     if edits.is_empty() && !create {
         let what = if include { "already included in" } else { "already excluded from" };
@@ -155,6 +169,55 @@ mod tests {
         assert_eq!(apply_edits("abcd", &edits).as_deref(), Some("Abcd!"));
         assert_eq!(apply_edits("ab", &[Edit { range: TextRange::new(1, 9), text: String::new() }]), None);
         assert_eq!(apply_edits("é", &[Edit { range: TextRange::new(1, 1), text: String::new() }]), None);
+    }
+
+    fn setup() -> openidea_plugin::mock::MockHost {
+        let mock = openidea_plugin::mock::MockHost::install();
+        mock.add_dir("java");
+        mock.select_paths(&["/project/java"]);
+        mock
+    }
+
+    fn run(mock: &openidea_plugin::mock::MockHost, include: bool) -> Option<String> {
+        let mut p = Gleisdreieck::default();
+        project_view_directory(&mut p, &mock.invocation(), None, include).unwrap()
+    }
+
+    /// Review finding (security): an existing project view that cannot be read (not UTF-8, over the read limit, no
+    /// permission) used to be edited as "" and overwritten with a lone `directories:` section.
+    #[test]
+    fn an_unreadable_project_view_is_never_overwritten() {
+        for include in [true, false] {
+            let mock = setup();
+            // `exists` says yes, `read_file` refuses (the mock's stand-in for a file the host will not read as text).
+            mock.add_dir(".bazelproject");
+            assert_eq!(run(&mock, include), None);
+            let project = host::invoking_project().unwrap();
+            assert!(project.read_file(".bazelproject").is_err(), "the view was written");
+            assert!(!project.exists(gd_projectview::DEFAULT_PATH).unwrap(), "a second view was created");
+            let n = mock.notifications();
+            assert!(
+                n.iter()
+                    .any(|n| n.body.contains("cannot read the project view .bazelproject")
+                        && n.body.contains("not changed")),
+                "{:?}",
+                n.iter().map(|n| &n.body).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn a_readable_view_is_edited_and_a_missing_one_is_created() {
+        let mock = setup();
+        assert_eq!(run(&mock, false).as_deref(), Some(gd_projectview::DEFAULT_PATH));
+        let created = host::invoking_project().unwrap().read_file(gd_projectview::DEFAULT_PATH).unwrap();
+        assert!(created.contains("derive_targets_from_directories") && created.contains("-java"), "{created}");
+
+        let mock = setup();
+        mock.add_file(".bazelproject", "# keep me\ntargets:\n  //...\n");
+        assert_eq!(run(&mock, false).as_deref(), Some(".bazelproject"));
+        let text = host::invoking_project().unwrap().read_file(".bazelproject").unwrap();
+        assert!(text.contains("# keep me") && text.contains("//...") && text.contains("-java"), "{text}");
     }
 
     #[test]

@@ -192,6 +192,29 @@ fn completion_golden_srcs_files_and_targets() {
     assert_eq!(labels(&deps), vec![":app"], "local targets first, the own target excluded, prefix ':'");
 }
 
+/// Runtime finding: after a sync the index answers the enclosing target too (`:test`, `//pkg:test`); a target is
+/// never offered as a dependency of itself.
+#[test]
+fn label_completion_excludes_the_enclosing_target_from_the_index() {
+    let text = "py_library(name = \"library\")\npy_test(name = \"test\", deps = [\":\", \"\"])\n";
+    let w = TestWorld::new("pkg/BUILD", text).targets(&[
+        (":library", "py_library"),
+        (":test", "py_test"),
+        ("//pkg:library", "py_library"),
+        ("//pkg:test", "py_test"),
+        ("@//pkg:test", "py_test"),
+        ("@@//pkg:test", "py_test"),
+        ("//other:test", "py_test"),
+    ]);
+    assert_eq!(labels(&complete(&w, at(text, "[\":\"", 3))), vec![":library"]);
+    let all = complete(&w, at(text, ", \"\"]", 3));
+    let l = labels(&all);
+    assert!(l.contains(&":library") && l.contains(&"//pkg:library") && l.contains(&"//other:test"), "{l:?}");
+    for own in [":test", "//pkg:test", "@//pkg:test", "@@//pkg:test"] {
+        assert!(!l.contains(&own), "{own} offered: {l:?}");
+    }
+}
+
 #[test]
 fn completion_golden_visibility() {
     let text = "cc_library(name = \"lib\", visibility = [\"\"])\n";

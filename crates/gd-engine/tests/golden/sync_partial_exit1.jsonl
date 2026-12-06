@@ -33,10 +33,10 @@
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] target graph: 7 targets, 2 imported\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (1)","tooltip":"Writing the snapshot (one file per tick)"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (2)","tooltip":"Writing the snapshot (one file per tick)"}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync finished: 16 targets","body":"Targets, run configurations and language-server files are up to date.","actions":[{"label":"Apply recommended IDE settings","command":"apply-ide-settings","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Format BUILD and .bzl files with buildifier","body":"Select \"Bazel (gleisdreieck)\" under Settings › Editor › Code Style › Formatter › Plugin Formatters (or apply the recommended IDE settings) to format Starlark files with buildifier.","actions":[]}}
 {"IndexChanged":{"root":"$WORKSPACE"}}
 {"RunConfigsChanged":{"root":"$WORKSPACE"}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Bazel sync finished: 16 targets","body":"Targets, run configurations and language-server files are up to date.","actions":[{"label":"Apply recommended IDE settings","command":"apply-ide-settings","arg":null},{"label":"Open project view","command":"open-project-view","arg":null}]}}
+{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Format BUILD and .bzl files with buildifier","body":"Select \"Bazel (gleisdreieck)\" under Settings › Editor › Code Style › Formatter › Plugin Formatters (or apply the recommended IDE settings) to format Starlark files with buildifier.","actions":[]}}
 {"Notify":{"root":"$WORKSPACE","level":"Warning","title":"Bazel sync finished with 1 error","body":"Some targets failed to build; their information may be incomplete. The problems are listed as warnings.","actions":[{"label":"Show log","command":"show-log","arg":null}]}}
 {"Diagnostics":{"root":"$WORKSPACE","set":"Sync","files":[{"path":"$WORKSPACE/broken/input.txt","diags":[{"path":"$WORKSPACE/broken/input.txt","line":1,"column":1,"severity":"Warning","message":"cannot use this input","label":"//broken:fails"}]}],"replace":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: synced with 1 error","tooltip":"Info source: output base ($OUTPUT_BASE)"}}

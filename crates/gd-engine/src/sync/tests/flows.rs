@@ -9,10 +9,9 @@ use gd_sync::snapshot::{Outcome, ShardReader};
 /// Reads the committed snapshot back.
 fn stored_snapshot(io: &FakeIo, root: &str) -> gd_sync::snapshot::SyncSnapshot {
     let meta = stored_meta(io, root).unwrap();
-    let h = persist::root_hash(root);
     let mut r = ShardReader::new();
     for n in 0..meta.snapshot_shards {
-        r.feed(io.data_file(&names::snap(&h, n)).unwrap()).unwrap();
+        r.feed(io.data_file(&meta.snap_name(n)).unwrap()).unwrap();
     }
     r.finish().unwrap()
 }
@@ -79,8 +78,10 @@ fn first_open_with_grants_quick_then_full_recorded() {
     assert!(io.project_file(ROOT, ".bazelbsp/config/aspect.bzl").is_some());
 
     // Commit order: shards → index → runconfigs → meta (the quick sync's own index/runconfigs come first).
-    let writes = commit_writes(&io);
+    let mut writes = commit_writes(&io);
     let h = h();
+    // The onboarding flags are saved once more after S10 (the notification follows the language-server files).
+    assert_eq!(writes.pop().as_deref(), Some(keys::meta(&h).as_str()));
     let tail: Vec<&str> = writes.iter().rev().take(4).rev().map(String::as_str).collect();
     assert_eq!(tail, vec![names::snap(&h, 1), names::index(&h), names::runconfigs(&h), keys::meta(&h)]);
     assert!(writes.contains(&names::snap(&h, 0)));

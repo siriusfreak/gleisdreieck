@@ -297,7 +297,9 @@ pub fn semantic_kind(k: SemKind, builtin: bool) -> (TokenKind, Vec<TokenModifier
         SemKind::BuildCallee => (TokenKind::Macro, Vec::new()),
         SemKind::TypeParameter => (TokenKind::TypeParameter, Vec::new()),
         SemKind::TypeKeyword => (TokenKind::Keyword, Vec::new()),
-        SemKind::Parameter => (TokenKind::Parameter, vec![TokenModifier::Declaration]),
+        // sema reports a parameter's binding and its uses with the same kind, so no `declaration` modifier here:
+        // it would mark every use as a declaration (runtime finding install-m1).
+        SemKind::Parameter => (TokenKind::Parameter, Vec::new()),
         SemKind::LoadedSymbol => (TokenKind::Function, Vec::new()),
     }
 }
@@ -410,6 +412,30 @@ mod tests {
         assert_eq!(semantic_kind(SemKind::BuildCallee, false), (TokenKind::Macro, vec![]));
         assert_eq!(semantic_kind(SemKind::TypeParameter, false).0.as_str(), "type-parameter");
         assert_eq!(semantic_kind(SemKind::FunctionDeclaration, false).1[0].as_str(), "declaration");
+    }
+
+    /// Runtime finding (install-m1): every use of a parameter came back as `parameter+declaration`. sema reports the
+    /// binding and its references with the same `SemKind::Parameter`, so the mapping must not claim `declaration`.
+    #[test]
+    fn parameter_references_are_not_tagged_as_declarations() {
+        let src = "def _impl(ctx):\n    out = ctx.actions\n    return ctx\n";
+        let (s, li) = text(src);
+        let t = Text::new(&s, &li);
+        let parse = gd_starlark_syntax::parse(&s);
+        let a = gd_starlark_sema::analyze(&parse, gd_starlark_syntax::FileKind::Extension);
+        let toks: Vec<SemanticToken> =
+            gd_starlark_sema::semantic_tokens(&parse, &a, gd_starlark_syntax::FileKind::Extension)
+                .into_iter()
+                .filter(|&(_, k)| k == SemKind::Parameter)
+                .flat_map(|(r, k)| semantic_tokens(&t, r, k, false))
+                .collect();
+        // The declaration at 0:10 plus the two uses.
+        let starts: Vec<(u32, u32)> = toks.iter().map(|k| (k.range.start.line, k.range.start.character)).collect();
+        assert_eq!(starts, vec![(0, 10), (1, 10), (2, 11)]);
+        for tok in &toks {
+            assert_eq!(tok.kind, TokenKind::Parameter);
+            assert!(!tok.modifiers.contains(&TokenModifier::Declaration), "{tok:?}");
+        }
     }
 
     #[test]

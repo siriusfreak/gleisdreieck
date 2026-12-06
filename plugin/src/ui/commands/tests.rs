@@ -73,3 +73,30 @@ fn status_menu_runs_the_chosen_command() {
     assert!(matches!(cmd(&mut p, &host, "view.nothing", None), Err(Error::NotFound(_))));
     let _ = ROOT;
 }
+
+#[test]
+fn open_label_of_an_unindexed_rule_named_like_a_directory_opens_the_rule() {
+    // Runtime m2-run: `//broken:java` with `broken/` excluded from the project view (not in the index) and a
+    // directory `broken/java` opened the directory instead of the `java_library(name = "java")`.
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    host.add_file(
+        "broken/BUILD",
+        "load(\"@rules_java//java:defs.bzl\", \"java_library\")\n\njava_library(\n    name = \"java\",\n    srcs = glob([\"java/**/*.java\"]),\n)\n\ncc_library(\n    name = \"cpp\",\n)\n",
+    );
+    host.add_dir("broken/java");
+    host.add_dir("broken/cpp");
+    host.add_dir("broken/data");
+    host.add_file("broken/java/A.java", "class A {}");
+    cmd(&mut p, &host, "open-label", Some(r#"{"text":"//broken:java","line":"ERROR: ...","argument":null}"#)).unwrap();
+    assert_eq!(host.opened_locations()[0], ("/project/broken/BUILD".to_string(), 2, 0));
+    cmd(&mut p, &host, "open-label", Some("//broken:cpp")).unwrap();
+    assert_eq!(host.opened_locations()[1], ("/project/broken/BUILD".to_string(), 7, 0));
+    // A directory that is no rule never opens as a file: the package's BUILD file opens instead.
+    cmd(&mut p, &host, "open-label", Some("//broken:data")).unwrap();
+    assert_eq!(host.opened_locations()[2], ("/project/broken/BUILD".to_string(), 0, 0));
+    // A source file in a sub-directory still opens the file.
+    cmd(&mut p, &host, "open-label", Some("//broken:java/A.java")).unwrap();
+    assert_eq!(host.opened_locations()[3], ("/project/broken/java/A.java".to_string(), 0, 0));
+    assert!(host.opened_locations().iter().all(|(path, _, _)| !path.ends_with("/broken/java")));
+}

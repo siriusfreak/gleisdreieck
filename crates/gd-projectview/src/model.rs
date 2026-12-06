@@ -3,8 +3,9 @@
 //! template (`ProjectViewFileUtils`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use gd_core::{Diag, paths};
+use gd_core::{Diag, Severity, TextRange, paths};
 
 use crate::check::{self, CheckEnv};
 use crate::sections::{self, SHARDING_VARIANTS};
@@ -31,12 +32,6 @@ impl Partial {
                 (slot, v) => *slot = v,
             },
             None => self.0.push((key, v)),
-        }
-    }
-
-    fn merge_all(&mut self, other: &Partial) {
-        for (k, v) in &other.0 {
-            self.merge(k, v.clone());
         }
     }
 
@@ -185,39 +180,81 @@ pub(crate) fn resolve_import(path: &str) -> Result<String, String> {
     if n.starts_with('/') || n == ".." || n.starts_with("../") { Err(n) } else { Ok(n) }
 }
 
+/// Most nested imports below the main file (main = 0). hirschgarten has no limit (the JVM stack bounds it); here a long
+/// chain would overflow the 1 MiB wasm stack, so a deeper import is reported and skipped.
+pub(crate) const MAX_IMPORT_DEPTH: usize = 32;
+/// Most distinct files read for one load; further imports are reported and skipped.
+pub(crate) const MAX_FILES: usize = 1024;
+/// Most entries (list items, scalar values, expanded imports) merged into the view. hirschgarten merges a file each
+/// time it is imported, so repeated imports can grow the view exponentially; past this budget the rest is reported
+/// and skipped.
+pub(crate) const MAX_EXPANDED: usize = 250_000;
+
+/// One file's merge steps in block order: its own section values, and the (already parsed) files it imports.
+/// Keeping the steps instead of a merged [`Partial`] per file keeps memory linear in the input; the merged view is
+/// built once, with [`MAX_EXPANDED`] as the budget.
+enum Step {
+    Section(&'static str, Val),
+    Import { ops: Rc<[Step]>, file: Rc<str>, range: TextRange },
+}
+
 struct Loader<'r> {
     read: &'r mut dyn FnMut(&str) -> Option<String>,
     texts: BTreeMap<String, Option<String>>,
-    parsed: BTreeMap<String, Partial>,
+    parsed: BTreeMap<String, Rc<[Step]>>,
     in_progress: BTreeSet<String>,
     files: Vec<String>,
     problems: Vec<(String, Diag)>,
 }
 
+fn import_problem(range: TextRange, message: String) -> Diag {
+    Diag::new(range, Severity::Error, check::codes::UNRESOLVED_IMPORT, message)
+}
+
 impl Loader<'_> {
+    /// Whether reading `path` would exceed [`MAX_FILES`].
+    fn over_file_limit(&self, path: &str) -> bool {
+        !self.texts.contains_key(path) && self.texts.len() >= MAX_FILES
+    }
+
     fn fetch(&mut self, path: &str) -> Option<String> {
         if let Some(t) = self.texts.get(path) {
             return t.clone();
+        }
+        if self.over_file_limit(path) {
+            return None;
         }
         let t = (self.read)(path);
         self.texts.insert(path.to_string(), t.clone());
         t
     }
 
-    /// Parses `path` (whose text is `text`) with its imports expanded in place.
-    fn parse_file(&mut self, path: &str, text: &str) -> Partial {
+    /// Parses `path` (whose text is `text`, `depth` imports below the main file) into its merge steps.
+    fn parse_file(&mut self, path: &str, text: &str, depth: usize) -> Rc<[Step]> {
         if !self.files.iter().any(|f| f == path) {
             self.files.push(path.to_string());
         }
+        let file_rc: Rc<str> = Rc::from(path);
         let p = syntax::parse_tree(text);
-        // Resolve the imports first so that the checks know which ones exist.
+        // Resolve the imports first so that the checks know which ones exist. Imports cut by a limit count as
+        // existing (they get their own problem below).
         let mut resolved_imports = BTreeSet::new();
+        let mut cut = BTreeSet::new();
         for b in p.blocks() {
             if let Block::Import { item: Some(item), .. } = b
                 && let Ok(target) = resolve_import(syntax::slice(text, item.range))
-                && self.fetch(&target).is_some()
             {
-                resolved_imports.insert(target);
+                if depth >= MAX_IMPORT_DEPTH {
+                    if !self.in_progress.contains(&target) {
+                        cut.insert(target.clone());
+                    }
+                    resolved_imports.insert(target);
+                } else if self.over_file_limit(&target) {
+                    cut.insert(target.clone());
+                    resolved_imports.insert(target);
+                } else if self.fetch(&target).is_some() {
+                    resolved_imports.insert(target);
+                }
             }
         }
         let env = CheckEnv { path_exists: &|_| true, import_exists: &|p| resolved_imports.contains(p) };
@@ -225,7 +262,7 @@ impl Loader<'_> {
             self.problems.push((path.to_string(), d));
         }
         // Walk the blocks in order: sections merge their value, imports merge the imported view in place.
-        let mut out = Partial::default();
+        let mut out = Vec::new();
         let file = syntax::to_file(text, &p);
         let mut si = 0usize;
         let mut ii = 0usize;
@@ -235,30 +272,42 @@ impl Loader<'_> {
                     if let Some(s) = file.sections.get(si) {
                         let items: Vec<String> = s.items.iter().map(|(t, _)| t.clone()).collect();
                         if let Some((k, v)) = read_section(&s.name, &items) {
-                            out.merge(k, v);
+                            out.push(Step::Section(k, v));
                         }
                     }
                     si += 1;
                 }
                 Block::Import { .. } => {
-                    if let Some((_, path, _)) = file.imports.get(ii)
-                        && let Ok(target) = resolve_import(path)
-                        && !path.is_empty()
+                    if let Some((_, target_path, range)) = file.imports.get(ii)
+                        && let Ok(target) = resolve_import(target_path)
+                        && !target_path.is_empty()
                         && resolved_imports.contains(&target)
-                        && let Some(imported) = self.import(&target)
                     {
-                        out.merge_all(&imported);
+                        if cut.contains(&target) {
+                            let message = if depth >= MAX_IMPORT_DEPTH {
+                                format!(
+                                    "'{target}' is not imported: imports are nested more than {MAX_IMPORT_DEPTH} deep"
+                                )
+                            } else {
+                                format!(
+                                    "'{target}' is not imported: more than {MAX_FILES} project view files are imported"
+                                )
+                            };
+                            self.problems.push((path.to_string(), import_problem(*range, message)));
+                        } else if let Some(ops) = self.import(&target, depth + 1) {
+                            out.push(Step::Import { ops, file: file_rc.clone(), range: *range });
+                        }
                     }
                     ii += 1;
                 }
                 Block::Error => {}
             }
         }
-        out
+        out.into()
     }
 
     /// hirschgarten `Parser.import`: cycles yield nothing, a file is parsed (and checked) once.
-    fn import(&mut self, path: &str) -> Option<Partial> {
+    fn import(&mut self, path: &str, depth: usize) -> Option<Rc<[Step]>> {
         if self.in_progress.contains(path) {
             return None;
         }
@@ -267,10 +316,67 @@ impl Loader<'_> {
         }
         let text = self.fetch(path)?;
         self.in_progress.insert(path.to_string());
-        let result = self.parse_file(path, &text);
+        let result = self.parse_file(path, &text, depth);
         self.in_progress.remove(path);
         self.parsed.insert(path.to_string(), result.clone());
         Some(result)
+    }
+}
+
+/// Builds the merged view from the steps (an imported file merges in place each time it is imported).
+struct Expander {
+    out: Partial,
+    budget: usize,
+    exhausted: bool,
+    /// Imports cut because a reused file nests them deeper than [`MAX_IMPORT_DEPTH`], `(file, range)`.
+    cut: Vec<(Rc<str>, TextRange)>,
+    cut_seen: BTreeSet<(Rc<str>, u32, u32)>,
+}
+
+impl Expander {
+    /// Takes `cost` entries from the budget; `false` (budget exhausted, nothing taken) when they do not fit.
+    fn take(&mut self, cost: usize) -> bool {
+        if cost > self.budget {
+            self.exhausted = true;
+            return false;
+        }
+        self.budget -= cost;
+        true
+    }
+
+    /// Every step costs at least one entry, so the work is bounded by the budget too.
+    fn expand(&mut self, steps: &[Step], depth: usize) {
+        for s in steps {
+            if self.exhausted {
+                return;
+            }
+            match s {
+                Step::Section(k, Val::List(items)) => {
+                    if self.take(items.len().max(1)) {
+                        self.out.merge(k, Val::List(items.clone()));
+                    } else if self.budget > 0 {
+                        let n = self.budget;
+                        self.budget = 0;
+                        self.out.merge(k, Val::List(items.iter().take(n).cloned().collect()));
+                    }
+                }
+                Step::Section(k, v) => {
+                    if self.take(1) {
+                        self.out.merge(k, v.clone());
+                    }
+                }
+                Step::Import { ops, file, range } => {
+                    if !self.take(1) {
+                        return;
+                    }
+                    if depth < MAX_IMPORT_DEPTH {
+                        self.expand(ops, depth + 1);
+                    } else if self.cut_seen.insert((file.clone(), range.start, range.end)) {
+                        self.cut.push((file.clone(), *range));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -291,18 +397,33 @@ pub(crate) fn load(root_rel: &str, read: &mut dyn FnMut(&str) -> Option<String>)
             files: Vec::new(),
             problems: vec![(
                 main.clone(),
-                Diag::new(
-                    gd_core::TextRange::new(0, 0),
-                    gd_core::Severity::Error,
-                    check::codes::UNRESOLVED_IMPORT,
-                    format!("Project view '{main}' cannot be read"),
-                ),
+                import_problem(TextRange::new(0, 0), format!("Project view '{main}' cannot be read")),
             )],
         };
     };
     loader.in_progress.insert(main.clone());
-    let partial = loader.parse_file(&main, &text);
-    LoadedView { view: to_view(&partial), files: loader.files, problems: loader.problems }
+    let steps = loader.parse_file(&main, &text, 0);
+    drop(text);
+    loader.texts.clear();
+    loader.parsed.clear();
+    let mut ex = Expander {
+        out: Partial::default(),
+        budget: MAX_EXPANDED,
+        exhausted: false,
+        cut: Vec::new(),
+        cut_seen: BTreeSet::new(),
+    };
+    ex.expand(&steps, 0);
+    let mut problems = loader.problems;
+    for (file, range) in ex.cut {
+        let message = format!("Imports are nested more than {MAX_IMPORT_DEPTH} deep; the rest is not imported");
+        problems.push((file.to_string(), import_problem(range, message)));
+    }
+    if ex.exhausted {
+        let message = format!("The imports expand to more than {MAX_EXPANDED} entries; the rest is not imported");
+        problems.push((main, import_problem(TextRange::new(0, 0), message)));
+    }
+    LoadedView { view: to_view(&ex.out), files: loader.files, problems }
 }
 
 const LEGACY_PATH: &str = "projectview.bazelproject";

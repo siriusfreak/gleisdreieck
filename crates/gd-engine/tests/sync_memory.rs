@@ -155,6 +155,8 @@ struct Lean {
     storage: BTreeMap<String, String>,
     project: BTreeMap<String, String>,
     spawned: Vec<Vec<String>>,
+    /// Largest `write_data` text.
+    largest_write: usize,
 }
 
 fn probe_bep(_: usize) -> String {
@@ -270,9 +272,16 @@ impl HostIo for Lean {
         Ok(DATA.into())
     }
     fn read_data(&mut self, name: &str) -> Result<Option<String>, IoError> {
+        // No 16 MiB read cap here: the 50 000-target BEP (≈ 18 MiB, written by "Bazel") is read whole on purpose, to
+        // measure the engine with the full build result. The engine's own files are capped on write below.
         Ok(self.data.get(name).cloned())
     }
     fn write_data(&mut self, name: &str, text: &str) -> Result<(), IoError> {
+        // The host's plugin-dir write limit (16 MiB).
+        if text.len() > gd_engine::persist::HOST_DATA_LIMIT {
+            return Err(IoError::Invalid(format!("{name}: more than 16 MiB to write")));
+        }
+        self.largest_write = self.largest_write.max(text.len());
         // A real host writes these to disk: keep only their size (they are not read back by a full sync).
         let stored = if name.starts_with("snap-") || name.starts_with("index-") || name.starts_with("runconfigs-") {
             format!("{}", text.len())
@@ -305,6 +314,7 @@ fn measure(n: usize) -> (usize, usize, Lean, gd_engine::Engine) {
             (".bazelproject".to_string(), "directories:\n  .\nderive_targets_from_directories: true\n".to_string()),
         ]),
         spawned: Vec::new(),
+        largest_write: 0,
     };
     let root = ws();
     let s = Settings::default();
@@ -370,6 +380,12 @@ fn perf_sync_memory_50k() {
         io.spawned
     );
     assert_eq!(p.index.targets.len(), n);
+    // Every engine data file fits the host's 16 MiB limit (the index alone is ≈ 33 MiB of JSON: written in parts).
+    assert!(
+        io.largest_write <= gd_engine::persist::MAX_DATA_FILE_BYTES,
+        "largest data file {} bytes",
+        io.largest_write
+    );
     println!(
         "50 000-target full sync through the engine: peak heap {:.1} MiB, retained after the sync {:.1} MiB (index + \
          engine state); spawned {:?}",
@@ -377,12 +393,13 @@ fn perf_sync_memory_50k() {
         mib(live),
         io.spawned.iter().map(|a| a.first().cloned().unwrap_or_default()).collect::<Vec<_>>()
     );
-    // Regression guard. The 128 MiB budget of §2.4.10 cannot be met with the frozen representations (WP8b open
-    // issue): at S8b the reduced summaries (≈ 95 MiB) and the aspect TargetIndex (≈ 85 MiB) are alive together, plus
-    // the parked query index (≈ 30 MiB of JSON instead of ≈ 110 MiB as a TargetIndex). Measured natively (64-bit);
-    // pointer-sized fields halve on wasm32, whose instance limit is 256 MiB (D12). Measured 2026-12-06: 249.5 MiB
-    // (release), longest tick 188 ms (`GD_MEMORY_TRACE=1` prints every tick).
-    assert!(peak <= 272 * MIB, "peak {:.1} MiB", mib(peak));
+    // Regression guard. The 128 MiB budget of §2.4.10 cannot be met with the frozen representations (DESIGN.md
+    // §2.4.10 open issue): during S8 the reduced summaries (≈ 95 MiB) and the finished query index (with its lookup
+    // maps) are alive together; at S8b the summaries, the aspect index and the parked query index (exactly sized JSON,
+    // ≈ 32 MiB). Measured natively (64-bit); pointer-sized fields halve on wasm32, whose instance limit is 256 MiB
+    // (D12). Measured 2026-12-06: 213.8 MiB (release; was 234.3 before the park step dropped the lookup maps first and
+    // sized its buffer exactly), longest tick 199 ms (`GD_MEMORY_TRACE=1` prints every tick).
+    assert!(peak <= 232 * MIB, "peak {:.1} MiB", mib(peak));
 }
 
 /// The same pipeline on 2 000 targets (plain `cargo test`): it completes, and the peak scales below the 50 000-target

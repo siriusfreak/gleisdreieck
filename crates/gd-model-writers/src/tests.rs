@@ -62,8 +62,9 @@ fn multilang_py() -> PyModel {
     }
 }
 
+/// The recommended options: the workspace default JRE container (the level is in [`eclipse_jdt_core_prefs`]).
 fn eclipse_opts() -> EclipseOpts {
-    EclipseOpts { jre_container: jre_container_name("11"), output_dir: DEFAULT_OUTPUT_DIR.into() }
+    EclipseOpts { jre_container: None, output_dir: DEFAULT_OUTPUT_DIR.into() }
 }
 
 /// Every element (start or empty) with its unescaped attributes; panics on malformed XML (quick-xml checks end
@@ -154,12 +155,7 @@ fn eclipse_classpath_golden_and_well_formed() {
     assert_eq!(libs[1].1, Some(&*format!("{MVN_SRC}/guava/guava-32.0.1-jre-sources.jar")));
     assert_eq!(libs[2].1, None);
     let con = entries.iter().find(|e| attr(e, "kind") == Some("con")).unwrap();
-    assert_eq!(
-        attr(con, "path"),
-        Some(
-            "org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-11"
-        )
-    );
+    assert_eq!(attr(con, "path"), Some("org.eclipse.jdt.launching.JRE_CONTAINER"));
     let out = entries.iter().find(|e| attr(e, "kind") == Some("output")).unwrap();
     assert_eq!(attr(out, "path"), Some("bazel-ide-out"));
     // the order of entries: src, lib, con, output
@@ -187,6 +183,98 @@ fn classpath_root_source_folder_excludes_the_output_dir() {
     xml_elements(&text);
 }
 
+/// Runtime (jdtls 1.63): the headless server has no `org.eclipse.ui.ide.multiFilter`, so that filter was a no-op and
+/// jdtls walked `bazel-<ws>/external`. The filter must use the `org.eclipse.core.resources` regex matcher, match
+/// every `bazel-*` name in full (`Matcher.matches()`) and leave the output folder alone.
+#[test]
+fn project_filter_uses_the_core_regex_matcher_and_spares_the_output_dir() {
+    let text = eclipse_project("ws");
+    let els = xml_elements(&text);
+    assert!(!text.contains("org.eclipse.ui.ide"), "{text}");
+    assert!(text.contains("<id>org.eclipse.core.resources.regexFilterMatcher</id>"), "{text}");
+    assert!(text.contains(&format!("<arguments>{BAZEL_SYMLINK_FILTER}</arguments>")), "{text}");
+    assert!(els.iter().any(|e| e.0 == "filter"));
+    // `bazel-(?!<rest of DEFAULT_OUTPUT_DIR>$).*`, i.e. the lookahead names the output dir.
+    let rest = DEFAULT_OUTPUT_DIR.strip_prefix("bazel-").expect("the output dir is a bazel-* name");
+    assert_eq!(BAZEL_SYMLINK_FILTER, format!("bazel-(?!{rest}$).*"));
+}
+
+/// Runtime (jdtls 1.63): a model source root equal to (or below) the output dir — the Java builder's copy of a
+/// `BUILD` file made `bazel-ide-out` a Bazel package — gave `<classpathentry kind="src" path="bazel-ide-out"/>`
+/// next to the output entry, which JDT rejects ("cannot output to distinct source folder").
+#[test]
+fn classpath_skips_source_roots_inside_the_output_dir() {
+    let m = JvmModel {
+        source_roots: vec![
+            sr("bazel-ide-out", false, &[]),
+            sr("bazel-ide-out/x", true, &[]),
+            sr("bazel-ide-outer", false, &[]),
+            sr("java", false, &[]),
+        ],
+        ..Default::default()
+    };
+    let text = eclipse_classpath(&m, &eclipse_opts());
+    let els = xml_elements(&text);
+    let srcs: Vec<&str> =
+        els.iter().filter(|e| attr(e, "kind") == Some("src")).map(|e| attr(e, "path").unwrap()).collect();
+    assert_eq!(srcs, vec!["bazel-ide-outer", "java"], "{text}");
+    // a custom output dir
+    let o = EclipseOpts { jre_container: None, output_dir: "out/eclipse".into() };
+    let m = JvmModel { source_roots: vec![sr("out", false, &[]), sr("out/eclipse/gen", false, &[])], ..m };
+    let text = eclipse_classpath(&m, &o);
+    assert!(text.contains("<classpathentry kind=\"src\" path=\"out\" excluding=\"eclipse/\"/>"), "{text}");
+    assert!(!text.contains("out/eclipse/gen"), "{text}");
+}
+
+/// Runtime (jdtls 1.63): without a resource copy filter the Java builder copied `BUILD`, `.kt`, … of the source
+/// roots into `bazel-ide-out/`, which became a Bazel package (`bazel build //...` failed, the next sync imported it).
+/// The prefs also carry the language level, so the `.classpath` can name the default JRE container (the project JDK).
+#[test]
+fn jdt_core_prefs() {
+    assert_eq!(JDT_CORE_PREFS, ".settings/org.eclipse.jdt.core.prefs");
+    let text = eclipse_jdt_core_prefs(Some("11"));
+    assert_golden("tests/data/eclipse/org.eclipse.jdt.core.prefs", &text);
+    assert_eq!(eclipse_jdt_core_prefs(Some("11")), text, "byte-stable");
+    assert!(text.contains(GENERATED_MARK));
+    let props = |t: &str| -> Vec<(String, String)> {
+        t.lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let (k, v) = l.split_once('=').expect("key=value");
+                (k.to_string(), v.to_string())
+            })
+            .collect()
+    };
+    let p = props(&text);
+    let get = |p: &[(String, String)], k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert_eq!(get(&p, "org.eclipse.jdt.core.builder.resourceCopyExclusionFilter").as_deref(), Some("*"));
+    for k in ["compliance", "source", "codegen.targetPlatform"] {
+        assert_eq!(get(&p, &format!("org.eclipse.jdt.core.compiler.{k}")).as_deref(), Some("11"), "{k}");
+    }
+    for (level, want, release) in
+        [("8", "1.8", "enabled"), ("1.8", "1.8", "enabled"), ("21", "21", "enabled"), ("1.7", "1.7", "disabled")]
+    {
+        let p = props(&eclipse_jdt_core_prefs(Some(level)));
+        assert_eq!(get(&p, "org.eclipse.jdt.core.compiler.compliance").as_deref(), Some(want), "{level}");
+        assert_eq!(get(&p, "org.eclipse.jdt.core.compiler.release").as_deref(), Some(release), "{level}");
+    }
+    // no (or an unusable) level: only the copy filter
+    for level in [None, Some("x"), Some("")] {
+        let p = props(&eclipse_jdt_core_prefs(level));
+        assert_eq!(p.len(), 2, "{level:?}: {p:?}");
+        assert_eq!(get(&p, "org.eclipse.jdt.core.builder.resourceCopyExclusionFilter").as_deref(), Some("*"));
+    }
+}
+
+/// Runtime (jdtls 1.63): `JavaSE-11` let jdtls bind the container to any installed JDK 11+ instead of the project JDK
+/// the IDE registers as the default runtime; the recommended `.classpath` names the plain container.
+#[test]
+fn classpath_with_the_default_jre_container() {
+    let text = eclipse_classpath(&multilang_jvm(), &eclipse_opts());
+    assert!(text.contains("<classpathentry kind=\"con\" path=\"org.eclipse.jdt.launching.JRE_CONTAINER\"/>"), "{text}");
+    assert!(!text.contains("JavaSE-"), "{text}");
+}
+
 #[test]
 fn classpath_escapes_paths() {
     let m = JvmModel {
@@ -212,6 +300,12 @@ fn jre_containers() {
     assert_eq!(jre_container_name("21").as_deref(), Some("JavaSE-21"));
     assert_eq!(jre_container_name("1.5").as_deref(), Some("J2SE-1.5"));
     assert_eq!(jre_container_name("x"), None);
+    // an explicit execution environment is still honoured
+    let o = EclipseOpts { jre_container: jre_container_name("11"), output_dir: String::new() };
+    let text = eclipse_classpath(&multilang_jvm(), &o);
+    assert!(text.contains(
+        "path=\"org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-11\""
+    ));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

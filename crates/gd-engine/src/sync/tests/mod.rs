@@ -2,6 +2,7 @@
 //! `fixtures/recorded/bazel-8.2.0/ws-minimal` (WP12a); hand-written ones cover the failure paths.
 
 mod flows;
+mod review;
 mod scenarios;
 
 use crate::fake::{FAKE_DATA, FAKE_EXEC_ROOT, FAKE_OUTPUT_BASE, FAKE_WORKSPACE, FakeIo, Transcript};

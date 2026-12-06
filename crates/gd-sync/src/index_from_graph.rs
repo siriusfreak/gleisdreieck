@@ -81,7 +81,14 @@ fn summary_of(s: &InfoSummary) -> TargetSummary {
 /// Indexes the **imported** targets of `g` (`imported` from [`graph::TargetGraph::imported`]; labels not in the
 /// graph are skipped) as [`IndexSource::Aspect`] summaries, with `deps` = their compile, exported and runtime
 /// dependencies (display form; the edges behind `executables_for_file`, IFACE-CHANGES WP2b-1). `build_line` is left
-/// to the query (merge it over the query index with [`TargetIndex::merge`]). The index is finished.
+/// to the query (merge it over the query index with [`TargetIndex::merge`]).
+///
+/// The index is **not finished**: its lookup maps (by label, file and package, dependents) are left unbuilt, because
+/// the engine only ever merges it ([`TargetIndex::merge`] reads `targets` and `deps` and finishes the destination).
+/// Building them here would keep ~36 MiB per 50 000 targets alive from S8b to the S9 merge, the memory peak of a
+/// sync (DESIGN.md §2.4.10). Lookups on the returned index still work (a linear scan, or maps built per call); a
+/// caller that queries it repeatedly calls [`TargetIndex::finish`] first. Targets come in `imported` order, i.e.
+/// sorted by label, with display-form labels (the graph's labels are already display form).
 pub fn index_from_graph(
     g: &graph::TargetGraph,
     imported: &BTreeSet<String>,
@@ -104,7 +111,6 @@ pub fn index_from_graph(
         }
         index.targets.push(t);
     }
-    index.finish();
     index
 }
 

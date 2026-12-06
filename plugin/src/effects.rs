@@ -14,8 +14,18 @@
 //!
 //! Published diagnostics are tracked per (root, set) in `Gleisdreieck::published` (paths) and here (contents, to merge
 //! the two sets of a file); a set is replaced as a whole and cleared by publishing empty lists (§4.10).
+//!
+//! The host keeps a plugin's diagnostics and tree notes across an idle reclaim of its instance
+//! (`OI/crates/ide-host/src/plugins/api.rs` "an idle reclaim keeps them"), so what was published is also kept in
+//! `storage` (one record per root and kind, written when it changes) and loaded by the first use in a new instance.
+//! Otherwise a build after a reclaim could not clear the errors of the previous instance.
+//!
+//! A failed `Status` (the host refuses window status items outside commands and events, e.g. in a view render or a
+//! provider call) is kept in `ProjectUi.status` like one for another root, and shown at the root's next call.
 
 use crate::state::Gleisdreieck;
+use gd_bep::diagnostics::BuildDiag;
+use gd_engine::persist::keys;
 use gd_engine::{DiagSet, Effect, FileDiags, JobKind, Level, UiAction};
 use openidea_plugin::{Diagnostic, Invocation, LogLevel, NotificationAction, NotificationLevel, Position, Range, host};
 use std::cell::RefCell;
@@ -37,16 +47,134 @@ const MAX_NOTES: usize = 2_000;
 /// Published diagnostic contents per (root, set) and path; unsynced-file notes per root.
 #[derive(Default)]
 struct Published {
-    diags: BTreeMap<(String, u8), BTreeMap<String, Vec<Diagnostic>>>,
+    diags: BTreeMap<(String, u8), BTreeMap<String, Vec<BuildDiag>>>,
     notes: BTreeMap<String, BTreeSet<String>>,
+    /// The records of earlier instances were read from `storage`.
+    loaded: bool,
 }
 
 thread_local! {
     static PUBLISHED: RefCell<Published> = RefCell::new(Published::default());
 }
 
+/// The state, loaded from `storage` at the first use in this instance.
 fn with<R>(f: impl FnOnce(&mut Published) -> R) -> R {
-    PUBLISHED.with(|s| f(&mut s.borrow_mut()))
+    PUBLISHED.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.loaded {
+            s.loaded = true;
+            load(&mut s);
+        }
+        f(&mut s)
+    })
+}
+
+// ---------------------------------------------------------------- persistence across instances
+
+/// Which per-root record a storage key names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecordKind {
+    /// [`keys::diags`]: the published diagnostics of a root ([`DiagRecord`]).
+    Diags,
+    /// [`keys::notes`]: the "not in Bazel sync" notes of a root ([`NoteRecord`]).
+    Notes,
+}
+
+fn record_key(root: &str, kind: RecordKind) -> String {
+    let h = gd_engine::persist::root_hash(root);
+    match kind {
+        RecordKind::Diags => keys::diags(&h),
+        RecordKind::Notes => keys::notes(&h),
+    }
+}
+
+/// The kind of a stored key (`None` for the engine's own keys).
+fn record_kind(key: &str) -> Option<RecordKind> {
+    let h = key.strip_prefix(keys::PREFIX)?.split('/').next()?;
+    if key == keys::diags(h) {
+        Some(RecordKind::Diags)
+    } else if key == keys::notes(h) {
+        Some(RecordKind::Notes)
+    } else {
+        None
+    }
+}
+
+/// Stored diagnostics of a root: `sets[set_key]` = path → diagnostics.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct DiagRecord {
+    root: String,
+    sets: Vec<BTreeMap<String, Vec<BuildDiag>>>,
+}
+
+/// Stored notes of a root.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct NoteRecord {
+    root: String,
+    files: Vec<String>,
+}
+
+/// Reads every stored record (unreadable ones are skipped: at worst an old problem stays until it is published again).
+fn load(s: &mut Published) {
+    let Ok(stored) = host::storage::keys(keys::PREFIX) else { return };
+    for key in stored {
+        let text = || host::storage::get(&key).ok().flatten();
+        let kind = record_kind(&key);
+        if kind == Some(RecordKind::Diags) {
+            let Some(r) = text().and_then(|t| serde_json::from_str::<DiagRecord>(&t).ok()) else { continue };
+            for (set, files) in (0u8..).zip(r.sets) {
+                let files: BTreeMap<_, _> = files.into_iter().filter(|(_, d)| !d.is_empty()).collect();
+                if !files.is_empty() {
+                    s.diags.insert((r.root.clone(), set), files);
+                }
+            }
+        } else if kind == Some(RecordKind::Notes) {
+            let Some(r) = text().and_then(|t| serde_json::from_str::<NoteRecord>(&t).ok()) else { continue };
+            if !r.files.is_empty() {
+                s.notes.insert(r.root, r.files.into_iter().take(MAX_NOTES).collect());
+            }
+        }
+    }
+}
+
+/// Writes (or, when empty, deletes) a stored record.
+fn store(key: &str, value: Option<String>) {
+    let res = match value {
+        Some(v) => host::storage::set(key, &v),
+        None => host::storage::delete(key),
+    };
+    if let Err(e) = res {
+        host::log(LogLevel::Debug, &format!("gleisdreieck: storage {key}: {e}"));
+    }
+}
+
+fn save_diags(root: &str) {
+    let record = with(|s| {
+        let sets: Vec<_> = [DiagSet::Sync, DiagSet::Build]
+            .into_iter()
+            .map(|set| s.diags.get(&(root.to_string(), set_key(set))).cloned().unwrap_or_default())
+            .collect();
+        sets.iter().any(|m| !m.is_empty()).then(|| DiagRecord { root: root.to_string(), sets })
+    });
+    store(&record_key(root, RecordKind::Diags), record.and_then(|r| serde_json::to_string(&r).ok()));
+}
+
+fn save_notes(root: &str) {
+    let files: Vec<String> = with(|s| s.notes.get(root).map(|n| n.iter().cloned().collect()).unwrap_or_default());
+    let record = (!files.is_empty()).then(|| NoteRecord { root: root.to_string(), files });
+    store(&record_key(root, RecordKind::Notes), record.and_then(|r| serde_json::to_string(&r).ok()));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next window status items fail as the host's do outside commands and events.
+    static STATUS_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The instance was reclaimed (tests): the in-memory record is gone, the host's state and `storage` stay.
+#[cfg(test)]
+fn forget_instance() {
+    PUBLISHED.with(|s| *s.borrow_mut() = Published::default());
 }
 
 /// Key of a diagnostic set in `Gleisdreieck::published`.
@@ -108,10 +236,27 @@ pub fn apply(p: &mut Gleisdreieck, root: &str, effects: Vec<gd_engine::Effect>, 
     let _ = root;
 }
 
-/// Shows the `bazel` status item of the invoking window (and the view badge).
-pub fn show_status(p: &Gleisdreieck, root: &str, text: &str, tooltip: &str) {
-    if let Err(e) = crate::ui::status::show_status(p, root, text, tooltip) {
-        host::log(LogLevel::Warn, &format!("gleisdreieck: status item: {e}"));
+/// Shows the `bazel` status item of the invoking window (and the view badge). When the host refuses it (a view
+/// render or provider call is not interactive, `OI/crates/ide-plugin/src/wit_host.rs` `require_window`), the status
+/// is kept in `ProjectUi.status` and shown at the root's next command or event (`events::adopt_invoking`); a shown
+/// status drops an older kept one.
+pub fn show_status(p: &mut Gleisdreieck, root: &str, text: &str, tooltip: &str) {
+    #[cfg(test)]
+    let refused = STATUS_REFUSED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let refused = false;
+    let shown = if refused {
+        Err(openidea_plugin::Error::Invalid("can only ask the user from a command or event".into()))
+    } else {
+        crate::ui::status::show_status(p, root, text, tooltip)
+    };
+    let ui = p.roots.entry(root.to_string()).or_default();
+    match shown {
+        Ok(()) => ui.status = None,
+        Err(e) => {
+            host::log(LogLevel::Debug, &format!("gleisdreieck: status item (kept for the next call): {e}"));
+            ui.status = Some((text.to_string(), tooltip.to_string()));
+        }
     }
 }
 
@@ -167,13 +312,14 @@ pub fn to_diagnostic(d: &gd_bep::diagnostics::BuildDiag) -> Diagnostic {
 /// Publishes one diagnostic set of a root (`replace`: the set as a whole; else only the files listed).
 fn publish(p: &mut Gleisdreieck, root: &str, set: DiagSet, files: Vec<FileDiags>, replace: bool) {
     let key = (root.to_string(), set_key(set));
-    let mut incoming: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
+    let mut incoming: BTreeMap<String, Vec<BuildDiag>> = BTreeMap::new();
     for f in files {
         let path = gd_core::paths::normalize(&f.path);
-        incoming.entry(path).or_default().extend(f.diags.iter().map(to_diagnostic));
+        incoming.entry(path).or_default().extend(f.diags);
     }
-    let touched: BTreeSet<String> = with(|s| {
+    let (touched, changed) = with(|s| {
         let current = s.diags.entry(key.clone()).or_default();
+        let before = current.clone();
         let mut touched: BTreeSet<String> = incoming.keys().cloned().collect();
         if replace {
             touched.extend(current.keys().cloned());
@@ -184,11 +330,17 @@ fn publish(p: &mut Gleisdreieck, root: &str, set: DiagSet, files: Vec<FileDiags>
             }
         }
         current.retain(|_, d| !d.is_empty());
-        touched
+        let changed = *current != before;
+        if current.is_empty() {
+            s.diags.remove(&key);
+        }
+        (touched, changed)
     });
+    if changed {
+        save_diags(root);
+    }
     for path in &touched {
-        let merged: Vec<Diagnostic> =
-            with(|s| s.diags.values().filter_map(|m| m.get(path)).flat_map(|d| d.iter().cloned()).collect());
+        let merged = published_for(path);
         if let Err(e) = host::publish_diagnostics(path, &merged) {
             host::log(LogLevel::Warn, &format!("gleisdreieck: diagnostics of {path}: {e}"));
         }
@@ -208,13 +360,14 @@ pub fn clear_root(p: &mut Gleisdreieck, root: &str) {
     }
     let had_notes = with(|s| s.notes.remove(root).is_some());
     if had_notes {
+        save_notes(root);
         republish_notes();
     }
 }
 
 /// The diagnostics currently published for a file (all roots and sets merged).
 pub fn published_for(path: &str) -> Vec<Diagnostic> {
-    with(|s| s.diags.values().filter_map(|m| m.get(path)).flat_map(|d| d.iter().cloned()).collect())
+    with(|s| s.diags.values().filter_map(|m| m.get(path)).flat_map(|d| d.iter().map(to_diagnostic)).collect())
 }
 
 fn index_changed(p: &mut Gleisdreieck, root: &str) {
@@ -235,22 +388,45 @@ fn index_changed(p: &mut Gleisdreieck, root: &str) {
             index.is_none_or(|i| i.targets_for_file(&rel).is_empty())
         })
         .collect();
-    with(|s| s.notes.insert(root.to_string(), keep));
+    let dropped = with(|s| {
+        let before = s.notes.get(root).map_or(0, BTreeSet::len);
+        let dropped = keep.len() != before;
+        if keep.is_empty() {
+            s.notes.remove(root);
+        } else {
+            s.notes.insert(root.to_string(), keep);
+        }
+        dropped
+    });
+    if dropped {
+        save_notes(root);
+    }
     republish_notes();
 }
 
+/// Adds notes; files that already have one get it again (after an IDE restart the host no longer shows the notes
+/// a stored record lists).
 fn add_notes(root: &str, unsynced: Vec<String>) {
-    let mut added = Vec::new();
-    with(|s| {
+    let mut shown = Vec::new();
+    let added = with(|s| {
         let set = s.notes.entry(root.to_string()).or_default();
+        let mut added = false;
         for f in unsynced {
             let f = gd_core::paths::normalize(&f);
-            if set.len() < MAX_NOTES && set.insert(f.clone()) {
-                added.push(f);
+            if set.contains(&f) {
+                shown.push(f);
+            } else if set.len() < MAX_NOTES {
+                set.insert(f.clone());
+                shown.push(f);
+                added = true;
             }
         }
+        added
     });
-    for f in added {
+    if added {
+        save_notes(root);
+    }
+    for f in shown {
         if let Err(e) = host::set_file_note(&f, NOTE_SET, NOTE_TEXT, Some(NOTE_TOOLTIP)) {
             host::log(LogLevel::Warn, &format!("gleisdreieck: note on {f}: {e}"));
         }
@@ -259,7 +435,10 @@ fn add_notes(root: &str, unsynced: Vec<String>) {
 
 /// Drops all notes (setting `unsyncedFileNotes` turned off).
 pub fn clear_notes() {
-    with(|s| s.notes.clear());
+    let roots: Vec<String> = with(|s| std::mem::take(&mut s.notes).into_keys().collect());
+    for root in roots {
+        save_notes(&root);
+    }
     let _ = host::clear_file_decorations(NOTE_SET);
 }
 

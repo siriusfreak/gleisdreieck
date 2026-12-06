@@ -650,3 +650,62 @@ fn unreadable_bep_keeps_previous_snapshot() {
     assert!(e.project(ROOT).unwrap().index.get("//lib:upper").is_some());
     assert_clean(&io);
 }
+
+/// Review finding (engine-host): a cancel during S9, after the new sync has written shards, must leave the previous
+/// commit readable. The new shards and index go to the other file set; only the meta switches sets.
+#[test]
+fn cancel_during_s9_keeps_the_previous_commit() {
+    let mut io = full_sync_io(transcript("06-build.json"));
+    let mut e = synced(&mut io);
+    let meta = stored_meta(&io, ROOT).unwrap();
+    let files: Vec<String> = (0..meta.snapshot_shards).map(|n| meta.snap_name(n)).chain(meta.index_names()).collect();
+    let before: Vec<String> = files.iter().map(|f| io.data_file(f).unwrap().to_string()).collect();
+    second_sync(&mut io, transcript("06-build.json"));
+    io.push_transcript(transcript("09-mod.json"));
+    let s = settings();
+    let (id, _) = e.submit(&mut io, ROOT, &s, Request::Sync { build: false }).unwrap();
+    let mut saving = false;
+    for _ in 0..2_000 {
+        let t = io.tick(&mut e, ROOT, &s);
+        if statuses(&t.effects).iter().any(|x| x.starts_with("Bazel: saving sync result")) {
+            saving = true;
+            break;
+        }
+        assert!(t.next_tick_ms.is_some(), "the sync ended before S9: {}", outputs(&t.effects));
+    }
+    assert!(saving, "S9 reached");
+    e.submit(&mut io, ROOT, &s, Request::Cancel(id)).unwrap();
+    let _ = run(&mut io, &mut e, ROOT);
+
+    let after = stored_meta(&io, ROOT).unwrap();
+    assert_eq!(
+        (after.slot, after.snapshot_shards, after.last_sync_ms),
+        (meta.slot, meta.snapshot_shards, meta.last_sync_ms)
+    );
+    for (f, text) in files.iter().zip(&before) {
+        assert_eq!(io.data_file(f), Some(text.as_str()), "{f} of the committed snapshot was overwritten");
+    }
+    // A re-open loads the previous snapshot completely.
+    let mut e2 = Engine::new();
+    assert!(e2.preload(&mut io, ROOT, u32::MAX));
+    assert!(e2.project(ROOT).unwrap().index.get("//lib:upper").is_some());
+    assert!(matches!(e2.project(ROOT).unwrap().status, SyncStatus::Synced { .. }));
+    let mut r = gd_sync::snapshot::ShardReader::new();
+    for n in 0..after.snapshot_shards {
+        r.feed(io.data_file(&after.snap_name(n)).unwrap()).unwrap();
+    }
+    assert!(r.finish().is_ok());
+
+    // The next complete sync commits the other file set and switches to it.
+    second_sync(&mut io, transcript("06-build.json"));
+    io.push_transcript(transcript("09-mod.json"));
+    e.submit(&mut io, ROOT, &s, Request::Sync { build: false }).unwrap();
+    let effects = run(&mut io, &mut e, ROOT);
+    assert_eq!(finished(&effects), vec![(JobKind::Sync, true)], "{}", outputs(&effects));
+    let next = stored_meta(&io, ROOT).unwrap();
+    assert_eq!(next.slot, 1 - meta.slot);
+    assert!(next.shards_present(&mut io));
+    let mut e3 = Engine::new();
+    assert!(e3.preload(&mut io, ROOT, u32::MAX));
+    assert!(e3.project(ROOT).unwrap().index.get("//lib:upper").is_some());
+}

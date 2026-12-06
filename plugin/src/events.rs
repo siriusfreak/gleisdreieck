@@ -82,8 +82,23 @@ pub const WATCHED_GLOBS: [&str; 16] = [
 ];
 /// Debounce of `files-changed` batches.
 pub const FILES_CHANGED_DEBOUNCE_MS: u32 = 500;
-/// Console links: Bazel labels → `open-label` (Appendix A).
-pub const LABEL_LINK_PATTERN: &str = r"(?:@@?[A-Za-z0-9_.~+-]*)?//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+";
+/// Console links: Bazel labels (Appendix A). Three rules, tried in this order; a match that overlaps an earlier
+/// rule's match is dropped (`src/ui/consoleRules.ts` `evaluateLinks`):
+/// 1. [`REPO_MAIN_LABEL_LINK_PATTERN`]: main-repository labels with a repo prefix (`@//pkg:t`, `@@//pkg:t`) →
+///    `open-label`;
+/// 2. [`EXTERNAL_LABEL_LINK_PATTERN`]: labels of other repositories (`@maven//:x`, `@@rules_java+//java:y`) →
+///    `copy-label`. `open-label` opens main-repository targets only, so a link there would always fail; the rule must
+///    still exist, or rule 3 would link the `//…` tail as a main-repository label (the host has no lookbehind);
+/// 3. [`MAIN_LABEL_LINK_PATTERN`]: bare labels (`//pkg:t`, `//:t`) → `open-label`.
+///
+/// One rule with an optional `(?:@@?repo)?` prefix is refused by the host (API 1.21
+/// `console_rules::validate_pattern`: the optional group around `@@?…*` multiplies the backtracking estimate past
+/// its limit; seen with the runtime harness, docs/runtime-harness.md).
+pub const REPO_MAIN_LABEL_LINK_PATTERN: &str = r"@@?//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+";
+/// Labels of other repositories (`@repo//pkg:t`, `@@canonical+//pkg:t`; non-empty repo name).
+pub const EXTERNAL_LABEL_LINK_PATTERN: &str = r"@[@A-Za-z0-9_.~+-]+//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+";
+/// Main-repository labels (`//pkg:t`, `//:t`).
+pub const MAIN_LABEL_LINK_PATTERN: &str = r"//[A-Za-z0-9_\-./+]*:[A-Za-z0-9_\-./+=,@~]+";
 /// The host's minimum timer delay (`schedule` refuses less; §3.6 asks for `gd.warm` "at once").
 pub const MIN_TIMER_MS: u32 = 250;
 /// CPU budget of one warm-up step (§3.2).
@@ -135,13 +150,28 @@ pub fn activate(p: &mut Gleisdreieck, ctx: &Context) -> Result<(), Error> {
     {
         warn(&format!("subscription run-output: {e}"));
     }
-    let mut link = ConsoleLinkRule::new(LABEL_LINK_PATTERN, "open-label");
-    link.tooltip = Some("Open the Bazel target".to_string());
-    if let Err(e) = host::set_console_links(&[link]) {
+    let links = console_links();
+    if let Err(e) = host::set_console_links(&links) {
         warn(&format!("console links: {e}"));
     }
     schedule_warm(p);
     Ok(())
+}
+
+/// The console link rules in host order (see [`REPO_MAIN_LABEL_LINK_PATTERN`] for why three).
+pub fn console_links() -> [ConsoleLinkRule; 3] {
+    let with_tooltip = |mut link: ConsoleLinkRule, tooltip: &str| {
+        link.tooltip = Some(tooltip.to_string());
+        link
+    };
+    [
+        with_tooltip(ConsoleLinkRule::new(REPO_MAIN_LABEL_LINK_PATTERN, "open-label"), "Open the Bazel target"),
+        with_tooltip(
+            ConsoleLinkRule::new(EXTERNAL_LABEL_LINK_PATTERN, "copy-label"),
+            "Copy the label (only targets of the main repository open)",
+        ),
+        with_tooltip(ConsoleLinkRule::new(MAIN_LABEL_LINK_PATTERN, "open-label"), "Open the Bazel target"),
+    ]
 }
 
 /// Arms `gd.warm` and remembers when it is due (a timer armed from a window dies with that window's project; the

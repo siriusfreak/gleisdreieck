@@ -165,8 +165,8 @@ Copy-ready (generate both at the workspace root; ask the user to gitignore them)
   <natures><nature>org.eclipse.jdt.core.javanature</nature></natures>
   <filteredResources>
     <filter><id>1</id><name></name><type>26</type>
-      <matcher><id>org.eclipse.ui.ide.multiFilter</id>
-        <arguments>1.0-name-matches-true-false-bazel-*</arguments></matcher></filter>
+      <matcher><id>org.eclipse.core.resources.regexFilterMatcher</id>
+        <arguments>bazel-(?!ide-out$).*</arguments></matcher></filter>
   </filteredResources>
 </projectDescription>
 ```
@@ -175,20 +175,28 @@ Copy-ready (generate both at the workspace root; ask the user to gitignore them)
 <?xml version="1.0" encoding="UTF-8"?>
 <classpath>
   <classpathentry kind="src" path="java/com/acme/app"/>
-  <classpathentry kind="src" path="javatests/com/acme/app" output="bazel-ide-out/test">
+  <classpathentry kind="src" path="javatests/com/acme/app">
     <attributes><attribute name="test" value="true"/></attributes>
   </classpathentry>
   <classpathentry kind="lib" path="/ABS/output_base/external/maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/33.0.0-jre/guava-33.0.0-jre.jar"
                   sourcepath="/ABS/output_base/external/maven/v1/.../guava-33.0.0-jre-sources.jar"/>
   <classpathentry kind="lib" path="/ABS/execroot/myws/bazel-out/darwin_arm64-fastbuild/bin/proto/libfoo_proto-speed.jar"
                   sourcepath="/ABS/execroot/myws/bazel-out/darwin_arm64-fastbuild/bin/proto/foo_proto-speed-src.jar"/>
-  <classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-21"/>
+  <classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER"/>
   <classpathentry kind="output" path="bazel-ide-out"/>  <!-- host marks it Excluded (detect.rs:370) -->
 </classpath>
 ```
 Notes:
 - Source folders must be **package roots** (e.g. `java/` for `java/com/acme/...`), not package dirs. Eclipse also forbids nested overlapping src folders unless you add `excluding=` patterns.
-- The `filteredResources` type `26` = folders+files, exclude-all, inheritable.
+- The `filteredResources` type `26` = inheritable (16) + folders (8) + exclude-all (2).
+- **Corrected after runtime testing (jdtls 1.63):**
+  - The matcher must be `org.eclipse.core.resources.regexFilterMatcher`. jdtls ships no `org.eclipse.ui.ide`, so an `org.eclipse.ui.ide.multiFilter` filter does nothing and jdtls walks `bazel-<ws>/external`.
+  - The regex is matched in full against the name (`Matcher.matches()`), and it leaves the output folder alone.
+  - A third file is also needed, `.settings/org.eclipse.jdt.core.prefs`, with these keys:
+    - `org.eclipse.jdt.core.builder.resourceCopyExclusionFilter=*`. Without it, the Java builder copies `BUILD` and the other non-Java files of the source roots into `bazel-ide-out/`, which turns it into a Bazel package.
+    - `org.eclipse.jdt.core.compiler.{compliance,source,codegen.targetPlatform}=<level>` and `org.eclipse.jdt.core.compiler.release=enabled`.
+  - With the level in that file, the plain `JRE_CONTAINER` is used, i.e. the default runtime, which the IDE sets to the project JDK. A `JavaSE-N` container is bound to any installed JDK N instead.
+  - Writer: `crates/gd-model-writers` (`eclipse_project`, `eclipse_classpath`, `eclipse_jdt_core_prefs`).
 - [SERVER BEHAVIOUR] Instead of the `.project` filter, you can also set `java.project.resourceFilters`. Do this through `[languageServers.jdtls.settings.java.project] resourceFilters = ["node_modules","\\.git","bazel-.*"]` (route a, takes effect after reopen).
 
 Risks:
