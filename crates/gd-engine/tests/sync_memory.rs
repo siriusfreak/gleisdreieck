@@ -300,8 +300,24 @@ impl HostIo for Lean {
     }
 }
 
-/// Runs the sync and returns `(peak above baseline, live after the sync above baseline)`.
+/// The host walls with the in-IDE guards of DESIGN-v3 §7.1 lifted (WP24a-1): a 50 000-target sync is over the
+/// 40 000-target guard, and [`measure`] measures the memory of the pipeline itself.
+fn unguarded() -> gd_engine::Limits {
+    gd_engine::Limits {
+        max_index_targets: usize::MAX,
+        max_query_bytes: u64::MAX,
+        max_index_json_bytes: u64::MAX,
+        ..gd_engine::Limits::host()
+    }
+}
+
+/// Runs the sync without the in-IDE guards and returns `(peak above baseline, live after the sync above baseline)`.
 fn measure(n: usize) -> (usize, usize, Lean, gd_engine::Engine) {
+    measure_with(n, unguarded())
+}
+
+/// [`measure`] with the given limits.
+fn measure_with(n: usize, limits: gd_engine::Limits) -> (usize, usize, Lean, gd_engine::Engine) {
     let mut io = Lean {
         n,
         now: 1_765_000_000_000,
@@ -318,7 +334,7 @@ fn measure(n: usize) -> (usize, usize, Lean, gd_engine::Engine) {
     };
     let root = ws();
     let s = Settings::default();
-    let mut e = gd_engine::Engine::new();
+    let mut e = gd_engine::Engine::with_limits(limits);
     let base = CURRENT.load(Ordering::Relaxed);
     PEAK.store(base, Ordering::Relaxed);
     e.submit(&mut io, &root, &s, Request::Sync { build: false }).unwrap();
@@ -400,6 +416,35 @@ fn perf_sync_memory_50k() {
     // (D12). Measured 2026-12-06: 213.8 MiB (release; was 234.3 before the park step dropped the lookup maps first and
     // sized its buffer exactly), longest tick 199 ms (`GD_MEMORY_TRACE=1` prints every tick).
     assert!(peak <= 232 * MIB, "peak {:.1} MiB", mib(peak));
+}
+
+/// WP24a-1 (DESIGN-v3 §7.1): with the host limits the same 50 000-target sync stops at the 40 000-target guard
+/// during the quick-sync query (outcome `TooLarge`, nothing committed, the query killed), far below the unguarded
+/// peak.
+#[test]
+#[ignore = "50 000-target guard acceptance; run with scripts/perf.sh gd-engine"]
+fn perf_sync_memory_50k_guarded() {
+    let n = common::TARGETS;
+    let started = std::time::Instant::now();
+    let (peak, live, io, e) = measure_with(n, gd_engine::Limits::host());
+    let took = started.elapsed();
+    let p = e.project(&ws()).unwrap();
+    assert!(!e.busy(&ws()));
+    let t = p.too_large.expect("TooLarge");
+    assert_eq!((t.guard, t.limit), (gd_engine::Guard::Targets, 40_000));
+    assert!(matches!(p.status, gd_engine::SyncStatus::Failed(_)), "{:?}", p.status);
+    assert!(p.index.targets.is_empty(), "nothing merged");
+    let last = io.spawned.last().and_then(|a| a.iter().find(|x| !x.starts_with('-'))).cloned();
+    assert_eq!(last.as_deref(), Some("query"), "nothing after the query: {:?}", io.spawned);
+    println!(
+        "50 000-target sync with the host guards: TooLarge at {} targets after {took:?}, peak heap {:.1} MiB, \
+         retained {:.1} MiB",
+        t.seen,
+        mib(peak),
+        mib(live)
+    );
+    assert!(peak <= 64 * MIB, "peak {:.1} MiB", mib(peak));
+    assert!(took.as_secs() <= 30, "{took:?}");
 }
 
 /// The same pipeline on 2 000 targets (plain `cargo test`): it completes, and the peak scales below the 50 000-target

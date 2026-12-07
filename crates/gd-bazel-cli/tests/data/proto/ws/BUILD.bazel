@@ -1,0 +1,73 @@
+load(":defs.bzl", "kitchen", "kitchen_macro")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["data.txt"])
+
+config_setting(
+    name = "opt",
+    values = {"compilation_mode": "opt"},
+)
+
+kitchen(
+    name = "everything",
+    b = True,
+    i = -42,
+    il = [1, -2, 3],
+    l = "data.txt",
+    ld = {"data.txt": "v", "//sub:leaf": "w"},
+    ll = ["data.txt", "//sub:leaf"],
+    o = "everything.out",
+    ol = ["everything.1", "everything.2"],
+    s = "Grüße, \"quoted\" \\ back",
+    sd = {"k": "v", "ü": "ß"},
+    sl = ["a", "b", "a"],
+    sld = {"k": ["x", "y"]},
+    tags = ["manual", "no-ide"],
+    testonly = True,
+)
+
+kitchen(
+    name = "selects",
+    b = select({":opt": True, "//conditions:default": False}),
+    i = select({":opt": 1, "//conditions:default": 2}),
+    ll = select({":opt": ["data.txt"], "//conditions:default": ["//sub:leaf"]}) + ["//sub:other"],
+    s = select({":opt": "o", "//conditions:default": "d"}),
+    sl = ["base"] + select({":opt": ["o"], "//conditions:default": []}),
+)
+
+kitchen(name = "defaults")
+
+kitchen_macro(name = "mac", sl = ["from-macro"])
+
+genrule(
+    name = "gen",
+    srcs = ["data.txt"],
+    outs = ["gen.txt", "gen2.txt"],
+    cmd = "cp $(SRCS) $(location gen.txt) && cp $(SRCS) $(location gen2.txt)",
+    local = True,
+    stamp = 1,
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["*.txt"]) + [":gen"],
+    data = ["//sub:leaf"],
+)
+
+alias(
+    name = "alias",
+    actual = ":files",
+)
+
+test_suite(
+    name = "suite",
+    tags = ["small"],
+    tests = [],
+)
+
+package_group(
+    name = "friends",
+    includes = ["//sub:friends"],
+    packages = ["//sub/..."],
+)

@@ -1,0 +1,22 @@
+Starting local Bazel server (8.2.0) and connecting to it...
+ no actions running
+Loading: 0 packages loaded
+Loading: 10002 packages loaded
+        3.35 real         0.02 user         0.02 sys
+            16187392  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                3398  page reclaims
+                   5  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   9  messages sent
+                 204  messages received
+                   0  signals received
+                   6  voluntary context switches
+                 527  involuntary context switches
+           230162930  instructions retired
+           107755175  cycles elapsed
+             5096024  peak memory footprint

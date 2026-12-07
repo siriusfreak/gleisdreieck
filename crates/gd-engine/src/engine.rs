@@ -5,11 +5,15 @@
 //! Rules enforced here (normative for WP11):
 //! - Processes are spawned **only** inside [`Engine::tick`] for that root (bound to its window, §3.4); `submit` only
 //!   queues and asks for a tick.
-//! - At most one Bazel process per root, at most [`MAX_LIVE_HANDLES`] live handles in total (the host limit is 8,
-//!   counting exited but unreleased handles); every handle is released right after its exit is seen, or after `kill`.
-//! - Each tick spends ≤ ≈ 200 ms (`now_ms`), loops `poll` while full 1 MiB chunks come back (lossless drain) and
-//!   asks for the next tick after 250 ms while output or CPU work is pending, else 500 ms while a job runs.
-//! - BEP JSON is read every 2 s while the file grows and once after exit; files over 16 MiB are reported, not read.
+//! - At most one Bazel process per root, at most [`Limits::max_live_handles`] live handles in total (host: 4 of the
+//!   host's 8, counting exited but unreleased handles); every handle is released right after its exit is seen, or
+//!   after `kill`/`interrupt`.
+//! - Each tick spends ≤ ≈ [`Limits::slice_ms`] (200 ms, `now_ms`), loops `poll` while full 1 MiB chunks come back
+//!   (lossless drain) and asks for the next tick after 250 ms while output or CPU work is pending, else 500 ms while a
+//!   job runs.
+//! - BEP JSON is read every 2 s while the file grows and once after exit; files over [`Limits::bep_max_bytes`]
+//!   (host: 16 MiB) are reported, not read.
+//! - Host constants come from the engine's [`Limits`] (`Engine::with_limits`; default [`Limits::host`]).
 //! - Identical `(root, title)` notifications at most once per 60 s.
 //!
 //! Job state machines live in their owners' modules (WP11b `sync/**`, WP11c `build.rs` …) and implement
@@ -24,30 +28,27 @@ mod tests;
 
 use crate::persist::{self, JobMarker, Meta};
 use crate::{Effect, Exit, HostIo, IoError, JobId, Level, ProcId, ProjectState, Request, Settings, Spawn, SyncStatus};
-use crate::{Tick, UiAction};
+use crate::{Limits, Tick, UiAction};
 use gd_bazel_cli::{BUSY_LOCK_MARKERS, BazelStatus};
 use hooks::Hooks;
 use job::{Abort, BazelRun, BepRead, CHANNEL_BAZEL, Job, JobCx, JobEnd, ProjectUi, RunExit, Step};
 use std::collections::{BTreeMap, VecDeque};
 
-/// Time slice per tick (§3.2: ≤ ≈ 200 ms of CPU work per call).
-const SLICE_MS: u64 = 200;
 /// Safety bound when the clock does not advance within a tick (e.g. a stepped test clock): 64 MiB per stream.
 const MAX_POLLS_PER_TICK: u32 = 64;
 /// Safety bound on `Job::step` calls per tick.
 const MAX_STEPS_PER_TICK: u32 = 10_000;
 /// A chunk this large means "more is pending" (1 MiB per stream per poll; partial UTF-8 is held back by the host).
 const POLL_FULL: usize = (1 << 20) - 4;
-/// Engine-wide limit of live process handles (≤ 4 roots × 1 process; the host allows 8).
-pub(crate) const MAX_LIVE_HANDLES: usize = 4;
+/// Engine-wide limit of live process handles of [`Limits::host`] (≤ 4 roots × 1 process; the host allows 8).
+#[cfg(test)]
+pub(crate) const MAX_LIVE_HANDLES: usize = Limits::host().max_live_handles;
 /// Next tick while a process runs.
 pub(crate) const TICK_RUNNING_MS: u32 = 500;
 /// Next tick while output or CPU work is pending (the host minimum).
 pub(crate) const TICK_PENDING_MS: u32 = 250;
 /// BEP re-read interval while a process runs.
 const BEP_POLL_MS: u64 = 2_000;
-/// Host read limit (`fs.read-file` ≤ 16 MiB).
-const BEP_MAX_BYTES: u64 = 16 << 20;
 /// Identical notifications are suppressed for this long.
 const NOTIFY_INTERVAL_MS: u64 = 60_000;
 /// Bound of the partial-line buffer used to scan stderr.
@@ -55,8 +56,6 @@ const CARRY_MAX: usize = 64 << 10;
 /// Host argv limits (verify-process-fs §0).
 const MAX_ARGS: usize = 256;
 const MAX_ARG_BYTES: usize = 4096;
-/// Host cap of a lossless stream's `max_output_bytes` (§2.4.13 `Spawn::lossless`).
-const MAX_LOSSLESS_BYTES: u32 = 128 << 20;
 
 /// Workspace markers at the project root (§4.1).
 const WORKSPACE_MARKERS: &[&str] = &["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod"];
@@ -211,6 +210,7 @@ impl Project {
 struct Env<'a> {
     settings: &'a Settings,
     hooks: Hooks,
+    limits: Limits,
     data_dir: &'a mut Option<String>,
     live: &'a mut BTreeMap<ProcId, String>,
 }
@@ -227,6 +227,8 @@ macro_rules! cx {
             meta: $meta,
             job: $id,
             hooks: $env.hooks,
+            limits: $env.limits,
+            stop: None,
             ui: $ui,
             data_dir: &mut *$env.data_dir,
             out: $out,
@@ -247,6 +249,8 @@ pub struct Engine {
     notified: BTreeMap<String, u64>,
     /// Identity of the host session (see [`Engine::set_host_session`]).
     host_session: Option<String>,
+    /// Host constants and in-IDE guards ([`Limits::host`] by default).
+    limits: Limits,
 }
 
 impl Engine {
@@ -259,9 +263,20 @@ impl Engine {
         self.host_session = token.filter(|t| !t.is_empty()).map(str::to_string);
     }
 
-    /// An engine without projects (same as `Engine::default()`, which the plugin state uses).
+    /// An engine without projects (same as `Engine::default()`, which the plugin state uses), with
+    /// [`Limits::host`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An engine without projects and with the given limits ([`Limits::native`] in the daemon, §5.9).
+    pub fn with_limits(limits: Limits) -> Self {
+        Self { limits, ..Self::default() }
+    }
+
+    /// The limits of this engine.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
     }
 
     #[cfg(test)]
@@ -359,6 +374,7 @@ impl Engine {
         {
             if let Some(p) = self.projects.get(root)
                 && !p.busy()
+                && !p.state.is_large()
                 && s.sync_on_open == "ifNeeded"
                 && matches!(p.state.status, SyncStatus::Synced { partial: false, .. })
             {
@@ -388,9 +404,17 @@ impl Engine {
             return Vec::new();
         }
         let build = s.build_on_sync;
+        // In-IDE guards (§7.1): after a `TooLarge` sync nothing starts by itself; a large root gets no automatic
+        // full sync (the guarded quick sync of a first open still runs).
+        if p.state.too_large.is_some() {
+            return Vec::new();
+        }
+        let large = p.state.large_build_files.is_some();
         match &p.state.status {
+            SyncStatus::NeverSynced if large => vec![Request::QuickSync],
             SyncStatus::NeverSynced => vec![Request::QuickSync, Request::Sync { build }],
             SyncStatus::Synced { partial: false, .. } if s.sync_on_open != "always" => Vec::new(),
+            _ if large => Vec::new(),
             _ => vec![Request::Sync { build }],
         }
     }
@@ -402,8 +426,13 @@ impl Engine {
         let Some(mut p) = self.projects.remove(root) else { return Tick::default() };
         let mut out = Vec::new();
         let settings = p.settings.clone();
-        let mut env =
-            Env { settings: &settings, hooks: self.hooks, data_dir: &mut self.data_dir, live: &mut self.live };
+        let mut env = Env {
+            settings: &settings,
+            hooks: self.hooks,
+            limits: self.limits,
+            data_dir: &mut self.data_dir,
+            live: &mut self.live,
+        };
         abort_active(io, &mut p, &mut env, &mut out, Abort::Closed);
         for q in p.queue.drain(..) {
             out.push(Effect::JobFinished { root: root.to_string(), job: q.id, kind: q.job.kind(), ok: false });
@@ -505,7 +534,13 @@ impl Engine {
         let Some(p) = self.projects.get_mut(root) else { return Err(format!("no job {id} for this project")) };
         let mut out = Vec::new();
         if p.active.as_ref().is_some_and(|a| a.id == id) {
-            let mut env = Env { settings: s, hooks: self.hooks, data_dir: &mut self.data_dir, live: &mut self.live };
+            let mut env = Env {
+                settings: s,
+                hooks: self.hooks,
+                limits: self.limits,
+                data_dir: &mut self.data_dir,
+                live: &mut self.live,
+            };
             abort_active(io, p, &mut env, &mut out, Abort::Cancelled);
         } else if let Some(pos) = p.queue.iter().position(|q| q.id == id) {
             if let Some(q) = p.queue.remove(pos) {
@@ -534,7 +569,13 @@ impl Engine {
         }
         let Some(p) = self.projects.get_mut(root) else { return Tick::default() };
         p.settings.clone_from(s);
-        let mut env = Env { settings: s, hooks: self.hooks, data_dir: &mut self.data_dir, live: &mut self.live };
+        let mut env = Env {
+            settings: s,
+            hooks: self.hooks,
+            limits: self.limits,
+            data_dir: &mut self.data_dir,
+            live: &mut self.live,
+        };
         let next = run_tick(io, p, &mut env, &mut out);
         // WP11c: deferred out-of-date marks, the "Build OK" revert, run-configuration refresh.
         let next = crate::changes::after_tick(&mut p.change_cx(io, s), next, &mut out);
@@ -568,6 +609,37 @@ impl Engine {
     /// A Bazel job is queued or running.
     pub fn busy(&self, root: &str) -> bool {
         self.projects.get(root).is_some_and(Project::busy)
+    }
+
+    /// The plugin's BUILD file glob of `root` returned `count` files (a result of exactly [`crate::FIND_CAP`] means
+    /// "at least"). At [`Limits::large_build_files`] or more the root is *large* (§7.1): status tooltip, no automatic
+    /// full sync; below, the mark is cleared. The mark is persisted in the meta (so the next open knows it before the
+    /// glob ran). Returns the updated resting status when it changed and the root is idle.
+    pub fn note_build_files(&mut self, io: &mut dyn HostIo, root: &str, count: u32) -> Tick {
+        let large = self.limits.is_large(count).then_some(count);
+        let hooks = self.hooks;
+        let p = self.projects.entry(root.to_string()).or_insert_with(|| Project::new(root));
+        if p.preload == Preload::Meta {
+            preload_project(io, p, hooks, 0);
+        }
+        if p.state.large_build_files.is_some() == large.is_some() {
+            p.state.large_build_files = p.state.large_build_files.and(large);
+            return Tick::default();
+        }
+        p.state.large_build_files = large;
+        p.meta.large_build_files = large;
+        let mut out = Vec::new();
+        if let Err(e) = p.meta.save(io) {
+            out.push(Effect::Output {
+                channel: CHANNEL_BAZEL,
+                text: format!("[gleisdreieck] cannot save meta: {e}\n"),
+            });
+        }
+        if p.opened && !p.busy() {
+            let (text, tooltip) = resting_status(&p.state, io.now_ms());
+            job::push_status(&mut p.ui, &mut out, root, &text, &tooltip);
+        }
+        self.finish(io, root, out)
     }
 
     /// The sync session of a root (WP11b): e.g. whether a full sync is between S3 and S9 (WP11c, §4.2.5).
@@ -669,6 +741,8 @@ fn preload_project(io: &mut dyn HostIo, p: &mut Project, hooks: Hooks, budget_ms
                 if let Some(meta) = Meta::load(io, &p.root) {
                     p.meta = meta;
                 }
+                p.state.too_large = p.meta.too_large;
+                p.state.large_build_files = p.meta.large_build_files;
                 if p.meta.claims_snapshot() && p.meta.shards_present(io) {
                     p.preload = Preload::Index(0);
                     p.preload_index = Some(gd_index::TargetIndex::default());
@@ -747,6 +821,24 @@ pub(crate) fn resting_status(state: &ProjectState, now: u64) -> (String, String)
         SyncStatus::OutOfDate => "Bazel files changed since the last sync".to_string(),
         SyncStatus::Failed(msg) => msg.clone(),
     };
+    // In-IDE guards (§7.1): the `TooLarge` status replaces the resting one; a large root says so in the tooltip.
+    if let Some(t) = &state.too_large
+        && state.status != SyncStatus::Syncing
+    {
+        let mut tip = t.reason();
+        if !matches!(state.status, SyncStatus::Failed(_)) {
+            tip = format!("{tip} {tooltip}.");
+        }
+        return (crate::TooLarge::STATUS.to_string(), tip);
+    }
+    if let Some(n) = state.large_build_files {
+        let tip = format!(
+            "{tooltip}\nLarge repository ({}+ BUILD files): no automatic full sync in in-IDE mode; install \
+             gleisdreieck-daemon to index all targets",
+            group_thousands(u64::from(n))
+        );
+        return (state.status.status_text().to_string(), tip);
+    }
     (state.status.status_text().to_string(), tooltip)
 }
 
@@ -832,7 +924,7 @@ fn run_tick(io: &mut dyn HostIo, p: &mut Project, env: &mut Env<'_>, out: &mut V
             start_job(io, p, out, q);
             continue;
         }
-        if io.now_ms().saturating_sub(start) >= SLICE_MS {
+        if io.now_ms().saturating_sub(start) >= env.limits.slice_ms {
             return Some(TICK_PENDING_MS);
         }
         let next = {
@@ -847,10 +939,13 @@ fn run_tick(io: &mut dyn HostIo, p: &mut Project, env: &mut Env<'_>, out: &mut V
                     poll_once(&mut cx, a, env.live)
                 }
             } else if let Some((run, retried)) = a.waiting.take() {
-                if env.live.len() >= MAX_LIVE_HANDLES {
+                if env.live.len() >= env.limits.max_live_handles {
                     a.waiting = Some((run, retried));
-                    let tip = "The plugin runs at most 4 Bazel processes at a time; this job starts when one ends";
-                    job::push_status(ui, out, root, "Bazel: waiting for a free process slot", tip);
+                    let tip = format!(
+                        "The plugin runs at most {} Bazel processes at a time; this job starts when one ends",
+                        env.limits.max_live_handles
+                    );
+                    job::push_status(ui, out, root, "Bazel: waiting for a free process slot", &tip);
                     Next::Return(Some(TICK_RUNNING_MS))
                 } else {
                     match spawn_run(io, a, root, state, ui, env, out, run, retried) {
@@ -933,7 +1028,7 @@ fn spawn_run(
         bep_abs = Some(persist::data_path(&dir, name));
         state.last_bep_dir = dir;
     }
-    let lossless = run.lossless.map(|n| n.min(MAX_LOSSLESS_BYTES));
+    let lossless = run.lossless.map(|n| n.min(env.limits.max_lossless_bytes));
     let spawn = Spawn { program: program.to_string(), args: run.args.clone(), env: run.env.clone(), lossless };
     let id = io.spawn(root, &spawn)?;
     env.live.insert(id, root.to_string());
@@ -1032,6 +1127,9 @@ fn poll_once(cx: &mut JobCx<'_>, a: &mut Active, live: &mut BTreeMap<ProcId, Str
     if !chunk.stdout.is_empty() || !chunk.stderr.is_empty() {
         job.on_output(cx, &chunk.stdout, &chunk.stderr);
     }
+    if let Some(why) = cx.stop.take() {
+        return stop_run(cx, job.as_mut(), proc_slot, live, &why);
+    }
     let Some(exit) = chunk.exit else {
         read_bep(cx, job.as_mut(), proc, false);
         return if full { Next::Continue } else { Next::Return(Some(TICK_RUNNING_MS)) };
@@ -1063,6 +1161,30 @@ fn poll_once(cx: &mut JobCx<'_>, a: &mut Active, live: &mut BTreeMap<ProcId, Str
     Next::Continue
 }
 
+/// The job asked to stop its process ([`JobCx::stop_run`], e.g. an in-IDE guard): kill and release it without reading
+/// more output or the BEP, then report the run as killed to [`Job::on_exit`] (no exit-39 retry).
+fn stop_run(
+    cx: &mut JobCx<'_>,
+    job: &mut dyn Job,
+    proc_slot: &mut Option<LiveProc>,
+    live: &mut BTreeMap<ProcId, String>,
+    why: &str,
+) -> Next {
+    let Some(done) = proc_slot.take() else { return Next::Continue };
+    let _ = cx.io.kill(done.id);
+    cx.io.release(done.id);
+    live.remove(&done.id);
+    let elapsed_ms = cx.now().saturating_sub(done.started_ms);
+    let line = format!("[gleisdreieck] stopped ({why}) after {}\n", fmt_duration(elapsed_ms));
+    cx.output(done.run.channel, &line);
+    if done.run.channel != CHANNEL_BAZEL {
+        cx.output(CHANNEL_BAZEL, &line);
+    }
+    let status = (cx.hooks.status_of)(None, done.run.cmd);
+    job.on_exit(cx, &RunExit { exit: Exit::Killed, status, elapsed_ms, waited_for_lock: done.lock_seen });
+    Next::Continue
+}
+
 /// BEP polling: every 2 s while the file grows; once after exit (`last`).
 fn read_bep(cx: &mut JobCx<'_>, job: &mut dyn Job, proc: &mut LiveProc, last: bool) {
     let Some(name) = proc.run.bep.clone() else { return };
@@ -1078,7 +1200,7 @@ fn read_bep(cx: &mut JobCx<'_>, job: &mut dyn Job, proc: &mut LiveProc, last: bo
     }
     let size = proc.bep_abs.as_deref().map(|abs| cx.io.stat_external(abs));
     match size {
-        Some(Ok(Some(n))) if n > BEP_MAX_BYTES => {
+        Some(Ok(Some(n))) if n > cx.limits.bep_max_bytes => {
             proc.bep_dead = true;
             job.on_bep(cx, BepRead::TooLarge { size: n });
             return;
@@ -1106,7 +1228,9 @@ fn read_bep(cx: &mut JobCx<'_>, job: &mut dyn Job, proc: &mut LiveProc, last: bo
 fn abort_active(io: &mut dyn HostIo, p: &mut Project, env: &mut Env<'_>, out: &mut Vec<Effect>, why: Abort) {
     let Some(mut a) = p.active.take() else { return };
     if let Some(proc) = a.proc.take() {
-        let _ = io.kill(proc.id);
+        // A user cancel asks Bazel to stop (natively SIGINT, so the server cancels the command); closing a project
+        // or a failed poll kills the client.
+        let _ = if why == Abort::Cancelled { io.interrupt(proc.id) } else { io.kill(proc.id) };
         io.release(proc.id);
         env.live.remove(&proc.id);
         let what = match &why {
@@ -1191,6 +1315,13 @@ fn finish_active(io: &mut dyn HostIo, p: &mut Project, out: &mut Vec<Effect>, en
     }
     p.state.active_job = None;
     let root = p.root.clone();
+    let mut dropped: Vec<Queued> = Vec::new();
+    if std::mem::take(&mut p.ui.drop_queued_syncs) {
+        let is_sync = |q: &Queued| matches!(q.job.kind(), crate::JobKind::QuickSync | crate::JobKind::Sync);
+        let kept: Vec<Queued>;
+        (dropped, kept) = p.queue.drain(..).partition(is_sync);
+        p.queue = kept.into();
+    }
     match end.status {
         Some((text, tooltip)) => job::push_status(&mut p.ui, out, &root, &text, &tooltip),
         None if p.queue.is_empty() => {
@@ -1199,5 +1330,8 @@ fn finish_active(io: &mut dyn HostIo, p: &mut Project, out: &mut Vec<Effect>, en
         }
         None => {}
     }
-    out.push(Effect::JobFinished { root, job: a.id, kind: a.job.kind(), ok: end.ok });
+    out.push(Effect::JobFinished { root: root.clone(), job: a.id, kind: a.job.kind(), ok: end.ok });
+    for q in dropped {
+        out.push(Effect::JobFinished { root: root.clone(), job: q.id, kind: q.job.kind(), ok: false });
+    }
 }

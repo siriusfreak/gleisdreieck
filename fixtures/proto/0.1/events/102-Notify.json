@@ -1,0 +1,18 @@
+{
+  "ev": {
+    "actions": [
+      {
+        "arg": "/src/mono/app",
+        "command": "sync",
+        "label": "Resume"
+      }
+    ],
+    "body": "The last Bazel sync was interrupted",
+    "key": "interrupted",
+    "level": "warning",
+    "t": "Notify",
+    "title": "Bazel"
+  },
+  "root": "/src/mono/app",
+  "seq": 102
+}

@@ -1,0 +1,13 @@
+{
+  "ev": {
+    "busy": false,
+    "phase": {
+      "t": "Ready"
+    },
+    "t": "Status",
+    "text": "Bazel: ready",
+    "tooltip": "1 000 000 targets"
+  },
+  "root": null,
+  "seq": 101
+}

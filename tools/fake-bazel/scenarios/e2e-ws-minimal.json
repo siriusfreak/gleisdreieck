@@ -1,0 +1,86 @@
+{
+  "description": "v2.1 gd-cli e2e (scripts/e2e.sh) of fixtures/ws-minimal against fake-bazel: the engine's own recorded session (stage 2, Bazel 8.2.0) for quick + full sync, the recorded build of the broken targets (stage 1) for the `build` scenario, a U-6 genrule that runs 20 s and keeps the lock 2 s after its client is killed, stage-1 recordings of 7.5.0 and 9.3.3 for U-19. Action stderr files of the failed build are derived from the recorded console (`replay.derive_action_stderr`). Run by tools/fake-bazel/e2e.sh.",
+  "serves": [
+    "WP27b acceptance: the v2.1 gd-cli e2e scenarios pass against fake-bazel where they do not need real compilation"
+  ],
+  "time_scale": 0.1,
+  "replay": {
+    "dirs": [
+      "../../../fixtures/recorded/bazel-8.2.0/ws-minimal/stage2/transcripts"
+    ],
+    "transcripts": [
+      {
+        "from": "../../../fixtures/recorded/bazel-8.2.0/ws-minimal/transcripts/11-build.json",
+        "argv_prefix": [
+          "build",
+          "--tool_tag=",
+          "--keep_going",
+          "--curses=no",
+          "--color=no",
+          "--noprogress_in_terminal_title",
+          "--build_event_json_file=",
+          "--build_event_json_file_upload_mode=wait_for_upload_complete",
+          "--target_pattern_file="
+        ],
+        "patterns": [
+          "//broken:fails",
+          "//broken:depends_on_failure"
+        ]
+      }
+    ],
+    "select": "best-match",
+    "by_version": {
+      "7.5.0": {
+        "dirs": [
+          "../../../fixtures/recorded/bazel-7.5.0/ws-minimal/transcripts"
+        ]
+      },
+      "9.3.3": {
+        "dirs": [
+          "../../../fixtures/recorded/bazel-9.3.3/ws-minimal/transcripts"
+        ]
+      }
+    },
+    "derive_action_stderr": true
+  },
+  "rules": [
+    {
+      "name": "u6-sleepy-genrule",
+      "when": {
+        "command": [
+          "build"
+        ],
+        "patterns_contain": [
+          "//slow:sleepy"
+        ]
+      },
+      "then": {
+        "hold_ms": 200000,
+        "linger_after_kill_ms": 20000
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "workspace": "fixture:ws-minimal",
+      "name": "replayed info",
+      "argv": [
+        "info",
+        "release",
+        "execution_root",
+        "output_base",
+        "workspace",
+        "bazel-bin",
+        "bazel-testlogs",
+        "output_path",
+        "starlark-semantics"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "release 8.2.0"
+        ]
+      }
+    }
+  ]
+}

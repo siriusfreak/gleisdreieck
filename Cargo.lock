@@ -15,10 +15,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "daemon-e2e"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "gd-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "fake-bazel"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "foldhash"
@@ -72,6 +91,7 @@ name = "gd-cli"
 version = "0.1.0"
 dependencies = [
  "gd-engine",
+ "gd-hostio-std",
  "serde",
  "serde_json",
 ]
@@ -80,6 +100,29 @@ dependencies = [
 name = "gd-core"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-daemon"
+version = "0.1.0"
+dependencies = [
+ "gd-bazel-cli",
+ "gd-bazelrc",
+ "gd-bep",
+ "gd-core",
+ "gd-engine",
+ "gd-hostio-std",
+ "gd-index",
+ "gd-label",
+ "gd-model-writers",
+ "gd-projectview",
+ "gd-proto",
+ "gd-runtest",
+ "gd-store",
+ "gd-sync",
+ "libc",
  "serde",
  "serde_json",
 ]
@@ -99,6 +142,15 @@ dependencies = [
  "gd-runtest",
  "gd-sync",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-hostio-std"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "gd-engine",
  "serde_json",
 ]
 
@@ -124,6 +176,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-launcher"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "gd-model-writers"
 version = "0.1.0"
 dependencies = [
@@ -143,6 +202,18 @@ dependencies = [
  "gd-core",
  "gd-label",
  "regex-lite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-proto"
+version = "0.1.0"
+dependencies = [
+ "gd-bep",
+ "gd-core",
+ "gd-index",
+ "gd-runtest",
  "serde",
  "serde_json",
 ]
@@ -180,10 +251,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-store"
+version = "0.1.0"
+dependencies = [
+ "gd-bazel-cli",
+ "gd-core",
+ "gd-index",
+ "gd-label",
+ "gd-sync",
+ "memchr",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gd-sync"
 version = "0.1.0"
 dependencies = [
  "gd-bazel-cli",
+ "gd-bazelrc",
  "gd-bep",
  "gd-core",
  "gd-index",
@@ -208,6 +294,7 @@ dependencies = [
  "gd-label",
  "gd-model-writers",
  "gd-projectview",
+ "gd-proto",
  "gd-runtest",
  "gd-starlark-sema",
  "gd-starlark-syntax",
@@ -262,6 +349,12 @@ name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+
+[[package]]
+name = "libc"
+version = "0.2.191"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "log"

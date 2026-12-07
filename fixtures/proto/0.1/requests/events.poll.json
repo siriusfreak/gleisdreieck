@@ -1,0 +1,10 @@
+{
+  "d": 0,
+  "m": "events.poll",
+  "p": {
+    "after": 118,
+    "max_bytes": 262144,
+    "wait_ms": 0
+  },
+  "x": 0
+}

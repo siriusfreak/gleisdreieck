@@ -1,0 +1,13 @@
+{
+  "ev": {
+    "job": 9,
+    "kind": "build",
+    "ok": true,
+    "outcome": {
+      "t": "Complete"
+    },
+    "t": "JobFinished"
+  },
+  "root": null,
+  "seq": 112
+}

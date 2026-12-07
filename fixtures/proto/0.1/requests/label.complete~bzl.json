@@ -1,0 +1,14 @@
+{
+  "d": 5,
+  "m": "label.complete",
+  "p": {
+    "from_pkg": "app",
+    "kinds": {
+      "t": "Executable"
+    },
+    "limit": 10,
+    "mode": "bzl",
+    "prefix": "//tools:"
+  },
+  "x": 0
+}

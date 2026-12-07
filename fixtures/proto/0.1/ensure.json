@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "ensure",
+    "--project",
+    "/src/mono/app",
+    "--proto",
+    "0",
+    "--client",
+    "openidea/0.3.0",
+    "--deadline-ms",
+    "3000",
+    "--json"
+  ],
+  "lines": [
+    "{\"ok\":true,\"socket\":\"/Users/u/.cache/gleisdreieck/run/1a2b3c4d5e6f.sock\",\"alias\":\"/Users/u/.cache/gleisdreieck/run/9f8e7d6c5b4a.sock\",\"workspace\":\"/src/mono\",\"pid\":4242,\"version\":\"3.0.0\",\"proto\":{\"major\":1,\"minor\":0},\"started\":true,\"upgrade_pending\":false}",
+    "{\"ok\":false,\"code\":\"starting\",\"message\":\"starting\",\"retry_ms\":250}",
+    "{\"ok\":false,\"code\":\"other_host\",\"message\":\"other host\",\"host\":\"host-b\"}",
+    "{\"ok\":false,\"pid\":77,\"code\":\"already_running\",\"message\":\"already running\",\"state_dir\":\"/x/state\"}",
+    "{\"ok\":false,\"code\":\"path_too_long\",\"message\":\"HOME too long\",\"limit\":54}"
+  ]
+}

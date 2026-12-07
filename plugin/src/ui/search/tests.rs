@@ -37,3 +37,55 @@ fn other_categories_and_unsynced_projects() {
     let mut empty = crate::state::Gleisdreieck::default();
     assert_eq!(search(&mut empty, CATEGORY, "x", 10, &host.invocation()).unwrap(), SearchPage::default());
 }
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, daemon_plugin, mirror_peer, peer, sample_index};
+    use gd_proto::methods::{self as m, Method};
+    use gd_proto::testkit::Script;
+
+    #[test]
+    fn one_target_search_per_call_with_the_fallback_items() {
+        let host = MockHost::install().with_capabilities(ALL_CAPS);
+        let mut local = plugin(ALL_CAPS);
+        let want = search(&mut local, CATEGORY, "test", 2, &host.invocation()).unwrap();
+        drop(host);
+        let mut d = daemon_plugin(mirror_peer(sample_index()), 10);
+        let ctx = d.host.invocation();
+        let got = search(&mut d.p, CATEGORY, "test", 2, &ctx).unwrap();
+        assert_eq!(got, want);
+        assert!(got.has_more);
+        assert_eq!(d.sent(m::TargetSearch::NAME), 1);
+        let req = d.peer.requests().into_iter().find(|r| r.method == m::TargetSearch::NAME).unwrap();
+        assert_eq!(req.params::<m::TargetSearch>().unwrap().page.limit, 2);
+        let page = search(&mut d.p, CATEGORY, "footest", 50, &ctx).unwrap();
+        let SearchTarget::Location(l) = &page.items[0].target else { panic!() };
+        assert_eq!((l.path.as_str(), l.range.start.line), ("/project/java/com/x/BUILD.bazel", 4));
+        assert_eq!(d.sent(m::TargetSearch::NAME), 2);
+        assert!(DaemonPlugin::waited_us("search") <= 300_000);
+    }
+
+    #[test]
+    fn a_slow_search_is_given_up_at_300_ms_and_cancelled_by_the_next() {
+        let peer = peer();
+        peer.on(m::TargetSearch::NAME, |_| Script::Silence);
+        let mut d = daemon_plugin(peer, 10);
+        let ctx = d.host.invocation();
+        assert_eq!(search(&mut d.p, CATEGORY, "a", 50, &ctx).unwrap(), SearchPage::default());
+        let first = DaemonPlugin::waited_us("search");
+        assert!((290_000..=300_000).contains(&first), "{first}");
+        search(&mut d.p, CATEGORY, "ab", 50, &ctx).unwrap();
+        let ids: Vec<u64> =
+            d.peer.requests().into_iter().filter(|r| r.method == m::TargetSearch::NAME).map(|r| r.id).collect();
+        let cancels: Vec<m::CancelParams> = d
+            .peer
+            .requests()
+            .into_iter()
+            .filter(|r| r.method == m::Cancel::NAME)
+            .map(|r| r.params::<m::Cancel>().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(cancels, [m::CancelParams { ids: vec![ids[0]] }]);
+        assert!(DaemonPlugin::waited_us("search") <= 300_000);
+    }
+}

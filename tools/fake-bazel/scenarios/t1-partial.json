@@ -1,0 +1,58 @@
+{
+  "description": "exit 3 with --keep_going: packages that fail to load (the generator's broken.txt plus `broken_packages`) are reported with Bazel 8.2.0's `ERROR: <ws>/<pkg>/BUILD.bazel:<l>:<c>: …` / `package contains errors` lines and `no such package` lines; the other packages' records are complete. Without --keep_going the same query exits 7 with no output.",
+  "serves": [
+    "WP23: exit 3 → PKG_FAILED for the named packages, previous records kept, no halving (S-14)"
+  ],
+  "broken_packages": [
+    "p1/sub"
+  ],
+  "selftest": [
+    {
+      "name": "partial shard",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all //broken/b0:all //gone/pkg:all))",
+      "expect": {
+        "exit": 3,
+        "stdout_lines": [
+          5,
+          5
+        ],
+        "stderr": [
+          "/broken/b0/BUILD.bazel:5:12: name 'UNDEFINED_SOURCES' is not defined",
+          "package contains errors: p1/sub",
+          "no such package 'gone/pkg'",
+          "WARNING: --keep_going specified"
+        ]
+      }
+    },
+    {
+      "name": "no keep_going",
+      "argv": [
+        "query",
+        "set(//p0/sub:all //gone/pkg:all)",
+        "--output=label"
+      ],
+      "expect": {
+        "exit": 7,
+        "stdout_lines": [
+          0,
+          0
+        ],
+        "stderr": [
+          "no such package 'gone/pkg'"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+load("//:defs.bzl", "kitchen")
+
+package(default_visibility = ["//visibility:public"])
+
+kitchen(name = "leaf")
+
+kitchen(
+    name = "other",
+    ll = [":leaf", "//:everything.out"],
+)
+
+package_group(
+    name = "friends",
+    packages = ["//..."],
+)
+
+environment(name = "env_a")
+
+environment(name = "env_b")
+
+environment_group(
+    name = "envs",
+    defaults = [":env_a"],
+    environments = [
+        ":env_a",
+        ":env_b",
+    ],
+)

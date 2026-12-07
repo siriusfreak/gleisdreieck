@@ -1,0 +1,9 @@
+{
+  "d": 500,
+  "m": "index.repo",
+  "p": {
+    "repo": "@rules_java",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

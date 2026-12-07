@@ -7,6 +7,7 @@
 pub mod buildindex;
 pub mod commands;
 pub mod convert;
+pub mod daemon;
 pub mod doccache;
 pub mod editor;
 pub mod effects;
@@ -71,7 +72,8 @@ mod tests {
         let schema: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(format!("{dir}/settings.schema.json")).unwrap()).unwrap();
         let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
-        assert_eq!(keys.len(), 13);
+        // 13 v2.1 keys + 8 v3 daemon keys (docs/DESIGN-v3-daemon.md §9.3; WP25 settings delta).
+        assert_eq!(keys.len(), 21);
         let s = gd_engine::Settings::default();
         assert_eq!(schema["properties"]["javaDebugPort"]["default"], s.java_debug_port);
         assert_eq!(schema["properties"]["maxRunConfigurations"]["default"], s.max_run_configs as u64);

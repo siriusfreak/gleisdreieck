@@ -1,0 +1,14 @@
+{
+  "d": 120,
+  "m": "label.complete_ui",
+  "p": {
+    "from_pkg": "",
+    "kinds": {
+      "t": "Any"
+    },
+    "limit": 100,
+    "mode": "packages",
+    "prefix": "ap"
+  },
+  "x": 0
+}

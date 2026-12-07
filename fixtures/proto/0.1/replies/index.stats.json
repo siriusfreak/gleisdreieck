@@ -1,0 +1,22 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "analysed_targets": 20000,
+    "aspect_gen": 7,
+    "built_at_ms": 1765000000000,
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "disk_budget_bytes": 1200000000,
+    "disk_bytes": 380000000,
+    "external_repos": 50,
+    "failed_packages": 1,
+    "files": 4000000,
+    "gen": 42,
+    "hint_packages": 12,
+    "packages": 50000,
+    "stale_packages": 3,
+    "t1_complete": true,
+    "targets": 1000000
+  }
+}

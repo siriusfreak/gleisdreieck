@@ -73,6 +73,10 @@ pub fn core(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>)
         "show-log" => return host::output_reveal(CHANNEL_BAZEL).map(|()| None),
         _ => {}
     }
+    // v3 (WP25 hook, docs/DESIGN-v3-daemon.md §9.4): daemon commands, and `sync-cancel` of a daemon-mode root.
+    if crate::daemon::commands::handles(p, crate::effects::window_root(ctx).as_deref(), id) {
+        return crate::daemon::commands::run(p, id, ctx, arg);
+    }
     let root = bazel_root(p, ctx)?;
     match id {
         "sync" => submit(p, ctx, &root, Request::Sync { build: false }).map(|_| None),

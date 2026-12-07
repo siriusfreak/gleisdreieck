@@ -1,0 +1,10 @@
+{
+  "ag": 7,
+  "e": 118,
+  "err": {
+    "code": "untrusted",
+    "msg": "sample untrusted",
+    "retry_ms": null
+  },
+  "g": 42
+}

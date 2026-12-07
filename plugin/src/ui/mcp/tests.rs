@@ -143,3 +143,141 @@ fn query_refuses_a_root_known_to_be_in_restricted_mode() {
     let e = call(&mut p, "bazel_query", r#"{"expression":"//..."}"#, &host.invocation()).unwrap_err();
     assert!(e != Error::Denied(UNTRUSTED.into()), "trust is probed again once the root is forgotten");
 }
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, daemon_plugin, mirror_peer, peer, sample_index};
+    use gd_proto::methods::{self as m, Method};
+    use gd_proto::testkit::Script;
+
+    const CALLS: &[(&str, &str)] = &[
+        ("bazel_targets", r#"{"query": "test"}"#),
+        ("bazel_targets", r#"{"query": "", "package": "//java", "kind": "test"}"#),
+        ("bazel_targets", r#"{"kind": "binary", "limit": 2}"#),
+        ("bazel_targets", r#"{"package": "java/com/x/..."}"#),
+        ("bazel_target_info", r#"{"label": "//java/com/x:FooTest"}"#),
+        ("bazel_target_info", r#"{"label": "@@//java/com/x:app"}"#),
+        ("bazel_owners", r#"{"path": "java/com/x/Lib.java"}"#),
+        ("bazel_owners", r#"{"path": "/project/py/test_mod.py"}"#),
+        ("bazel_rdeps", r#"{"label": "//java/com/x:lib"}"#),
+    ];
+
+    #[test]
+    fn tools_return_the_same_json_in_both_modes() {
+        let host = MockHost::install().with_capabilities(ALL_CAPS);
+        let mut local = plugin(ALL_CAPS);
+        let want: Vec<String> =
+            CALLS.iter().map(|(t, a)| call(&mut local, t, a, &host.invocation()).unwrap()).collect();
+        drop(host);
+        let mut d = daemon_plugin(mirror_peer(sample_index()), 10);
+        let ctx = d.host.invocation();
+        for ((tool, args), want) in CALLS.iter().zip(want) {
+            let got = call(&mut d.p, tool, args, &ctx).unwrap();
+            assert_eq!(json_of(&got), json_of(&want), "{tool} {args}");
+        }
+        assert!(DaemonPlugin::waited_us("mcp") <= 1_000_000);
+        // Unknown labels: the v2.1 error.
+        assert!(matches!(
+            call(&mut d.p, "bazel_target_info", r#"{"label": "//no:pe"}"#, &ctx),
+            Err(Error::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn rdeps_follow_reverse_edges_to_the_requested_depth() {
+        let host = MockHost::install().with_capabilities(ALL_CAPS);
+        let mut local = plugin(ALL_CAPS);
+        let v = json_of(
+            &call(&mut local, "bazel_rdeps", r#"{"label": "//java/com/x:lib", "depth": 3}"#, &host.invocation())
+                .unwrap(),
+        );
+        let labels: Vec<&str> = v.as_array().unwrap().iter().map(|e| e["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["//java/com/x:FooTest", "//java/com/x:app"]);
+        assert_eq!(v[0]["depth"], 1);
+        assert_eq!(v[0]["via"], "//java/com/x:lib");
+        assert!(call(&mut local, "bazel_rdeps", "{}", &host.invocation()).is_err());
+        drop(host);
+        // Daemon mode: `graph.edges{Rdeps}` with the depth and limit passed through; either row orientation works.
+        let peer = peer();
+        peer.on_typed::<m::GraphEdges>(|p| {
+            assert_eq!((p.dir, p.depth), (gd_proto::GraphDir::Rdeps, 2));
+            let row = |from: &str, to: &str, depth| gd_proto::EdgeRowWire {
+                from: from.into(),
+                to: to.into(),
+                depth,
+                kind: gd_proto::EdgeKindWire::Runtime,
+            };
+            Ok(gd_proto::Page {
+                items: vec![row("//a:b", "//x:y", 1), row("//a:c", "//a:b", 2), row("//q:q", "//r:r", 2)],
+                ..Default::default()
+            })
+        });
+        let mut d = daemon_plugin(peer, 10);
+        let ctx = d.host.invocation();
+        let v = json_of(&call(&mut d.p, "bazel_rdeps", r#"{"label": "//x:y", "depth": 2}"#, &ctx).unwrap());
+        assert_eq!(
+            v,
+            serde_json::json!([
+                {"label": "//a:b", "depth": 1, "kind": "runtime_deps", "via": "//x:y"},
+                {"label": "//a:c", "depth": 2, "kind": "runtime_deps", "via": "//a:b"},
+            ])
+        );
+    }
+
+    #[test]
+    fn bazel_query_is_run_by_the_daemon_within_three_seconds() {
+        let peer = peer();
+        peer.on_typed::<m::BazelQuery>(|p| {
+            let exit = if p.expression == "busy" {
+                9
+            } else if p.expression == "partial" {
+                3
+            } else {
+                0
+            };
+            Ok(gd_proto::QueryResult { lines: vec!["java_library rule //a:b".into()], truncated: false, exit })
+        });
+        let mut d = daemon_plugin(peer, 10);
+        let ctx = d.host.invocation();
+        let out = call(&mut d.p, "bazel_query", r#"{"expression": "deps(//a:b)"}"#, &ctx).unwrap();
+        assert_eq!(out, "java_library rule //a:b\n");
+        let req = d.peer.requests().into_iter().find(|r| r.method == m::BazelQuery::NAME).unwrap();
+        let params = req.params::<m::BazelQuery>().unwrap();
+        assert_eq!(params.output, gd_proto::QueryOutput::LabelKind);
+        assert!(params.timeout_ms <= 2800);
+        assert_eq!(call(&mut d.p, "bazel_query", r#"{"expression": "busy"}"#, &ctx), Err(Error::Failed(BUSY.into())));
+        let out = call(&mut d.p, "bazel_query", r#"{"expression": "partial"}"#, &ctx).unwrap();
+        assert!(out.contains("(query finished with errors)"));
+        // No local process is ever started for daemon-mode roots.
+        assert!(d.host.process_runs().is_empty());
+        // A daemon that does not answer: the v2.1 timeout text after ≤ 3 s of IPC wait, and the request is cancelled.
+        let peer = super::super::super::super::run::launch::remote::testkit::peer();
+        peer.on(m::BazelQuery::NAME, |_| Script::Silence);
+        peer.on(m::Cancel::NAME, |_| Script::Silence);
+        let mut d = daemon_plugin(peer, 10);
+        let ctx = d.host.invocation();
+        assert_eq!(call(&mut d.p, "bazel_query", r#"{"expression": "x"}"#, &ctx), Err(Error::Failed(TIMEOUT.into())));
+        let waited = DaemonPlugin::waited_us("mcp");
+        assert!((2_900_000..=3_000_000).contains(&waited), "{waited}");
+        assert_eq!(d.sent(m::Cancel::NAME), 1);
+        // Busy daemon error.
+        let peer = super::super::super::super::run::launch::remote::testkit::peer();
+        peer.on(m::BazelQuery::NAME, |_| Script::error(gd_proto::ErrorCode::Busy, "lock held"));
+        let mut d = daemon_plugin(peer, 10);
+        let ctx = d.host.invocation();
+        assert_eq!(call(&mut d.p, "bazel_query", r#"{"expression": "x"}"#, &ctx), Err(Error::Failed(BUSY.into())));
+    }
+
+    #[test]
+    fn a_silent_daemon_answers_tools_within_one_second() {
+        let peer = peer();
+        peer.fallback(|r| if r.method == m::HelloM::NAME { Script::Default } else { Script::Silence });
+        let mut d = daemon_plugin(peer, 10);
+        let ctx = d.host.invocation();
+        for (tool, args) in CALLS {
+            assert!(call(&mut d.p, tool, args, &ctx).is_err(), "{tool}");
+        }
+        assert!(DaemonPlugin::waited_us("mcp") <= 1_000_000);
+        let _ = m::TargetSearch::NAME;
+    }
+}

@@ -469,3 +469,85 @@ fn plugin_jobs_arm_the_roots_tick_only_from_its_own_window() {
     submit(&mut p, &host.invocation(), ROOT, req()).unwrap();
     assert!(host.timers().contains_key(&tick), "{:?}", host.timers());
 }
+
+mod daemon_bep {
+    use super::*;
+    use crate::run::launch::remote::testkit::{RUNS_DIR, daemon_plugin, peer};
+    use gd_proto::methods::{self as m, Method};
+    use gd_proto::testkit::Script;
+
+    fn remote_run(bep: &str, exited_ms: Option<u64>) -> PendingRun {
+        PendingRun {
+            root: ROOT.into(),
+            config: "bz-adhoc-test".into(),
+            bep: Some(bep.into()),
+            live: exited_ms.is_none(),
+            remote: Some(RemoteBep { exited_ms, ..RemoteBep::default() }),
+            ..PendingRun::default()
+        }
+    }
+
+    #[test]
+    fn a_poll_in_flight_when_the_after_exit_window_closes_is_still_claimed() {
+        let peer = peer();
+        // The daemon never sees the end of this BEP (a killed Bazel).
+        peer.on(m::RunBepPoll::NAME, |_| {
+            Script::reply(&gd_proto::RunBepPage { next: 10, ..Default::default() }).after(5)
+        });
+        let mut d = daemon_plugin(peer, 0);
+        let p = &mut d.p;
+        let bep = format!("{RUNS_DIR}/x-adhoc-0.json");
+        p.pending.insert("op1", remote_run(&bep, Some(crate::run::now_ms())));
+        assert!(poll_live(p, ROOT));
+        assert!(p.pending.get("op1").unwrap().remote.as_ref().unwrap().inflight.is_some());
+        // The window closes before the reply is claimed.
+        if let Some(rb) = p.pending.runs.get_mut("op1").and_then(|r| r.remote.as_mut()) {
+            rb.exited_ms = Some(crate::run::now_ms() - REMOTE_AFTER_EXIT_MS - 1);
+        }
+        d.peer.advance(10);
+        poll_live(p, ROOT);
+        assert!(p.pending.get("op1").unwrap().remote.as_ref().unwrap().inflight.is_none());
+        assert_eq!(d.client.with(|c| c.stashed_bytes()), 0, "no reply left in the stash");
+        assert_eq!(d.client.with(|c| c.pending_count()), 0);
+        assert!(!poll_live(p, ROOT));
+        assert_eq!(
+            d.peer.methods().iter().filter(|m| *m == m::RunBepPoll::NAME).count(),
+            1,
+            "no poll after the window"
+        );
+    }
+
+    #[test]
+    fn a_rerun_of_the_same_bep_file_stops_the_previous_run_s_polls() {
+        let peer = peer();
+        peer.on(m::RunBepPoll::NAME, |_| {
+            Script::reply(&gd_proto::RunBepPage {
+                results: vec![gd_proto::TestResultWire {
+                    label: "//a:t".into(),
+                    status: "PASSED".into(),
+                    shard: 1,
+                    run: 1,
+                    attempt: 1,
+                    xml: Some(Vec::new()),
+                }],
+                next: 10,
+                ..Default::default()
+            })
+            .after(5)
+        });
+        let mut d = daemon_plugin(peer, 0);
+        let p = &mut d.p;
+        let bep = format!("{RUNS_DIR}/x-adhoc-0.json");
+        p.pending.insert("old", remote_run(&bep, Some(crate::run::now_ms())));
+        assert!(poll_live(p, ROOT));
+        // The rerun writes the same file: the old run stops; its poll in flight is claimed and dropped.
+        p.pending.insert("new", remote_run(&bep, None));
+        assert!(p.pending.get("old").unwrap().remote.as_ref().unwrap().finished);
+        let key = crate::run::tests::run_key(Some(ROOT), "bz-adhoc-test");
+        d.peer.advance(10);
+        poll_live(p, ROOT);
+        assert!(p.pending.get("old").unwrap().remote.as_ref().unwrap().inflight.is_none());
+        assert!(p.test_xml.inline(&key, "//a:t", 1, 1).is_none(), "the old run's page is dropped");
+        let _ = m::RunBepPoll::NAME;
+    }
+}

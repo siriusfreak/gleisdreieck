@@ -12,6 +12,7 @@ mod build;
 mod changes;
 mod engine;
 mod hostio;
+mod limits;
 mod model_write;
 mod runconfigs;
 mod sync;
@@ -26,6 +27,7 @@ pub use api::{
 };
 pub use engine::Engine;
 pub use hostio::{Chunk, Exit, FIND_CAP, HostIo, IoError, ProcId, Spawn};
+pub use limits::{Guard, Limits, TooLarge};
 
 // Re-exported for `tools/gd-cli` (which depends on gd-engine only).
 pub use {gd_bazel_cli, gd_bep, gd_core, gd_index, gd_label, gd_model_writers, gd_projectview, gd_runtest, gd_sync};

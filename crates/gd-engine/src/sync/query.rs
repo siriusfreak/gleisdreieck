@@ -45,6 +45,11 @@ impl QueryAcc {
         self.flush();
     }
 
+    /// Targets parsed so far (complete lines only; the guard of `Limits::max_index_targets`).
+    pub fn count(&self) -> usize {
+        self.targets.len().saturating_add(self.batch.len())
+    }
+
     fn push_line(&mut self, line: &str) {
         let t = line.trim();
         if t.is_empty() {

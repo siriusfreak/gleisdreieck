@@ -1,0 +1,13 @@
+{
+  "ev": {
+    "job": 11,
+    "kind": "quick_sync",
+    "ok": true,
+    "outcome": {
+      "t": "QueryOnly"
+    },
+    "t": "JobFinished"
+  },
+  "root": null,
+  "seq": 114
+}

@@ -1,0 +1,70 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "gen": 42,
+    "items": [
+      {
+        "count": null,
+        "expandable": false,
+        "flags": 2,
+        "key": "tb://app:server",
+        "kind": "binary",
+        "label": "server"
+      },
+      {
+        "count": null,
+        "expandable": false,
+        "flags": 1,
+        "key": "tt://app:server_test",
+        "kind": "test",
+        "label": "server_test"
+      },
+      {
+        "count": null,
+        "expandable": false,
+        "flags": 0,
+        "key": "tl://app:lib",
+        "kind": "other",
+        "label": "lib"
+      },
+      {
+        "count": 12,
+        "expandable": true,
+        "flags": 0,
+        "key": "p:app/sub",
+        "kind": "package",
+        "label": "sub"
+      },
+      {
+        "count": 3,
+        "expandable": true,
+        "flags": 0,
+        "key": "d:app/dir",
+        "kind": "dir",
+        "label": "dir"
+      },
+      {
+        "count": null,
+        "expandable": true,
+        "flags": 32,
+        "key": "r:rules_java+",
+        "kind": "repo",
+        "label": "@rules_java"
+      },
+      {
+        "count": 700,
+        "expandable": true,
+        "flags": 0,
+        "key": "m:app#500",
+        "kind": "more",
+        "label": "more…"
+      }
+    ],
+    "next": "c:42:def",
+    "restarted": false,
+    "total": 1234,
+    "truncated": false
+  }
+}

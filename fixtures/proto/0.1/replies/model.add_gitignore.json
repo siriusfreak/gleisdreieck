@@ -1,0 +1,16 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "skipped_user_owned": [
+      ".project"
+    ],
+    "unchanged": [
+      "pyrightconfig.json"
+    ],
+    "written": [
+      ".classpath"
+    ]
+  }
+}

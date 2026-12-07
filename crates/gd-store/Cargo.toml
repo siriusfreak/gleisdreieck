@@ -1,0 +1,27 @@
+[package]
+name = "gd-store"
+description = "gleisdreieck: on-disk target index (immutable sorted segments + per-package overlay + compaction)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only (docs/DESIGN-v3-daemon.md §5.6, §10.1); inherits the workspace clippy panic lints; no `unsafe`.
+# API skeleton (§5.6.7) by WP19 (`iface-v3`); WP21 owns the crate.
+[lints]
+workspace = true
+
+[features]
+# Fault injection (`testing::FailPoint`, §5.6.5) for WP21's crash tests.
+failpoints = []
+
+[dependencies]
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-index = { workspace = true }
+gd-bazel-cli = { workspace = true }
+gd-sync = { workspace = true }
+memchr = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }   # MANIFEST (JSON)

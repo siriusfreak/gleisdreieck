@@ -109,8 +109,14 @@ impl HostCtx {
     /// The context over an explicit file system (tests, documents outside a project).
     pub fn with_fs(p: &Gleisdreieck, fs: Box<dyn HostFs>) -> Self {
         let root = fs.root().map(paths::normalize);
-        let ws_root =
-            Facts::of(&p.engine, root.as_deref()).workspace_root.map(paths::normalize).or_else(|| root.clone());
+        let facts = Facts::of(&p.engine, root.as_deref());
+        // Daemon mode: the daemon's workspace root (the local engine's project is closed).
+        let ws_root = facts
+            .remote
+            .as_ref()
+            .map(|r| paths::normalize(&r.ws_root))
+            .or_else(|| facts.workspace_root.map(paths::normalize))
+            .or_else(|| root.clone());
         HostCtx {
             fs,
             root,
@@ -191,9 +197,17 @@ pub(crate) fn build_file_in(p: &Gleisdreieck, ctx: &HostCtx, dir: &str, probe: b
 }
 
 /// Where a main-repository label or pattern of a project view is defined: the target's line in its BUILD file (from
-/// the engine's target index) or the BUILD file of its package (`//a/...`, `//a:all`, a target the index does not
+/// the target index through the `IndexQuery` seam; daemon mode: the editor's briefs cache) or the BUILD file of its package (`//a/...`, `//a:all`, a target the index does not
 /// know). A leading `-` (exclusion) is ignored; external and relative labels have no location.
-pub(crate) fn label_location(p: &Gleisdreieck, ctx: &HostCtx, text: &str, probe: bool) -> Option<Location> {
+/// `q` is the call's one view of the index (daemon mode: one editor budget and one blocking RPC for the whole
+/// provider call, however many labels it locates).
+pub(crate) fn label_location(
+    p: &Gleisdreieck,
+    ctx: &HostCtx,
+    q: &mut dyn gd_index::IndexQuery,
+    text: &str,
+    probe: bool,
+) -> Option<Location> {
     let t = text.trim();
     let t = t.strip_prefix('-').unwrap_or(t).trim();
     let label = gd_label::parse(t).ok()?;
@@ -204,8 +218,7 @@ pub(crate) fn label_location(p: &Gleisdreieck, ctx: &HostCtx, text: &str, probe:
     let pkg = label.package_path();
     if let (PackageSpec::Exact(_), TargetSpec::Single(_) | TargetSpec::Implicit) = (&label.package, &label.target)
         && let Some(name) = label.target_name()
-        && let Some(state) = ctx.root.as_deref().and_then(|r| p.engine.project(r))
-        && let Some(target) = state.index.get(&format!("//{pkg}:{name}"))
+        && let Some(target) = q.get(&format!("//{pkg}:{name}")).ready().flatten()
         && !target.external
         && let Some(bf) = &target.build_file
     {

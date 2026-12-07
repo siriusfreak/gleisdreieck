@@ -121,3 +121,105 @@ fn per_target_bep_files_are_named_per_root_and_other_names_are_kept() {
     root_bep_file("aaaa", id, &mut a);
     assert_eq!(a, before);
 }
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, RUNS_DIR, daemon_plugin, peer, sample_index};
+    use gd_proto::methods::{self as m, Method};
+    use gd_proto::testkit::Script;
+
+    /// The sample index's specs as the daemon would list them.
+    fn sample_specs() -> Vec<ConfigSpec> {
+        let prefs = configs::Prefs { max: 100, bep_dir: "/daemon/bep".into(), ..Default::default() };
+        configs::export(&sample_index(), &gd_bazel_cli::Common::default(), &prefs)
+    }
+
+    /// A daemon listing `specs` in pages of `per_page`.
+    fn listing_peer(specs: Vec<ConfigSpec>, per_page: usize) -> gd_proto::testkit::ScriptedPeer {
+        let peer = peer();
+        peer.on_typed::<m::RunconfigsList>(move |p| {
+            let from: usize = p.page.cursor.as_deref().and_then(|c| c.parse().ok()).unwrap_or(0);
+            let end = (from + per_page).min(specs.len());
+            Ok(gd_proto::Page {
+                items: specs[from..end].iter().cloned().map(Into::into).collect(),
+                next: (end < specs.len()).then(|| end.to_string()),
+                total: Some(specs.len() as u64),
+                ..Default::default()
+            })
+        });
+        peer
+    }
+
+    fn silent() -> gd_proto::testkit::ScriptedPeer {
+        let peer = peer();
+        peer.fallback(|r| if r.method == m::HelloM::NAME { Script::Default } else { Script::Silence });
+        peer
+    }
+
+    fn cache_text() -> Option<String> {
+        openidea_plugin::host::fs::read_file(&cache_path(ROOT)?).ok()
+    }
+
+    #[test]
+    fn the_export_is_served_from_the_cache_file_with_a_silent_daemon() {
+        let mut d = daemon_plugin(silent(), 10);
+        write_cache(ROOT, sample_specs());
+        let t = std::time::Instant::now();
+        let v = execution_configurations(&mut d.p, ROOT);
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(v.len(), 10);
+        assert_eq!(d.sent(m::RunconfigsList::NAME), 0);
+        assert!(DaemonPlugin::waited_us("export") < 1000);
+        // Per-target BEP files are named in the daemon's run directory.
+        let foo = gd_runtest::ids::config_id(gd_runtest::ids::ConfigKind::Test, "//java/com/x:FooTest");
+        let t = v.iter().find(|c| c.launch.config.id == foo).unwrap();
+        let want = format!("--build_event_json_file={}", crate::run::launch::remote_config_bep(RUNS_DIR, ROOT, &foo));
+        assert!(t.launch.config.args.contains(&want), "{:?}", t.launch.config.args);
+        assert!(want.starts_with(&format!("--build_event_json_file={RUNS_DIR}/")));
+    }
+
+    #[test]
+    fn a_missing_file_costs_one_list_rpc_and_the_tick_writes_the_file() {
+        let mut d = daemon_plugin(listing_peer(sample_specs(), 4), 10);
+        assert!(cache_text().is_none());
+        let v = execution_configurations(&mut d.p, ROOT);
+        assert_eq!(d.sent(m::RunconfigsList::NAME), 1);
+        assert_eq!(v.len(), 4, "the first page");
+        assert!(DaemonPlugin::waited_us("export") <= 500_000);
+        assert!(p_refresh(&d).stale);
+        // Ticks: one page per tick, claimed by the next; then the file holds every entry.
+        let mut ticks = 0;
+        while on_tick(&mut d.p, ROOT) {
+            ticks += 1;
+            assert!(ticks < 20);
+        }
+        assert!(DaemonPlugin::waited_us("configs_tick") <= 10_000);
+        let written: Vec<ConfigSpec> = serde_json::from_str(&cache_text().unwrap()).unwrap();
+        assert_eq!(written, sample_specs());
+        assert_eq!(p_refresh(&d).fetched_gen, Some(0));
+        let before = d.sent(m::RunconfigsList::NAME);
+        assert!(!on_tick(&mut d.p, ROOT), "nothing to do while the generation stands");
+        // A new index generation refreshes again (debounced).
+        d.client.with(|c| c.meta.g = 5);
+        crate::daemon::sys::set_now_ms(Some(crate::daemon::sys::now_ms() + REFRESH_EVERY_MS + 1));
+        assert!(on_tick(&mut d.p, ROOT));
+        crate::daemon::sys::set_now_ms(None);
+        assert_eq!(d.sent(m::RunconfigsList::NAME), before + 1);
+        // The export now serves the whole list from the file.
+        assert_eq!(execution_configurations(&mut d.p, ROOT).len(), 10);
+    }
+
+    fn p_refresh(d: &DaemonPlugin) -> Refresh {
+        d.p.exported.refresh_of(ROOT).cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_missing_file_and_a_silent_daemon_give_the_ad_hoc_entries_after_500_ms() {
+        let mut d = daemon_plugin(silent(), 10);
+        let v = execution_configurations(&mut d.p, ROOT);
+        assert_eq!(ids(&v), ["bz-adhoc-test", "bz-adhoc-run", "bz-adhoc-build"]);
+        let waited = DaemonPlugin::waited_us("export");
+        assert!((400_000..=500_000).contains(&waited), "{waited}");
+        let _ = m::RunconfigsList::NAME;
+    }
+}

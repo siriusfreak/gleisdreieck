@@ -1,0 +1,16 @@
+{
+  "d": 500,
+  "m": "sync.start",
+  "p": {
+    "interactive": false,
+    "mode": {
+      "scope": {
+        "repo": "rules_java+",
+        "t": "ExternalRepo"
+      },
+      "t": "Reindex"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

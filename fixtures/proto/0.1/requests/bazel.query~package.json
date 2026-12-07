@@ -1,0 +1,12 @@
+{
+  "d": 900,
+  "m": "bazel.query",
+  "p": {
+    "expression": "//app/...",
+    "limit": 100,
+    "output": "package",
+    "root": "/src/mono/app",
+    "timeout_ms": 1000
+  },
+  "x": 0
+}

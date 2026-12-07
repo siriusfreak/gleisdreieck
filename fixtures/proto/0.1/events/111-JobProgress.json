@@ -1,0 +1,11 @@
+{
+  "ev": {
+    "done": 1,
+    "job": 10,
+    "phase": "loading",
+    "t": "JobProgress",
+    "total": null
+  },
+  "root": null,
+  "seq": 111
+}

@@ -1,0 +1,11 @@
+{
+  "d": 800,
+  "m": "target.info",
+  "p": {
+    "labels": [
+      "//app:server",
+      "@@rules_java+//java:runtime"
+    ]
+  },
+  "x": 0
+}

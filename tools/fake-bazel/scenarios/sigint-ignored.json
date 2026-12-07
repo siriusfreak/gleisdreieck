@@ -1,0 +1,60 @@
+{
+  "description": "A T2 shard that ignores SIGINT (a stuck server): only SIGKILL to the client's process group ends the client; the command lock is released with it.",
+  "serves": [
+    "WP22b: SIGINT, SIGKILL after 5 s (§5.3.4); orphan recovery kills only exact (pid, start time) matches"
+  ],
+  "rules": [
+    {
+      "name": "stuck",
+      "when": {
+        "command": [
+          "build"
+        ]
+      },
+      "then": {
+        "hold_ms": 60000,
+        "ignore_sigint": true
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "stuck shard",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "interrupt_after_ms": 500,
+      "kill_group_after_ms": 1500,
+      "expect": {
+        "exit": "killed",
+        "min_ms": 1400
+      }
+    },
+    {
+      "name": "lock free",
+      "argv": [
+        "--noblock_for_lock",
+        "info",
+        "release"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

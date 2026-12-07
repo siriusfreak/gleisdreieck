@@ -1,0 +1,10 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "eof": true,
+    "next": 8192,
+    "text": "INFO: Analyzed 3 targets\n"
+  }
+}

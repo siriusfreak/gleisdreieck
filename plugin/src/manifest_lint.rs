@@ -709,6 +709,15 @@ fn settings_schema_matches_the_engine_settings() {
         "maxRunConfigurations",
         "projectViewFile",
         "unsyncedFileNotes",
+        // v3 daemon keys (docs/DESIGN-v3-daemon.md §9.3; WP25 settings delta, checked in `daemon::tests`).
+        "engine",
+        "daemonIdleExitMinutes",
+        "largeRepoTargets",
+        "targetShardSize",
+        "analysisOnOpen",
+        "allowBazelShutdown",
+        "indexExternalRepos",
+        "queryServer",
     ]
     .into();
     assert_eq!(keys, expected);

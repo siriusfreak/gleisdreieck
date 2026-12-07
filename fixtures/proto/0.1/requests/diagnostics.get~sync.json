@@ -1,0 +1,13 @@
+{
+  "d": 800,
+  "m": "diagnostics.get",
+  "p": {
+    "page": {
+      "cursor": null,
+      "limit": 0
+    },
+    "root": "/src/mono/app",
+    "set": "sync"
+  },
+  "x": 0
+}

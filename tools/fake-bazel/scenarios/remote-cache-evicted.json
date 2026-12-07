@@ -1,0 +1,76 @@
+{
+  "description": "The first build fails with exit 39 (remote cache evicted blobs, Build without the Bytes); the retry succeeds.",
+  "serves": [
+    "WP22b: runner exit-39 retry (§5.3.1)"
+  ],
+  "rules": [
+    {
+      "name": "evicted",
+      "when": {
+        "command": [
+          "build"
+        ],
+        "times": 1
+      },
+      "then": {
+        "exit": 39
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "evicted",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "expect": {
+        "exit": 39,
+        "stderr": [
+          "Build without the Bytes"
+        ],
+        "bep": [
+          "\"name\":\"REMOTE_CACHE_EVICTED\""
+        ]
+      }
+    },
+    {
+      "name": "retry",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

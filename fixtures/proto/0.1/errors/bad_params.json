@@ -1,0 +1,10 @@
+{
+  "ag": 7,
+  "e": 118,
+  "err": {
+    "code": "bad_params",
+    "msg": "sample bad_params",
+    "retry_ms": null
+  },
+  "g": 42
+}

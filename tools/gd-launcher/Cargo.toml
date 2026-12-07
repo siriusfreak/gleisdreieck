@@ -1,0 +1,20 @@
+[package]
+name = "gd-launcher"
+description = "gleisdreieck: the frozen launcher `gleisdreieck-daemon` (finds and execs the engine `gleisdreieckd`; released once as launcher-v1)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only (docs/DESIGN-v3-daemon.md §3.1, §10.1). Inherits the workspace clippy panic lints. Skeleton by WP19;
+# everything else belongs to WP22 (the [dependencies] below are final: std + libc only).
+[lints]
+workspace = true
+
+[[bin]]
+name = "gleisdreieck-daemon"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

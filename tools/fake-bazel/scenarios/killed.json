@@ -1,0 +1,37 @@
+{
+  "description": "A Bazel client that dies from a signal (SIGKILL) without an exit code, after some output (inline transcript `exit: \"killed\"`).",
+  "serves": [
+    "WP22b: runner reaps a signal death (no exit code) and journals it"
+  ],
+  "replay": {
+    "transcripts": [
+      {
+        "argv_prefix": [
+          "build"
+        ],
+        "chunks": [
+          {
+            "stderr": "INFO: Analyzed 2 targets\n",
+            "after_ms": 100
+          }
+        ],
+        "exit": "killed"
+      }
+    ]
+  },
+  "selftest": [
+    {
+      "name": "dies",
+      "argv": [
+        "build",
+        "//p0/sub:t0"
+      ],
+      "expect": {
+        "exit": "killed",
+        "stderr": [
+          "INFO: Analyzed 2 targets"
+        ]
+      }
+    }
+  ]
+}

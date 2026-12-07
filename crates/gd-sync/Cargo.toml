@@ -17,6 +17,7 @@ gd-bazel-cli = { workspace = true }
 gd-projectview = { workspace = true }
 gd-bep = { workspace = true }
 gd-index = { workspace = true }
+gd-bazelrc = { workspace = true }   # v3: `affected::Context` (.bazelrc option diffs)
 serde = { workspace = true }
 serde_json = { workspace = true }
 regex-lite = { workspace = true }

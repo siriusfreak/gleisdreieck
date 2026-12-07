@@ -1,0 +1,73 @@
+{
+  "description": "Over-long records: a 3 MiB line in p0/sub and a 65 MiB + 1 byte line in p1/sub (valid JSON, a `lib` target with a padded srcs list).",
+  "serves": [
+    "WP23 (S-11): a 3 MiB query line is parsed, a 65 MiB one marks its package PKG_FAILED(too_large)"
+  ],
+  "huge_records": [
+    {
+      "package": "p0/sub",
+      "bytes": 3145728
+    },
+    {
+      "package": "p1/sub",
+      "bytes": 68157441,
+      "name": "too_large"
+    }
+  ],
+  "selftest": [
+    {
+      "name": "3 MiB",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, //p0/sub:all)",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          6,
+          6
+        ],
+        "longest_line": [
+          3145728,
+          3145800
+        ]
+      }
+    },
+    {
+      "name": "65 MiB",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, //p1/sub:all)",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          6,
+          6
+        ],
+        "longest_line": [
+          68157441,
+          68157600
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "ev": {
+    "channel": "bazel_build",
+    "job": null,
+    "t": "Output",
+    "text": "x",
+    "truncated": false
+  },
+  "root": null,
+  "seq": 124
+}

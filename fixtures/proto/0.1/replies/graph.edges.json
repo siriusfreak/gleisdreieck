@@ -1,0 +1,44 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "gen": 42,
+    "items": [
+      {
+        "depth": 1,
+        "from": "//app:lib",
+        "kind": "compile",
+        "to": "//lib:util"
+      },
+      {
+        "depth": 2,
+        "from": "//app:server",
+        "kind": "runtime",
+        "to": "//app:lib"
+      },
+      {
+        "depth": 1,
+        "from": "//app:t",
+        "kind": "data",
+        "to": "//lib:util"
+      },
+      {
+        "depth": 1,
+        "from": "//app:x",
+        "kind": "exports",
+        "to": "//lib:util"
+      },
+      {
+        "depth": 1,
+        "from": "//app:y",
+        "kind": "other",
+        "to": "//lib:util"
+      }
+    ],
+    "next": "c:42:def",
+    "restarted": false,
+    "total": null,
+    "truncated": true
+  }
+}

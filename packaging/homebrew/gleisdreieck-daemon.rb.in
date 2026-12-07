@@ -1,0 +1,35 @@
+# Homebrew formula template (docs/DESIGN-v3-daemon.md sections 9.1 and 3.1 rule 1; WP28). Rendered by
+# scripts/release-daemon.sh into dist/daemon-v<ver>/homebrew/gleisdreieck-daemon.rb for the tap @TAP@.
+#
+# Installs only the engine `gleisdreieckd` (linked into $(brew --prefix)/bin for the CLI). The launcher (formula
+# gleisdreieck-launcher) finds it through its keg's libexec/gleisdreieck/gleisdreieckd -> opt/gleisdreieck-daemon link.
+# Upgrading this formula never touches the launcher.
+class GleisdreieckDaemon < Formula
+  desc "Per-workspace Bazel indexing daemon for the gleisdreieck OpenIDEA plugin"
+  homepage "https://github.com/@REPO@"
+  version "@VERSION@"
+  license "Apache-2.0"
+
+@PLATFORMS@
+  depends_on "@TAP@/gleisdreieck-launcher"
+
+  def install
+    bin.install "bin/gleisdreieckd"
+  end
+
+  def caveats
+    <<~EOS
+      Install gleisdreieck-daemon first, then install or update the OpenIDEA plugin. If the plugin was
+      installed first, re-select 'process:gleisdreieck-daemon' in Settings > Plugins.
+
+      A running daemon picks up an upgraded engine by itself when it is idle (same pid, clients reconnect).
+      Docs: https://github.com/@REPO@/blob/main/docs/daemon-install.md
+    EOS
+  end
+
+  test do
+    assert_match "\"version\":\"#{version}\"", shell_output("#{bin}/gleisdreieckd print-meta")
+    launcher = HOMEBREW_PREFIX/"bin/gleisdreieck-daemon"
+    assert_match "\"version\":\"#{version}\"", shell_output("#{launcher} print-meta") if launcher.exist?
+  end
+end

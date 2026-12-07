@@ -16,6 +16,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[cfg(test)]
 mod tests;
 
+pub mod query;
+
+// v3 index-read seam (docs/DESIGN-v3-daemon.md §4.10, §6.3; `iface-v3`).
+pub use query::{
+    CompleteMode, Completion, CompletionKind, Completions, DirState, EdgeKind, EdgeMask, EdgeRow, IndexQuery,
+    KindFilter, Lookup, NodeKey, Owners, Page, PageReq, Resolution, SearchFilter, SearchHit, TargetBrief, TargetFlags,
+    TreeFilter, TreeKind, TreeNode,
+};
+
 /// Maximum number of dependent executables reported for one file/target (HG `MAX_EXECUTABLE_TARGET_IDS`).
 pub const MAX_EXECUTABLE_DEPENDENTS: usize = 5;
 
@@ -527,40 +536,17 @@ impl TargetIndex {
     /// 0 exact name (or label), 1 name prefix, 2 name substring, 3 label prefix, 4 label substring; ties: main
     /// repository first, shorter label, then label order. An empty query lists targets in label order (main first).
     pub fn search(&self, query: &str, limit: usize) -> Vec<&TargetSummary> {
-        let q = query.trim();
-        let q = q.strip_prefix("@@//").or_else(|| q.strip_prefix("@//")).map_or(q.to_string(), |r| format!("//{r}"));
-        let q = q.to_lowercase();
-        let mut hits: Vec<(u8, &TargetSummary)> = self
+        let q = query::normalize_query(query);
+        let mut hits: Vec<(query::RankKey<'_>, &TargetSummary)> = self
             .targets
             .iter()
             .filter_map(|t| {
-                if q.is_empty() {
-                    return Some((0, t));
-                }
-                let label = t.label.to_lowercase();
-                let name = t.name().to_lowercase();
-                let rank = if name == q || label == q {
-                    0
-                } else if name.starts_with(&q) {
-                    1
-                } else if name.contains(&q) {
-                    2
-                } else if label.starts_with(&q) {
-                    3
-                } else if label.contains(&q) {
-                    4
-                } else {
-                    return None;
-                };
-                Some((rank, t))
+                // `external` decides the tie-break (as in v2.1), whatever the label looks like.
+                let repo = if t.external { "@" } else { "" };
+                query::rank(&q, &t.label, t.name(), repo).map(|k| (k, t))
             })
             .collect();
-        hits.sort_by(|(ra, a), (rb, b)| {
-            ra.cmp(rb)
-                .then(a.external.cmp(&b.external))
-                .then(if q.is_empty() { std::cmp::Ordering::Equal } else { a.label.len().cmp(&b.label.len()) })
-                .then(a.label.cmp(&b.label))
-        });
+        hits.sort_by_key(|(k, _)| *k);
         hits.into_iter().take(limit).map(|(_, t)| t).collect()
     }
 }

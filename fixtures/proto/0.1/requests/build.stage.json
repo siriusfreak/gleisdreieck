@@ -1,0 +1,12 @@
+{
+  "d": 500,
+  "m": "build.stage",
+  "p": {
+    "patterns": [
+      "//a:b",
+      "//c:d"
+    ],
+    "stage_id": 5
+  },
+  "x": 0
+}

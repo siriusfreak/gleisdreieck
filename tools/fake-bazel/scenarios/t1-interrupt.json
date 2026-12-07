@@ -1,0 +1,60 @@
+{
+  "description": "A slow T1 shard (one record per 150 ms): SIGINT ends it with exit 8 after 200 ms (\"Bazel caught interrupt signal; cancelling pending invocation.\"), after partial output.",
+  "serves": [
+    "WP22b: P1 preempts a P2 T1 shard after 500 ms; P0 starts ≤ 2 s + SIGINT latency behind a P2 T1 shard; SIGINT cancel ends the fake server command",
+    "WP23: an interrupted shard's records are not duplicated"
+  ],
+  "pacing": {
+    "query_chunk_records": 1,
+    "query_chunk_ms": 150
+  },
+  "sigint": {
+    "delay_ms": 200
+  },
+  "selftest": [
+    {
+      "name": "interrupted shard",
+      "argv": [
+        "--noblock_for_lock",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "interrupt_after_ms": 600,
+      "expect": {
+        "exit": 8,
+        "stdout_lines": [
+          1,
+          9
+        ],
+        "stderr": [
+          "Bazel caught interrupt signal; cancelling pending invocation.",
+          "ERROR: query interrupted"
+        ],
+        "max_ms": 3000
+      }
+    },
+    {
+      "name": "lock free again",
+      "argv": [
+        "--noblock_for_lock",
+        "info",
+        "release"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "release 8.2.0"
+        ]
+      }
+    }
+  ]
+}

@@ -16,9 +16,13 @@ use std::fmt;
 
 mod bazel_info;
 mod builders;
+pub mod flags;
+pub mod index_query;
 pub mod mod_out;
 pub mod query_out;
+pub mod query_proto;
 mod semantics;
+pub mod startup;
 mod status;
 
 pub use bazel_info::{FALLBACK_VERSION, editor_version, parse_info, unsupported_version_message};
@@ -262,6 +266,10 @@ pub enum QueryOutput {
     LabelKind,
     /// `streamed_jsonproto` (one JSON target per line).
     StreamedJsonProto,
+    /// `streamed_proto` (varint-delimited `Target` messages, [`query_proto`]; v3 T1, WP23).
+    StreamedProto,
+    /// `package` (one package per line; the authoritative package list, v3 T1).
+    Package,
 }
 
 impl QueryOutput {
@@ -271,6 +279,8 @@ impl QueryOutput {
             Self::Label => "label",
             Self::LabelKind => "label_kind",
             Self::StreamedJsonProto => "streamed_jsonproto",
+            Self::StreamedProto => "streamed_proto",
+            Self::Package => "package",
         }
     }
 }

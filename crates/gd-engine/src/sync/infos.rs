@@ -7,12 +7,9 @@ use gd_sync::paths::PathResolver;
 use gd_sync::reduce::{self, InfoSummary};
 use std::collections::BTreeMap;
 
-/// Info files read per tick (§4.2.2 S8).
-pub(crate) const INFOS_PER_TICK: usize = 300;
-/// Package-declaration reads per tick and in total (§4.2.2 S8b).
+/// Package-declaration reads per tick (§4.2.2 S8b); per sync: `Limits::package_reads_max`. Info files per tick:
+/// `Limits::infos_per_tick`.
 pub(crate) const PACKAGE_READS_PER_TICK: usize = 200;
-/// See [`PACKAGE_READS_PER_TICK`].
-pub(crate) const PACKAGE_READS_MAX: usize = 2_000;
 /// Lines scanned for a `package` declaration.
 const PACKAGE_SCAN_LINES: usize = 200;
 

@@ -12,7 +12,7 @@ use super::view::{self, Placement, ViewData};
 use super::{commit, repos};
 use crate::engine::job::{Abort, BazelRun, BepRead, CHANNEL_BAZEL, Job, JobCx, JobEnd, RunExit, Step};
 use crate::persist::{SnapshotCommit, names};
-use crate::{DiagSet, Effect, Exit, IoError, JobKind, Level, SyncStatus, UiAction};
+use crate::{DiagSet, Effect, Exit, IoError, JobKind, Level, SyncStatus, TooLarge, UiAction};
 use gd_bazel_cli::mod_out::{ModuleDep, ShowRepo};
 use gd_bazel_cli::{self as cli, BazelInfo, BazelStatus, Cmd, Common, EffectiveOptions, Invocation, Targets};
 use gd_bep::diagnostics::{BuildDiag, StreamParser};
@@ -34,12 +34,6 @@ use std::collections::{BTreeMap, BTreeSet};
 const TOOL_TAG: &str = concat!("gleisdreieck:", env!("CARGO_PKG_VERSION"));
 /// S4 is skipped when a quick sync finished less than this long ago (§4.2.2).
 const QUERY_FRESH_MS: u64 = 60_000;
-/// Lossless cap of the quick-sync query (§4.2.1).
-const QUERY_MAX_BYTES: u32 = 128 << 20;
-/// Lossless cap of `mod` and other data commands.
-const DATA_MAX_BYTES: u32 = 64 << 20;
-/// Collected stdout of data commands.
-const MAX_STDOUT: usize = 64 << 20;
 /// Kept stderr tail (error messages, `show_repo` retries).
 const STDERR_TAIL: usize = 64 << 10;
 /// Unexpected `ERROR:` lines kept per run.
@@ -50,10 +44,6 @@ const MAX_SHOW_RETRIES: u32 = 8;
 const STEP_MS: u64 = 150;
 /// Library jars whose existence S10 checks after an analysis-only sync (U-12).
 const LIBRARY_JAR_CHECKS: usize = 32;
-/// From this many graph targets on, the query index is parked as compact JSON while the aspect index, summaries and
-/// snapshot are alive (S8b–S9), and restored for the merge at commit (D12: ≈ −80 MiB for 50 000 targets natively).
-/// Editor lookups see an empty index during those few ticks.
-pub(crate) const PARK_INDEX_TARGETS: usize = 20_000;
 
 /// S10 seam for WP11c: writes the language-server files of a committed model (§4.2.6) and returns log lines.
 pub(crate) type ModelWriter = fn(&mut JobCx<'_>, &ProjectModel) -> Vec<String>;
@@ -158,6 +148,10 @@ struct Run {
     pattern_errors: Vec<(String, String)>,
     expected_skip: bool,
     query: Option<QueryAcc>,
+    /// Stdout bytes of a query run (guard [`crate::Limits::max_query_bytes`]).
+    query_bytes: u64,
+    /// An in-IDE guard tripped while reading the query (the process was stopped).
+    too_large: Option<TooLarge>,
     bep: Option<BepAcc>,
     stream: Option<StreamParser>,
     stream_diags: Vec<BuildDiag>,
@@ -182,8 +176,8 @@ impl Run {
         }
     }
 
-    fn push_stdout(&mut self, s: &str) {
-        if self.stdout.len().saturating_add(s.len()) > MAX_STDOUT {
+    fn push_stdout(&mut self, s: &str, max: usize) {
+        if self.stdout.len().saturating_add(s.len()) > max {
             self.stdout_overflow = true;
         } else {
             self.stdout.push_str(s);
@@ -395,6 +389,7 @@ pub(crate) struct SyncJob {
     build_files: Option<BTreeMap<String, String>>,
     aspect_index: Option<TargetIndex>,
     parked_index: Option<String>,
+    /// Test override of [`crate::Limits::park_index_targets`] (the smaller one applies).
     pub(crate) park_threshold: usize,
     reads: Vec<String>,
     next_read: usize,
@@ -468,7 +463,7 @@ impl SyncJob {
             build_files: None,
             aspect_index: None,
             parked_index: None,
-            park_threshold: PARK_INDEX_TARGETS,
+            park_threshold: usize::MAX,
             reads: Vec::new(),
             next_read: 0,
             packages: BTreeMap::new(),
@@ -598,6 +593,44 @@ impl SyncJob {
         cx.state.status = SyncStatus::Failed(short);
         cx.notify(Level::Error, title, body, actions);
         self.done(cx, false, None)
+    }
+
+    /// Outcome `TooLarge` (§7.1): an in-IDE guard tripped. Nothing is committed (the previous snapshot and index files
+    /// stay), the marker goes to the project state and the meta (no automatic sync at the next open), queued quick and
+    /// full syncs are dropped (they would hit the same wall), status "Bazel: repository too large for in-IDE mode".
+    fn too_large(&mut self, cx: &mut JobCx<'_>, t: TooLarge) -> Step {
+        self.note(format!("sync stopped: {t}"));
+        // A full sync right after must not skip S4 on the strength of this query (§4.2.2).
+        self.session.borrow_mut().last_query = None;
+        cx.state.too_large = Some(t);
+        cx.state.status = SyncStatus::Failed(t.reason());
+        cx.meta.too_large = Some(t);
+        if let Err(e) = cx.save_meta() {
+            self.note(format!("cannot save meta: {e}"));
+        }
+        cx.drop_queued_syncs();
+        cx.notify_once(
+            "too-large",
+            Level::Warning,
+            TooLarge::TITLE,
+            &t.body(),
+            vec![UiAction::new("Open project view", "open-project-view"), UiAction::new("Show log", "show-log")],
+        );
+        self.done(cx, false, None)
+    }
+
+    /// A quick or full sync passed the in-IDE guards: forget a `TooLarge` marker (state and meta). A partial sync
+    /// covers only its own patterns and proves nothing about the project view, so it keeps the marker.
+    fn guards_passed(&mut self, cx: &mut JobCx<'_>) {
+        if matches!(self.mode, Mode::Partial { .. }) {
+            return;
+        }
+        cx.state.too_large = None;
+        if cx.meta.too_large.take().is_some()
+            && let Err(e) = cx.save_meta()
+        {
+            self.note(format!("cannot save meta: {e}"));
+        }
     }
 
     fn cancelled(&mut self, cx: &mut JobCx<'_>) -> Step {
@@ -1036,13 +1069,16 @@ impl SyncJob {
             Err(e) => return self.fail(cx, "Bazel sync failed", &format!("No plugin data directory: {e}"), Vec::new()),
         };
         let inv = cli::quick_sync_query(&abs);
-        let mut r = Self::data_run(&inv, Some(QUERY_MAX_BYTES));
+        let mut r = Self::data_run(&inv, Some(cx.limits.query_max_bytes));
         r.files.push((name, full));
         let ws = self.info(cx).map(|i| i.workspace.clone()).unwrap_or_else(|| cx.root.to_string());
         self.start(r, "querying targets", Run::with(RunCfg { query_ws: Some(ws), ..RunCfg::default() }))
     }
 
     fn query_done(&mut self, cx: &mut JobCx<'_>, mut run: Run) -> Step {
+        if let Some(t) = run.too_large {
+            return self.too_large(cx, t);
+        }
         let status = run.status();
         if status == BazelStatus::Killed {
             return self.cancelled(cx);
@@ -1069,6 +1105,11 @@ impl SyncJob {
                 self.note(format!("{} query output lines could not be parsed", acc.invalid));
             }
             let q = acc.finish();
+            // Guard (§7.1) on the final count too: `on_output` counts complete lines only, so a last target whose
+            // line has no trailing newline is only parsed here.
+            if let Some(t) = cx.limits.check_targets(q.targets.len()) {
+                return self.too_large(cx, t);
+            }
             let n = q.targets.len();
             let complete = status == BazelStatus::Success
                 || (status == BazelStatus::QueryPartial && run.errors.is_empty() && run.pattern_errors.is_empty());
@@ -1113,6 +1154,12 @@ impl SyncJob {
 
     /// §4.2.1 step 4: the query index merged into the current one (aspect entries keep fields the query lacks).
     fn quick_merge(&mut self, cx: &mut JobCx<'_>) -> Step {
+        // Guard (§7.1): a query index whose JSON alone is over the limit is dropped before it replaces anything.
+        if let Some(t) = self.query_index.as_ref().and_then(|q| cx.limits.check_index_json(q)) {
+            self.query_index = None;
+            self.query_labels = None;
+            return self.too_large(cx, t);
+        }
         if let Some(q) = self.query_index.take() {
             let mut idx = std::mem::take(&mut cx.state.index);
             idx.merge(q);
@@ -1124,6 +1171,11 @@ impl SyncJob {
 
     /// §4.2.1 step 4: `index-<h>.json`.
     fn quick_index(&mut self, cx: &mut JobCx<'_>) -> Step {
+        // Guard (§7.1): the merged index is not persisted when its JSON is over the limit.
+        if let Some(t) = cx.limits.check_index_json(&cx.state.index) {
+            return self.too_large(cx, t);
+        }
+        self.guards_passed(cx);
         commit::persist_index(cx, &mut self.log);
         self.phase = Phase::QuickRunConfigs;
         Step::Yield
@@ -1165,7 +1217,7 @@ impl SyncJob {
             return Step::Continue;
         }
         let inv = cli::mod_dump_repo_mapping(&[""]);
-        self.start(Self::data_run(&inv, Some(DATA_MAX_BYTES)), "resolving repositories", Run::default())
+        self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default())
     }
 
     fn dump_root_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
@@ -1188,10 +1240,10 @@ impl SyncJob {
         Step::Continue
     }
 
-    fn s5_dump_transitive(&mut self, _cx: &mut JobCx<'_>) -> Step {
+    fn s5_dump_transitive(&mut self, cx: &mut JobCx<'_>) -> Step {
         let refs: Vec<&str> = self.transitive.iter().map(String::as_str).collect();
         let inv = cli::mod_dump_repo_mapping(&refs);
-        self.start(Self::data_run(&inv, Some(DATA_MAX_BYTES)), "resolving repositories", Run::default())
+        self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default())
     }
 
     fn dump_transitive_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
@@ -1206,9 +1258,9 @@ impl SyncJob {
         Step::Continue
     }
 
-    fn s5_mod_graph(&mut self, _cx: &mut JobCx<'_>) -> Step {
+    fn s5_mod_graph(&mut self, cx: &mut JobCx<'_>) -> Step {
         let inv = cli::mod_graph_json();
-        self.start(Self::data_run(&inv, Some(DATA_MAX_BYTES)), "resolving repositories", Run::default())
+        self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default())
     }
 
     fn mod_graph_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
@@ -1248,7 +1300,7 @@ impl SyncJob {
         let batch = self.show_queue.pop()?;
         let inv = cli::mod_show_repo(&batch, self.show_json(cx));
         self.show_current = batch;
-        Some(self.start(Self::data_run(&inv, Some(DATA_MAX_BYTES)), "resolving repositories", Run::default()))
+        Some(self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default()))
     }
 
     fn show_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Option<Step> {
@@ -1281,7 +1333,11 @@ impl SyncJob {
         let ws_enabled = cx.state.info.as_ref().is_some_and(|i| i.semantics.workspace(i.release.as_ref()));
         if ws_enabled && self.view.view().enabled_rules.is_empty() {
             let inv = cli::workspace_external_query();
-            return self.start(Self::data_run(&inv, Some(DATA_MAX_BYTES)), "resolving repositories", Run::default());
+            return self.start(
+                Self::data_run(&inv, Some(cx.limits.data_max_bytes)),
+                "resolving repositories",
+                Run::default(),
+            );
         }
         self.finish_mapping(cx)
     }
@@ -1576,7 +1632,7 @@ impl SyncJob {
         };
         let start = cx.now();
         let mut n = 0usize;
-        while self.next_file < self.files.len() && n < infos::INFOS_PER_TICK {
+        while self.next_file < self.files.len() && n < cx.limits.infos_per_tick {
             let Some(path) = self.files.get(self.next_file).cloned() else { break };
             self.next_file += 1;
             n += 1;
@@ -1732,7 +1788,7 @@ impl SyncJob {
             self.build_files = Some(infos::build_files_by_package(&cx.state.index));
             // The infos are not read again after S8a: free their paths.
             self.files = Vec::new();
-            if graph.len() >= self.park_threshold {
+            if graph.len() >= self.park_threshold.min(cx.limits.park_index_targets) {
                 let data = take_index_data(&mut cx.state.index);
                 self.parked_index = Some(parked_json(&data));
                 drop(data);
@@ -1748,7 +1804,7 @@ impl SyncJob {
         let fns = infos::model_fns(cx.io);
         let inputs = ModelInputs { graph, imported: &self.imported, resolver, view: self.view.view() };
         let mut reads = (fns.reads)(&inputs);
-        reads.truncate(infos::PACKAGE_READS_MAX);
+        reads.truncate(cx.limits.package_reads_max);
         self.reads = reads;
         self.phase = Phase::PackageReads;
         Step::Yield
@@ -1930,6 +1986,11 @@ impl SyncJob {
         let Some(mut commit) = self.commit.take() else {
             return self.fail(cx, "Bazel sync failed", "no commit", Vec::new());
         };
+        // Guard (§7.1): an index over the limit is not persisted; the previous commit stays (the shards written so far
+        // belong to the unused file set).
+        if let Some(t) = cx.limits.check_index_json(&cx.state.index) {
+            return self.too_large(cx, t);
+        }
         if let Err(e) = commit.write_index(cx.io, &cx.state.index) {
             return self.fail(cx, "Bazel sync failed", &format!("Cannot save the target index: {e}"), Vec::new());
         }
@@ -1957,9 +2018,16 @@ impl SyncJob {
             self.onboarding = Some(cx.state.index.targets.iter().filter(|t| !t.external).count());
         }
         let now = cx.now();
+        // The commit point also clears a `TooLarge` marker of a quick or full sync (the index passed the guards).
+        let marker = cx.meta.too_large;
+        if !matches!(self.mode, Mode::Partial { .. }) {
+            cx.meta.too_large = None;
+        }
         if let Err(e) = commit.commit(cx.io, cx.meta, now, self.outcome.clone()) {
+            cx.meta.too_large = marker;
             return self.fail(cx, "Bazel sync failed", &format!("Cannot save the sync state: {e}"), Vec::new());
         }
+        cx.state.too_large = cx.meta.too_large;
         cx.state.repo_mapping = self.mapping.clone();
         cx.state.status = SyncStatus::Synced { at_ms: now, partial: self.outcome != Outcome::Complete };
         let root = cx.root.to_string();
@@ -2168,12 +2236,26 @@ impl Job for SyncJob {
         step
     }
 
-    fn on_output(&mut self, _cx: &mut JobCx<'_>, stdout: &str, stderr: &str) {
+    fn on_output(&mut self, cx: &mut JobCx<'_>, stdout: &str, stderr: &str) {
         let prefix = self.prefix.clone();
         let Some(run) = self.run.as_mut() else { return };
         match run.query.as_mut() {
-            Some(q) => q.feed(stdout),
-            None => run.push_stdout(stdout),
+            Some(q) => {
+                // In-IDE guards (§7.1): stop reading and stop the query once the output or the target count is
+                // over the limit; the accumulated targets are dropped at once (memory).
+                run.query_bytes = run.query_bytes.saturating_add(u64::try_from(stdout.len()).unwrap_or(u64::MAX));
+                let hit = cx.limits.check_query_bytes(run.query_bytes).or_else(|| {
+                    q.feed(stdout);
+                    cx.limits.check_targets(q.count())
+                });
+                if let Some(t) = hit {
+                    run.query = None;
+                    run.too_large = Some(t);
+                    cx.stop_run(&format!("in-IDE limit: {t}"));
+                }
+            }
+            None if run.too_large.is_some() => {}
+            None => run.push_stdout(stdout, cx.limits.max_stdout),
         }
         run.push_stderr(stderr, &prefix);
     }
@@ -2191,12 +2273,13 @@ impl Job for SyncJob {
         }
     }
 
-    fn on_exit(&mut self, _cx: &mut JobCx<'_>, exit: &RunExit) {
+    fn on_exit(&mut self, cx: &mut JobCx<'_>, exit: &RunExit) {
         let prefix = self.prefix.clone();
         if let Some(run) = self.run.as_mut() {
             run.flush_stderr(&prefix);
             if run.stdout_overflow {
-                run.errors.push(format!("output larger than {} MiB was not read completely", MAX_STDOUT >> 20));
+                let mib = cx.limits.max_stdout >> 20;
+                run.errors.push(format!("output larger than {mib} MiB was not read completely"));
             }
             run.exit = Some(exit.clone());
         }

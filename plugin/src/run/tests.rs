@@ -11,12 +11,21 @@
 //! read synchronously by the lookup when a summary needs a test.xml the map does not have yet). Node locations are
 //! answered from the index (targets) and from cached `detect::scan`s of the target's sources (suites/cases), only for
 //! files inside the project root (the host rejects the whole batch otherwise).
+//!
+//! Daemon mode (docs/DESIGN-v3-daemon.md §6.4, §6.6; WP26): test results arrive parsed from `run.bep_poll`
+//! ([`XmlMap::insert_inline`]; rendered back to JUnit XML for the parser by [`suites_xml`]); the lookups answer from
+//! the editor caches only (`target.brief` of the launched labels is prefetched at the launch), so the provider's one
+//! blocking RPC is the `run.bep_poll` of a summary whose results have not arrived yet.
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::daemon::backend::with_index;
+use crate::daemon::client::Core;
+use crate::daemon::conn::{IpcBudget, meter};
+use crate::run::launch::remote;
 use crate::state::Gleisdreieck;
 use gd_bep::console::{self, ConsoleLine};
-use gd_index::{Lang, TargetIndex};
+use gd_index::{IndexQuery, Lang, TargetSummary};
 use gd_runtest::detect::{self, Entry};
 use gd_runtest::testtree::{TargetLookup, TestEvent};
 use openidea_plugin::{
@@ -89,6 +98,10 @@ impl ScanCache {
 
 /// (run key, label, shard, run) → (attempt, absolute test.xml) from the run's BEP.
 pub(crate) type XmlLocations = BTreeMap<(String, String, u32, u32), (u32, String)>;
+/// (run key, label, shard, run) → (attempt, parsed suites) reported by the daemon (`run.bep_poll`).
+pub(crate) type InlineXml = BTreeMap<(String, String, u32, u32), (u32, std::rc::Rc<gd_proto::SuitesWire>)>;
+/// Most daemon-reported results kept (the oldest run keys go first).
+const MAX_INLINE: usize = 4096;
 
 /// Key of a config's run state (parser, test.xml map, token): the project root and the short config id. Per-target
 /// ids hash only the label, so the root keeps two windows that run the same label apart.
@@ -97,6 +110,127 @@ pub fn run_key(root: Option<&str>, short: &str) -> String {
         Some(r) => format!("{short}@{r}"),
         None => short.to_string(),
     }
+}
+
+/// Records daemon-reported suites (as [`XmlMap::insert_inline`], on the bare map).
+pub(crate) fn insert_inline(
+    inline: &mut InlineXml,
+    key: &str,
+    label: &str,
+    shard: u32,
+    run: u32,
+    attempt: u32,
+    suites: gd_proto::SuitesWire,
+) {
+    let k = (key.to_string(), label.to_string(), shard.max(1), run.max(1));
+    if inline.get(&k).is_some_and(|(a, _)| *a > attempt) {
+        return;
+    }
+    if inline.len() >= MAX_INLINE
+        && !inline.contains_key(&k)
+        && let Some(old) = inline.keys().find(|(c, ..)| c != key).or_else(|| inline.keys().next()).cloned()
+    {
+        inline.remove(&old);
+    }
+    inline.insert(k, (attempt, std::rc::Rc::new(suites)));
+}
+
+/// JUnit XML of daemon-reported suites (what `gd_bep::junit::parse` reads back into the same suites).
+pub fn suites_xml(suites: &[gd_proto::TestSuiteWire]) -> String {
+    fn esc(s: &str, out: &mut String) {
+        for c in s.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&apos;"),
+                '\n' => out.push_str("&#10;"),
+                '\r' => out.push_str("&#13;"),
+                '\t' => out.push_str("&#9;"),
+                c => out.push(c),
+            }
+        }
+    }
+    fn text(s: &str, out: &mut String) {
+        for c in s.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                // A literal CR would be normalised away by the XML parser (CR LF → LF).
+                '\r' => out.push_str("&#13;"),
+                c => out.push(c),
+            }
+        }
+    }
+    fn attr(name: &str, v: &str, out: &mut String) {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        esc(v, out);
+        out.push('"');
+    }
+    fn suite(s: &gd_proto::TestSuiteWire, out: &mut String) {
+        out.push_str("<testsuite");
+        attr("name", &s.name, out);
+        if let Some(t) = s.time_s {
+            attr("time", &t.to_string(), out);
+        }
+        out.push('>');
+        for c in &s.cases {
+            out.push_str("<testcase");
+            attr("name", &c.name, out);
+            if let Some(cn) = &c.class_name {
+                attr("classname", cn, out);
+            }
+            if let Some(t) = c.time_s {
+                attr("time", &t.to_string(), out);
+            }
+            if let Some(f) = &c.file {
+                attr("file", f, out);
+            }
+            if let Some(l) = c.line {
+                attr("line", &l.to_string(), out);
+            }
+            out.push('>');
+            if let Some(f) = &c.failure {
+                let el = if f.is_error { "error" } else { "failure" };
+                out.push('<');
+                out.push_str(el);
+                attr("message", &f.message, out);
+                if let Some(k) = &f.kind {
+                    attr("type", k, out);
+                }
+                out.push('>');
+                text(&f.details, out);
+                out.push_str("</");
+                out.push_str(el);
+                out.push('>');
+            }
+            if let Some(m) = &c.skipped {
+                out.push_str("<skipped");
+                attr("message", m, out);
+                out.push_str("/>");
+            }
+            if let Some(o) = &c.stdout {
+                out.push_str("<system-out>");
+                text(o, out);
+                out.push_str("</system-out>");
+            }
+            out.push_str("</testcase>");
+        }
+        for n in &s.suites {
+            suite(n, out);
+        }
+        out.push_str("</testsuite>");
+    }
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>");
+    for s in suites {
+        suite(s, &mut out);
+    }
+    out.push_str("</testsuites>\n");
+    out
 }
 
 /// Records a test.xml location; a later attempt of a flaky test replaces an earlier one.
@@ -122,6 +256,7 @@ pub(crate) fn insert_xml(
 #[derive(Debug, Clone, Default)]
 pub struct XmlMap {
     xml: XmlLocations,
+    inline: InlineXml,
     configs: HashMap<String, ConfigRun>,
     /// Source scans (gutters and test locations).
     pub scans: ScanCache,
@@ -133,6 +268,24 @@ impl XmlMap {
         insert_xml(&mut self.xml, config, label, shard, run, attempt, path);
     }
 
+    /// Records the daemon's parsed test.xml of (config, label, shard, run); a later attempt replaces an earlier one.
+    pub fn insert_inline(
+        &mut self,
+        config: &str,
+        label: &str,
+        shard: u32,
+        run: u32,
+        attempt: u32,
+        suites: gd_proto::SuitesWire,
+    ) {
+        insert_inline(&mut self.inline, config, label, shard, run, attempt, suites);
+    }
+
+    /// The daemon's parsed test.xml of (config, label, shard, run).
+    pub fn inline(&self, config: &str, label: &str, shard: u32, run: u32) -> Option<&gd_proto::SuitesWire> {
+        self.inline.get(&(config.to_string(), label.to_string(), shard, run)).map(|(_, s)| s.as_ref())
+    }
+
     /// The test.xml of (config, label, shard, run), 1-based shard/run.
     pub fn get(&self, config: &str, label: &str, shard: u32, run: u32) -> Option<&str> {
         self.xml.get(&(config.to_string(), label.to_string(), shard, run)).map(|(_, p)| p.as_str())
@@ -141,6 +294,7 @@ impl XmlMap {
     /// A new run of `config` in `root`: forgets its test.xml locations and run state.
     pub fn reset_config(&mut self, config: &str, root: Option<&str>) {
         self.xml.retain(|(c, ..), _| c != config);
+        self.inline.retain(|(c, ..), _| c != config);
         self.configs.insert(config.to_string(), ConfigRun { root: root.map(str::to_string), ..ConfigRun::default() });
     }
 
@@ -168,6 +322,7 @@ impl XmlMap {
     pub fn forget_root(&mut self, root: &str) {
         let mine = |k: &str| k.split_once('@').is_some_and(|(_, r)| r == root);
         self.xml.retain(|(k, ..), _| !mine(k));
+        self.inline.retain(|(k, ..), _| !mine(k));
         self.configs.retain(|k, _| !mine(k));
     }
 }
@@ -218,29 +373,32 @@ pub fn parse(p: &mut Gleisdreieck, config: &str, chunk: &str) -> Vec<PluginTestE
     }
     let mut parser = p.tests.remove(&key).unwrap_or_default();
     let ends = ends_run(chunk);
-    let events = {
-        let Gleisdreieck { engine, test_xml, pending, .. } = &mut *p;
-        let state = root.as_deref().and_then(|r| engine.project(r));
-        let exec_root = state.and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
-        let bep = root.as_deref().and_then(|r| pending.bep_source(r, &short));
-        let XmlMap { xml, scans, .. } = test_xml;
-        let mut lookup = Lookup {
-            config: &key,
-            root: root.as_deref(),
-            ws_root: root.as_deref().map(|r| ws_root_of(state, r)),
-            index: state.map(|s| &s.index),
-            testlogs: state.and_then(|s| s.info.as_ref()).map(|i| i.bazel_testlogs.clone()).filter(|t| !t.is_empty()),
-            xml,
-            scans,
-            reads_left: READS_PER_CALL,
-            bep: bep.map(|run| BepSource { run, exec_root, read: false }),
-        };
-        let mut ev = parser.feed(chunk, &mut lookup);
-        if ends {
-            ev.extend(parser.finish(&mut lookup));
-        }
-        ev
+    let _m = meter::enter("parse");
+    let daemon = root.as_deref().is_some_and(|r| remote::is_daemon(p, r));
+    let ws_root = root.as_deref().map(|r| remote::ws_root(p, r));
+    let exec_root = root.as_deref().map(|r| super::launch::exec_root(p, r)).unwrap_or_default();
+    let testlogs = if daemon { None } else { root.as_deref().and_then(|r| testlogs_of(p, r)) };
+    // The lookup borrows the test.xml map and the runs while the index is borrowed from the plugin state.
+    let mut xml_map = std::mem::take(&mut p.test_xml);
+    let mut pending = std::mem::take(&mut p.pending);
+    let client = root.as_deref().and_then(|r| remote::client(p, r));
+    let cx = FeedCx { chunk, ends, key: &key, root: root.as_deref(), short: &short, ws_root, testlogs, exec_root };
+    let events = match &client {
+        // Daemon mode: the editor caches only (no index RPC), the run's `run.bep_poll` at most once.
+        Some(c) => match c.0.try_borrow_mut() {
+            Ok(mut core) => {
+                // Fills that arrived since the last call (launch prefetches) land in the caches first.
+                remote::collect_now(&mut core);
+                feed(&mut parser, &cx, Facts::Remote(&mut core), &mut pending, &mut xml_map)
+            }
+            Err(_) => Vec::new(),
+        },
+        None => with_index(p, root.as_deref().unwrap_or(""), gd_proto::CallClass::Editor, |q| {
+            feed(&mut parser, &cx, Facts::Local(q), &mut pending, &mut xml_map)
+        }),
     };
+    p.test_xml = xml_map;
+    p.pending = pending;
     p.tests.insert(key.clone(), parser);
     if ends && let Some(c) = p.test_xml.configs.get_mut(&key) {
         c.finished = true;
@@ -248,11 +406,50 @@ pub fn parse(p: &mut Gleisdreieck, config: &str, chunk: &str) -> Vec<PluginTestE
     events.into_iter().map(to_sdk).collect()
 }
 
-fn ws_root_of(state: Option<&gd_engine::ProjectState>, root: &str) -> String {
-    state
-        .and_then(|s| s.workspace_root.clone().or_else(|| s.info.as_ref().map(|i| i.workspace.clone())))
-        .filter(|w| !w.is_empty())
-        .map_or_else(|| root.to_string(), |w| super::norm_root(&w))
+/// What one `parse` call feeds.
+struct FeedCx<'a> {
+    chunk: &'a str,
+    ends: bool,
+    key: &'a str,
+    root: Option<&'a str>,
+    short: &'a str,
+    ws_root: Option<String>,
+    testlogs: Option<String>,
+    exec_root: String,
+}
+
+/// Feeds one chunk to `parser` with a [`Lookup`] over `facts`, the runs and the test.xml map.
+fn feed(
+    parser: &mut gd_runtest::testtree::TestStreamParser,
+    cx: &FeedCx<'_>,
+    facts: Facts<'_>,
+    pending: &mut super::launch::Pending,
+    xml_map: &mut XmlMap,
+) -> Vec<TestEvent> {
+    let bep = cx.root.and_then(|r| pending.bep_source(r, cx.short));
+    let XmlMap { xml, inline, scans, .. } = xml_map;
+    let mut lookup = Lookup {
+        config: cx.key,
+        root: cx.root,
+        ws_root: cx.ws_root.clone(),
+        facts: std::cell::RefCell::new(facts),
+        testlogs: cx.testlogs.clone(),
+        xml,
+        inline,
+        scans,
+        reads_left: READS_PER_CALL,
+        bep: bep.map(|run| BepSource { run, exec_root: cx.exec_root.clone(), read: false }),
+    };
+    let mut ev = parser.feed(cx.chunk, &mut lookup);
+    if cx.ends {
+        ev.extend(parser.finish(&mut lookup));
+    }
+    ev
+}
+
+/// `bazel-testlogs` of the fallback engine's last `bazel info` (the v2.1 test.xml fallback).
+fn testlogs_of(p: &Gleisdreieck, root: &str) -> Option<String> {
+    p.engine.project(root).and_then(|s| s.info.as_ref()).map(|i| i.bazel_testlogs.clone()).filter(|t| !t.is_empty())
 }
 
 /// The `Executed N out of M tests` line that ends a Bazel test invocation (after every summary line, also when
@@ -346,11 +543,17 @@ pub fn select_tests(p: &mut Gleisdreieck, config: &str, tests: &[Vec<String>]) -
         None if adhoc => adhoc_base(p, &root, &short, tests)?,
         None => p.pending.newest_in(&root, &short)?.args.clone(),
     };
-    let index = super::index(p, &root);
-    let lang_of = |label: &str| -> Option<Lang> {
-        let t = index?.get(&super::norm_label(label))?;
-        t.langs.first().copied()
-    };
+    let labels: Vec<String> = tests.iter().filter_map(|t| t.first()).map(|l| super::norm_label(l)).collect();
+    let langs: BTreeMap<String, Lang> = with_index(p, &root, gd_proto::CallClass::Editor, |q| {
+        labels
+            .iter()
+            .filter_map(|l| {
+                let t = q.get(l).ready().flatten()?;
+                Some((l.clone(), t.langs.first().copied()?))
+            })
+            .collect()
+    });
+    let lang_of = |label: &str| -> Option<Lang> { langs.get(&super::norm_label(label)).copied() };
     let argv = gd_runtest::testtree::select_tests(&base, tests, &lang_of)?;
     if adhoc {
         p.pending.remember_selection(&root, &short, argv.clone());
@@ -383,21 +586,55 @@ struct BepSource<'a> {
     read: bool,
 }
 
+/// Where a [`Lookup`] gets target facts from.
+enum Facts<'a> {
+    /// The fallback index (through the `IndexQuery` seam).
+    Local(&'a mut dyn IndexQuery),
+    /// The daemon client's editor caches (no blocking index RPC; misses are prefetched for the next call).
+    Remote(&'a mut Core),
+}
+
+impl Facts<'_> {
+    fn summary(&mut self, label: &str) -> Option<TargetSummary> {
+        match self {
+            Facts::Local(q) => q.get(label).ready().flatten(),
+            Facts::Remote(core) => {
+                let hit = core.caches.briefs.get(&label.to_string()).cloned();
+                match hit {
+                    Some(b) => b.map(|b| remote::summary_of_brief(&b)),
+                    None => {
+                        let key = crate::daemon::cache::FillKey::Briefs(vec![label.to_string()]);
+                        crate::daemon::cache::prefetch(core, key, &mut IpcBudget::none());
+                        None
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Answers the parser's questions from the index, the BEP map and cached scans.
-struct Lookup<'a> {
+struct Lookup<'a, 'f> {
     /// The [`run_key`] of the run.
     config: &'a str,
     root: Option<&'a str>,
     ws_root: Option<String>,
-    index: Option<&'a TargetIndex>,
+    /// `TargetLookup::lang_of` takes `&self`; the seam needs `&mut`.
+    facts: std::cell::RefCell<Facts<'f>>,
     testlogs: Option<String>,
     xml: &'a mut XmlLocations,
+    inline: &'a mut InlineXml,
     scans: &'a mut ScanCache,
     reads_left: u32,
     bep: Option<BepSource<'a>>,
 }
 
-impl Lookup<'_> {
+impl Lookup<'_, '_> {
+    /// The daemon-reported suites of `key` as JUnit XML.
+    fn inline_xml(&self, key: &(String, String, u32, u32)) -> Option<String> {
+        self.inline.get(key).map(|(_, s)| suites_xml(s))
+    }
+
     /// Absolute path of a workspace-relative file, only inside the project root.
     fn abs(&self, ws_rel: &str) -> Option<String> {
         let root = self.root?;
@@ -426,8 +663,14 @@ impl Lookup<'_> {
     }
 
     /// Sources of `label` most likely to hold `suite` first.
+    /// The summary of `label` (fallback index or daemon briefs cache).
+    fn summary(&self, label: &str) -> Option<TargetSummary> {
+        self.facts.try_borrow_mut().ok()?.summary(label)
+    }
+
+    /// Sources of `label` most likely to hold `suite` first.
     fn sources(&self, label: &str, suite: &str) -> Vec<String> {
-        let Some(t) = self.index.and_then(|i| i.get(label)) else { return Vec::new() };
+        let Some(t) = self.summary(label) else { return Vec::new() };
         // pytest suites name their file: `pkg/test_x.py` or `pkg/test_x.py::Class`.
         if let Some(file) = suite.split("::").next().filter(|f| f.ends_with(".py")) {
             return vec![file.to_string()];
@@ -443,20 +686,45 @@ impl Lookup<'_> {
     }
 }
 
-impl TargetLookup for Lookup<'_> {
+impl TargetLookup for Lookup<'_, '_> {
     fn lang_of(&self, label: &str) -> Option<Lang> {
-        self.index?.get(label)?.langs.first().copied()
+        self.summary(label)?.langs.first().copied()
     }
 
     fn test_xml(&mut self, label: &str, shard: u32, run: u32) -> Option<String> {
         let key = (self.config.to_string(), label.to_string(), shard, run);
+        if let Some(text) = self.inline_xml(&key) {
+            return Some(text);
+        }
         let mut from_bep = self.xml.get(&key).map(|(_, p)| p.clone());
         // The summary line can arrive before the root's tick (every 2 s) read the BEP event that names this test.xml:
-        // read the run's BEP now, once per call.
+        // read the run's BEP now, once per call (daemon mode: one `run.bep_poll` within the editor budget).
         if from_bep.is_none()
             && let Some(src) = self.bep.as_mut().filter(|s| !s.read)
         {
             src.read = true;
+            if src.run.remote.is_some()
+                && let Ok(mut facts) = self.facts.try_borrow_mut()
+                && let Facts::Remote(core) = &mut *facts
+            {
+                let mut budget = IpcBudget::editor();
+                let results = super::launch::poll_remote_step(core, src.run, &mut budget);
+                for r in results {
+                    if let Some(x) = r.xml {
+                        insert_inline(
+                            self.inline,
+                            self.config,
+                            &super::norm_label(&r.label),
+                            r.shard,
+                            r.run,
+                            r.attempt,
+                            x,
+                        );
+                    }
+                }
+                drop(facts);
+                return self.inline_xml(&key);
+            }
             for (l, sh, r, attempt, path) in super::launch::read_run_bep(src.run, &src.exec_root) {
                 insert_xml(self.xml, self.config, &super::norm_label(&l), sh, r, attempt, &path);
             }
@@ -486,7 +754,7 @@ impl TargetLookup for Lookup<'_> {
         hint: Option<(&str, u32)>,
     ) -> Option<(String, u32)> {
         let Some(suite) = suite else {
-            let t = self.index?.get(label)?;
+            let t = self.summary(label)?;
             let file = self.abs(t.build_file.as_deref()?)?;
             return Some((file, t.build_line.unwrap_or(1).saturating_sub(1)));
         };

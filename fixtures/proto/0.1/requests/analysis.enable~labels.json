@@ -1,0 +1,13 @@
+{
+  "d": 500,
+  "m": "analysis.enable",
+  "p": {
+    "deps": "self_only",
+    "files": [],
+    "labels": [
+      "//app:server"
+    ],
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

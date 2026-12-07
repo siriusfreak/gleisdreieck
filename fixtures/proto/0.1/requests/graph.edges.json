@@ -1,0 +1,15 @@
+{
+  "d": 800,
+  "m": "graph.edges",
+  "p": {
+    "depth": 2,
+    "dir": "rdeps",
+    "kinds": 3,
+    "label": "//lib:util",
+    "page": {
+      "cursor": "c:42:abc",
+      "limit": 50
+    }
+  },
+  "x": 0
+}

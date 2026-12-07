@@ -1,0 +1,13 @@
+{
+  "d": 800,
+  "m": "diagnostics.get",
+  "p": {
+    "page": {
+      "cursor": "c:42:abc",
+      "limit": 50
+    },
+    "root": "/src/mono/app",
+    "set": "build"
+  },
+  "x": 0
+}

@@ -1,0 +1,15 @@
+{
+  "d": 500,
+  "m": "sync.start",
+  "p": {
+    "interactive": true,
+    "mode": {
+      "patterns": [
+        "//app/..."
+      ],
+      "t": "Patterns"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

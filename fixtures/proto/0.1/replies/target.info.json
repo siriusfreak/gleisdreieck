@@ -1,0 +1,39 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": [
+    {
+      "deps": 8,
+      "flags": 6,
+      "generator": [
+        "server",
+        "java_service"
+      ],
+      "rdeps": 1,
+      "summary": {
+        "build_file": "app/BUILD.bazel",
+        "build_line": 12,
+        "external": false,
+        "is_executable": true,
+        "is_test": false,
+        "kind": "java_binary",
+        "label": "//app:server",
+        "langs": [
+          "Java"
+        ],
+        "main_class": "com.example.Main",
+        "main_file": null,
+        "source": "query",
+        "srcs": [
+          "app/src/Main.java"
+        ],
+        "tags": [
+          "manual"
+        ],
+        "test_class": null
+      }
+    },
+    null
+  ]
+}

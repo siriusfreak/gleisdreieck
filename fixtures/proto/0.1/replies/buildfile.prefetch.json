@@ -1,0 +1,35 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "gen": 42,
+    "labels": [
+      [
+        ":lib",
+        {
+          "flags": 0,
+          "kind": "java_library",
+          "t": "Target"
+        }
+      ],
+      [
+        "//nope:x",
+        {
+          "t": "Missing"
+        }
+      ]
+    ],
+    "loads": [
+      [
+        "//tools:defs.bzl",
+        true
+      ],
+      [
+        "//tools:gone.bzl",
+        false
+      ]
+    ],
+    "pkg": "app"
+  }
+}

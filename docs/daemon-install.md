@@ -1,0 +1,303 @@
+# Installing gleisdreieck-daemon
+
+**Install gleisdreieck-daemon first, then install or update the plugin. If you installed the plugin first, re-select
+'process:gleisdreieck-daemon' in Settings › Plugins after installing the daemon.**
+
+Why: OpenIDEA pins a `process:` permission to the program's path **and file hash at the moment you grant it**. A grant
+made while `gleisdreieck-daemon` was not on your `PATH` pins nothing, and installing the daemon later does not fix that
+grant by itself. Clicking [Retry] cannot fix it either; only selecting the permission again can. Remote projects
+(OpenIDEA server over SSH) fix themselves on the next sync.
+
+gleisdreieck-daemon is an optional helper process for **large Bazel repositories** (hundreds of thousands to millions
+of targets). It indexes the repository outside the IDE, runs syncs and builds, and answers target searches. Without it,
+the plugin uses its in-IDE engine, which is fine for small and medium repositories. There is one daemon per Bazel
+workspace. Every IDE window, IDE instance and command-line client of that workspace shares it.
+
+Contents: [What gets installed](#what-gets-installed) · [Install](#install) · [Connect the IDE](#connect-the-ide) ·
+[Check that it works](#check-that-it-works) · [Upgrade](#upgrade) · [Run it as a service](#run-it-as-a-service-no-processgleisdreieck-daemon-permission) ·
+[Remote projects](#remote-projects-ssh) · [Configuration](#configuration) · [Separate query server](#separate-query-server-queryserver) ·
+[Files](#files-and-directories) · [Troubleshooting](#troubleshooting) · [Uninstall](#uninstall) · [Release builds](#release-builds-maintainers)
+
+## What gets installed
+
+Two files, always in the **same directory**:
+
+| File | What it is | Changes |
+|---|---|---|
+| `gleisdreieck-daemon` | The small **launcher**. This is the program OpenIDEA starts and pins by hash. It finds `gleisdreieckd` next to itself and runs it. | Practically never. It is released once as `launcher-v1`. Every release ships the same bytes. |
+| `gleisdreieckd` | The **engine**: index, Bazel orchestration, RPC server. | Every release. Replacing it never requires approving anything again. |
+
+Supported platforms:
+
+| Platform | Release binaries |
+|---|---|
+| macOS 11 or later, Apple silicon and Intel | `aarch64-apple-darwin`, `x86_64-apple-darwin` |
+| Linux with glibc 2.30 or later (Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9+), x86-64 and ARM64 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` |
+| Other Linux (musl, older glibc, other CPUs) | none; [build from source with cargo](#cargo) |
+| Windows | not yet. The plugin uses its in-IDE engine. |
+
+The binaries are not signed or notarized by Apple. Use `install.sh` or Homebrew on macOS: neither marks the files as
+downloaded from the internet. If you download a tarball **with a browser**, macOS quarantines it and refuses to run it.
+Remove the mark with `xattr -d com.apple.quarantine gleisdreieck-daemon gleisdreieckd`, or `install.sh --from` the
+tarball, which does this for you.
+
+## Install
+
+Use **one** of the three ways below.
+
+### install.sh (recommended on macOS and Linux)
+
+```sh
+curl -fsSL https://github.com/gleisdreieck/gleisdreieck/releases/latest/download/install.sh | sh
+```
+
+What it does:
+
+- Downloads the tarball for your platform and its `SHA256SUMS`, then verifies the checksum.
+- Installs `gleisdreieck-daemon` and `gleisdreieckd` into `~/.local/bin`. The launcher is installed only if it is not
+  there yet, so your IDE approval stays valid. The engine is always brought to the release's version.
+- Prints a hint if `~/.local/bin` is not on your `PATH`.
+
+Useful options (`sh install.sh --help` lists all of them):
+
+| Option | Effect |
+|---|---|
+| `--version 3.0.0` | install that release instead of the newest one |
+| `--bin-dir DIR` | install somewhere else than `~/.local/bin` |
+| `--from DIR` or `--from FILE.tar.gz` | install from a downloaded release (offline). The `SHA256SUMS` file must be next to the tarball. |
+| `--service --workspace DIR` | also start the daemon as a login service for that workspace ([below](#run-it-as-a-service-no-processgleisdreieck-daemon-permission)) |
+| `--force-launcher` | replace an existing launcher that differs from the release's. You then have to approve it again in the IDE. |
+| `--uninstall` | remove both files |
+
+Make sure `~/.local/bin` is on the `PATH` that **the IDE** sees. On macOS, an IDE started from the Dock may not read
+your shell profile. If OpenIDEA cannot find `gleisdreieck-daemon`, choose the file
+`~/.local/bin/gleisdreieck-daemon` for the permission in Settings › Plugins.
+
+### Homebrew (macOS and Linux)
+
+```sh
+brew install gleisdreieck/tap/gleisdreieck-launcher gleisdreieck/tap/gleisdreieck-daemon
+```
+
+Name both formulas. Homebrew's tap trust only trusts the formulas named on the command line, so
+`brew install gleisdreieck/tap/gleisdreieck-daemon` alone stops with "Refusing to load formula
+gleisdreieck/tap/gleisdreieck-launcher from untrusted tap". `brew trust gleisdreieck/tap` also works.
+
+This installs two formulas:
+
+- `gleisdreieck-launcher` installs the launcher-v1 binary as `gleisdreieck-daemon`. It is practically never updated.
+- `gleisdreieck-daemon` installs the engine `gleisdreieckd`.
+
+Homebrew links both into `$(brew --prefix)/bin`, for example `/opt/homebrew/bin`. Homebrew makes that directory
+writable for the `admin` group, and the launcher refuses to run an engine from a directory that others can write to.
+So the launcher formula finds the engine through its own keg instead
+(`libexec/gleisdreieck/gleisdreieckd → $(brew --prefix)/opt/gleisdreieck-daemon/bin/gleisdreieckd`).
+`brew upgrade gleisdreieck-daemon` replaces only the engine. The file OpenIDEA pinned does not change.
+
+### Cargo
+
+Use this way to build from source, for example on Linux systems without release binaries. Run **two commands with
+fixed tags**:
+
+```sh
+# once, ever: the launcher
+cargo install --locked --git https://github.com/gleisdreieck/gleisdreieck --tag launcher-v1 gd-launcher
+# now and for every upgrade (use the newest daemon-v* tag)
+cargo install --locked --profile daemon --git https://github.com/gleisdreieck/gleisdreieck --tag daemon-v3.0.0 gd-daemon
+```
+
+Both programs land in `~/.cargo/bin`. A launcher built with cargo has its own hash, which is fine: OpenIDEA pins
+whatever you approve. It stays valid as long as you **do not run the first command again**. Do not combine the two
+commands into one: cargo would rebuild the launcher on every upgrade and change its hash. Building needs Rust 1.100 or
+later, and `--profile daemon` matters: the default `release` profile makes a smaller, slower daemon that aborts on
+internal errors.
+
+## Connect the IDE
+
+1. Install or update the plugin **after** installing the daemon (see the rule at the top).
+2. On install or update, OpenIDEA asks for the plugin's high-risk permissions. For the daemon these are:
+   - `ipc:~/.cache/gleisdreieck/run/*`: talk to the daemon over its private socket. This is required for daemon mode.
+   - `process:gleisdreieck-daemon`: start the daemon when it is not running yet. You do not need it if the daemon runs
+     [as a service](#run-it-as-a-service-no-processgleisdreieck-daemon-permission).
+   - `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*`: needed only on Linux machines whose home directory is on a network
+     filesystem.
+3. Open the Bazel project. The status bar tooltip shows `Engine: daemon <version> (pid …)` once it is connected.
+
+The plugin decides per project root with the setting **Engine** (`engine`). `auto` is the default and uses the daemon
+whenever it is reachable. `daemon` always uses the daemon, `inIde` never does. Command palette entries: *Bazel: Show Daemon
+Status*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *How to Install gleisdreieck-daemon*.
+
+If the IDE says **"gleisdreieck-daemon was installed after you allowed it"**, clear 'process:gleisdreieck-daemon' in
+Settings › Plugins and select it again. If **"gleisdreieck-daemon changed since you approved it"** appears, the
+launcher file was replaced. Confirm it again in Settings › Plugins. This happens only after `--force-launcher`, a new
+launcher major version, or re-running the cargo launcher command.
+
+## Check that it works
+
+From a terminal, in any directory of your Bazel workspace:
+
+```sh
+gleisdreieck-daemon ensure --project "$PWD" --json   # starts the daemon if needed; prints {"ok":true,"socket":…,"pid":…}
+gleisdreieck-daemon status --project "$PWD"          # {"ok":true,"running":true,…}
+gleisdreieck-daemon print-meta                       # version, build id, protocol, index format
+gleisdreieck-daemon stop --project "$PWD"            # graceful stop (the IDE starts it again when needed)
+```
+
+Every command prints one JSON line. The exit codes are 0 for ok, 2 for a usage error and 3 for an error, with a
+`"code"` explained in [Troubleshooting](#troubleshooting).
+
+## Upgrade
+
+| Installed with | Upgrade with |
+|---|---|
+| install.sh | run `install.sh` again |
+| Homebrew | `brew upgrade gleisdreieck-daemon` |
+| cargo | the **second** cargo command with the new `daemon-v*` tag only |
+
+A running daemon notices the new engine within a minute. At its next idle moment it restarts itself with the new
+engine, keeping the same process id, and the IDE reconnects by itself. Nothing has to be approved again, because the
+launcher does not change.
+
+## Run it as a service (no process:gleisdreieck-daemon permission)
+
+Instead of letting the IDE start the daemon, you can run it as a per-user login service for a workspace. The plugin
+then only needs the `ipc:` permission:
+
+```sh
+sh install.sh --service --workspace ~/src/monorepo                     # with the install
+sh install.sh --service --workspace ~/src/monorepo --alias ~/src/monorepo/java   # also serve a sub-root you open
+```
+
+- **macOS**: writes a launchd agent `~/Library/LaunchAgents/org.gleisdreieck.daemon.<id>.plist` and loads it. The log
+  is `~/Library/Logs/gleisdreieck-daemon/<id>.log`.
+- **Linux**: writes a systemd user unit `~/.config/systemd/user/gleisdreieck-daemon-<id>.service`, then enables and
+  starts it.
+
+`<id>` is the first 12 hex digits of the SHA-256 of the canonical workspace path.
+
+The service runs `gleisdreieck-daemon serve --workspace <dir> --alias <dir> --foreground --idle-exit 0` with the `PATH`
+of the shell that ran `install.sh`. The daemon finds `bazel` or `bazelisk` on that `PATH`. A crashed daemon is
+restarted after 30 s, and `gleisdreieck-daemon stop` stops it until the next login. Add `--trust` to index the workspace
+before any IDE window opens it. To print the unit without installing anything, for example to write your own, use
+`sh install.sh --print-service --workspace DIR`. Remove the service with
+`sh install.sh --uninstall-service --workspace DIR`.
+
+Caveats:
+
+- **macOS privacy (TCC)**: a launchd agent may not read `~/Documents`, `~/Desktop` or iCloud Drive. Keep workspaces
+  served by a service elsewhere, for example `~/src`, or give the launcher Full Disk Access. The daemon reports blocked
+  directories in its status.
+- **Linux, SSH and remote dev boxes**: with `KillUserProcesses=yes` (systemd-logind), logging out kills user processes,
+  including a daemon the IDE started. Run `loginctl enable-linger $USER` so that user services keep running.
+- If the IDE already started a daemon for the workspace, `install.sh --service` stops it first, so that the service can
+  take over. The IDE reconnects by itself.
+
+## Remote projects (SSH)
+
+When OpenIDEA opens a project on another machine, the plugin, the daemon and Bazel all run **on that machine**. Install
+the daemon there, so that `gleisdreieck-daemon` is on the server user's `PATH`. The socket lives under that user's
+`~/.cache/gleisdreieck/run/`. On Linux, if that home directory is on NFS/CIFS/AFS/FUSE, the socket lives in
+`$XDG_RUNTIME_DIR/gleisdreieck/` and the index in `/var/tmp/gleisdreieck-<uid>/`.
+
+## Configuration
+
+Optional: `~/.config/gleisdreieck/daemon.toml`. The daemon never writes it, ignores unknown keys, and reads it at start,
+so run *Bazel: Restart Daemon* after editing it.
+
+```toml
+bazel = "/opt/bazel/bin/bazelisk"   # absolute Bazel program (otherwise bazel/bazelisk from the daemon's PATH)
+disk_budget_gb = 10                 # index, aspect data, BEP files and the query output base; warning at 80 %
+qob_heap_mib = 4096                 # heap of the separate query server (queryServer = separate)
+block_cache_mib = 64                # index block cache
+idle_exit_min = 30                  # exit after this long without IDE windows and jobs
+trust_all_from_cli = false          # allow background indexing without an IDE session
+
+[env]                               # environment overrides for Bazel and git started by the daemon
+JAVA_HOME = "/opt/jdk"
+
+[settings]                          # workspace-level indexing settings; win over every IDE window
+query_server = "separate"
+large_repo_targets = 100000
+extra_flags = ["--config=ci"]
+```
+
+The daemon keeps the environment it was started with. After changing your shell environment (for example `PATH` or
+`JAVA_HOME`), use *Bazel: Restart Daemon* or the `[env]` table above. *Reload Environment* in the IDE does not reach a
+running daemon.
+
+## Separate query server (`queryServer`)
+
+By default (`queryServer = auto`, which means `main`), the daemon indexes with **your** Bazel server, the one your
+builds use. That keeps memory and disk use low. The cost: after a full index, every later Bazel command you run has
+to check more loaded packages and pays a small extra delay. On the synthetic 100 000-target benchmark this was about
+0.1 s per command (`docs/reports/wp27-scale-benchmarks.md`). It grows with the repository.
+
+With `queryServer = separate`, set in the plugin settings or in `daemon.toml` `[settings] query_server`, indexing runs
+on a second Bazel server with its own output base under the daemon's state directory. Your builds then pay nothing.
+The price is a second JVM (heap capped by `qob_heap_mib`, by default the smaller of 25 % of RAM and 8 GiB), a second
+copy of fetched external repositories, and more disk. Use it in very large repositories if your own Bazel commands feel
+slower after indexing.
+
+## Files and directories
+
+| Path | Contents |
+|---|---|
+| `~/.cache/gleisdreieck/run/` | sockets and lock files, private (0700). Must not be a symlink. |
+| `~/.cache/gleisdreieck/ws/<id>/` | per-workspace state: `index/`, `log/daemon.log`, `jobs/`, `qob/` … (`$XDG_CACHE_HOME` and `$GLEISDREIECK_STATE_DIR` move it) |
+| `~/.cache/gleisdreieck/daemons.json` | running daemons (used to pick which one exits first when several are idle) |
+| `~/.config/gleisdreieck/daemon.toml` | optional configuration |
+
+Deleting a workspace's state directory while its daemon is stopped forces a full re-index.
+
+## Troubleshooting
+
+`ensure` and the IDE report these codes (`gleisdreieck-daemon ensure --project DIR --json` shows them directly):
+
+| Code | Meaning and fix |
+|---|---|
+| `engine_missing` | `gleisdreieckd` is not next to the launcher, or it is writable by other users or owned by someone else. Reinstall, or fix the permissions (`chmod 755`). |
+| `path_too_long` | Your home directory path is too long for a local socket. The limit is 54 characters for `$HOME`. Use a shorter home directory, or keep the in-IDE engine. |
+| `unsafe_dir` | `~/.cache/gleisdreieck/run` (or a parent created by us) is not a private directory of yours. Run `chmod 700 ~/.cache/gleisdreieck ~/.cache/gleisdreieck/run`, or delete them. |
+| `crash_loop` | The daemon stopped unexpectedly 3 times in 10 minutes. See *Bazel: Show Daemon Log* (`~/.cache/gleisdreieck/ws/<id>/log/daemon.log`), then *Bazel: Restart Daemon*. |
+| `other_host` | Another machine sharing your home directory runs the daemon for this workspace. Set `GLEISDREIECK_STATE_DIR` to a local directory, or use a local home. |
+| `already_running` | A daemon started with a different cache directory (`XDG_CACHE_HOME`/`GLEISDREIECK_STATE_DIR`) serves the workspace. Stop it with `gleisdreieck-daemon stop --project DIR`. |
+| `no_workspace` | No `MODULE.bazel`, `REPO.bazel` or `WORKSPACE*` file above the project directory. |
+| `incompatible` | The plugin and the daemon are too far apart in version. Update the side the IDE names. |
+| `starting` | The daemon is still starting. The IDE retries by itself. |
+
+The IDE cannot start the daemon ("not found on PATH when this permission was allowed"): see the rule at the top.
+
+## Uninstall
+
+```sh
+sh install.sh --uninstall-service --workspace DIR    # for each service you installed
+sh install.sh --uninstall                            # install.sh installs
+brew uninstall gleisdreieck-daemon gleisdreieck-launcher && brew untap gleisdreieck/tap
+cargo uninstall gd-daemon gd-launcher
+rm -rf ~/.cache/gleisdreieck                         # indexes and logs (stop the daemons first)
+```
+
+## Release builds (maintainers)
+
+Releases are built locally with `scripts/release-daemon.sh`. There is no CI pipeline. Only the integrator uploads,
+with `gh release`.
+
+1. **Once:** `scripts/release-daemon.sh launcher --tag launcher-v1` builds `gleisdreieck-daemon-launcher-<triple>` and
+   `SHA256SUMS` and checks them against the pin `packaging/launcher-v1.sha256`. The build is byte-reproducible for the
+   same source and toolchain. The integrator publishes them as the `launcher-v1` release. The launcher is never built
+   again for a daemon release.
+2. **Every release:** tag `daemon-v<version>` (the version must equal gd-daemon's Cargo version), then
+   `scripts/release-daemon.sh daemon --tag daemon-v<version>`. The script:
+   - downloads the `launcher-v1` assets and verifies them against the pin;
+   - builds `gleisdreieckd` with `--profile daemon` and `--remap-path-prefix`, then checks that no build path is
+     embedded;
+   - packs `gleisdreieck-daemon-<version>-<triple>.tar.gz` deterministically and checks that each tarball's
+     `bin/gleisdreieck-daemon` has the launcher-v1 hash;
+   - writes `SHA256SUMS` and renders `homebrew/gleisdreieck-{launcher,daemon}.rb` for the tap.
+
+   Upload the tarballs, the launcher assets, `install.sh` and `SHA256SUMS`, as the script prints.
+3. Linux binaries need `cargo-zigbuild` and zig (`scripts/release-daemon.sh tools` installs both into
+   `~/.cache/gd-release-tools`). Without them, the release has macOS binaries only and Linux users build from source.
+
+Tests: `packaging/tests/run.sh` (fast, offline) and `packaging/tests/e2e.sh` (real builds, install.sh, cargo install,
+Homebrew, launchd; see `docs/reports/wp28-distribution.md`).

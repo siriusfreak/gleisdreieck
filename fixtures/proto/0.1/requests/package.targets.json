@@ -1,0 +1,15 @@
+{
+  "d": 800,
+  "m": "package.targets",
+  "p": {
+    "filter": {
+      "t": "Test"
+    },
+    "page": {
+      "cursor": "c:42:abc",
+      "limit": 50
+    },
+    "pkg": "app"
+  },
+  "x": 0
+}

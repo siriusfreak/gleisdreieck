@@ -1,0 +1,89 @@
+{
+  "description": "T1 shards stream the generator's records for the requested packages (main lane with --noblock_for_lock, qob lane with its options), paced like a loading Bazel; exit 0.",
+  "serves": [
+    "WP23: full T1 sharded build, lazy/delta queries; result equal to one unsharded //... query",
+    "WP22b: P2 T1 shards on both lanes"
+  ],
+  "pacing": {
+    "query_start_ms": 100,
+    "query_chunk_records": 1000,
+    "query_chunk_ms": 20
+  },
+  "selftest": [
+    {
+      "name": "main shard",
+      "argv": [
+        "--noblock_for_lock",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          10,
+          10
+        ],
+        "stderr": [
+          "Starting local Bazel server (8.2.0)"
+        ]
+      }
+    },
+    {
+      "name": "qob shard",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, set(//p2/sub:all //p3/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          10,
+          10
+        ]
+      }
+    },
+    {
+      "name": "authoritative package list",
+      "argv": [
+        "query",
+        "//...",
+        "--output=package",
+        "--keep_going",
+        "--order_output=no"
+      ],
+      "expect": {
+        "exit": 3,
+        "stdout_lines": [
+          4,
+          4
+        ],
+        "stderr": [
+          "UNDEFINED_SOURCES"
+        ]
+      }
+    }
+  ]
+}

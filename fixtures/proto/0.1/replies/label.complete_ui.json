@@ -1,0 +1,35 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "complete": false,
+    "items": [
+      {
+        "detail": "java_binary",
+        "kind": "target",
+        "text": "//app:server"
+      },
+      {
+        "detail": null,
+        "kind": "package",
+        "text": "//app/sub"
+      },
+      {
+        "detail": null,
+        "kind": "directory",
+        "text": "//app/dir/"
+      },
+      {
+        "detail": null,
+        "kind": "repo",
+        "text": "@rules_java"
+      },
+      {
+        "detail": null,
+        "kind": "bzl_file",
+        "text": "//tools:defs.bzl"
+      }
+    ]
+  }
+}

@@ -173,6 +173,13 @@ pub struct Meta {
     pub session: Option<String>,
     /// Keys of the once-per-session notifications already shown in [`Meta::session`].
     pub session_once: BTreeSet<String>,
+    /// The last sync stopped at an in-IDE guard (`ProjectState::too_large`, docs/DESIGN-v3-daemon.md §7.1). Omitted
+    /// when absent, so records without it are byte-identical to v2.1 ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub too_large: Option<crate::TooLarge>,
+    /// BUILD file count of a *large* root (`ProjectState::large_build_files`). Omitted when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub large_build_files: Option<u32>,
 }
 
 impl Meta {

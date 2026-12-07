@@ -1,0 +1,149 @@
+{
+  "description": "Heap model: every query record retains 10 MB on the main server (max 1 GiB from -Xmx1g): heap probes report it (`info used-heap-size-after-gc max-heap-size`), `shutdown` frees it; qob with --nokeep_state_after_build stays at the base.",
+  "serves": [
+    "WP22b: heap policy for both lanes (probe after shards, > 70 % → shutdown qob / ask for main)"
+  ],
+  "heap": {
+    "base_mb": 50,
+    "query_kb_per_record": 10240
+  },
+  "selftest": [
+    {
+      "name": "load main",
+      "argv": [
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, //...)",
+      "expect": {
+        "exit": 3
+      }
+    },
+    {
+      "name": "probe main",
+      "argv": [
+        "--host_jvm_args=-Xmx1g",
+        "info",
+        "used-heap-size-after-gc",
+        "max-heap-size"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "used-heap-size-after-gc: 250MB",
+          "max-heap-size: 1024MB"
+        ]
+      }
+    },
+    {
+      "name": "load main more",
+      "argv": [
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, //...) + kind(rule, @ext_000//...)",
+      "expect": {
+        "exit": 3
+      }
+    },
+    {
+      "name": "probe main > 70 %",
+      "argv": [
+        "--host_jvm_args=-Xmx1g",
+        "info",
+        "used-heap-size-after-gc"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "480MB"
+        ]
+      }
+    },
+    {
+      "name": "qob",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, //...)",
+      "expect": {
+        "exit": 3
+      }
+    },
+    {
+      "name": "probe qob",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "info",
+        "used-heap-size-after-gc"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "50MB"
+        ]
+      }
+    },
+    {
+      "name": "shutdown main",
+      "argv": [
+        "--host_jvm_args=-Xmx1g",
+        "shutdown"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "name": "probe after shutdown",
+      "argv": [
+        "--host_jvm_args=-Xmx1g",
+        "info",
+        "used-heap-size-after-gc"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "50MB"
+        ],
+        "stderr": [
+          "Starting local Bazel server"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "description": "Query failures that name no package: every query whose expression contains //p1/sub exits 7 (\"Evaluation of query … failed\"), the first one naming //p3/sub exits 2 (command-line error). Shards are halved down to single packages.",
+  "serves": [
+    "WP23: exit 2/7 with errors not attributable to packages → halve the shard and retry, down to single packages"
+  ],
+  "rules": [
+    {
+      "name": "p1-exit7",
+      "when": {
+        "command": [
+          "query"
+        ],
+        "patterns_contain": [
+          "//p1/sub"
+        ]
+      },
+      "then": {
+        "exit": 7,
+        "work": false,
+        "stderr": "ERROR: Evaluation of query \"kind(rule, set(...))\" failed: errors were encountered while computing transitive closure\n"
+      }
+    },
+    {
+      "name": "p3-exit2-once",
+      "when": {
+        "command": [
+          "query"
+        ],
+        "patterns_contain": [
+          "//p3/sub"
+        ],
+        "times": 1
+      },
+      "then": {
+        "exit": 2,
+        "work": false
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "shard with p1",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 7,
+        "stdout_lines": [
+          0,
+          0
+        ],
+        "stderr": [
+          "Evaluation of query"
+        ]
+      }
+    },
+    {
+      "name": "half without p1",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          5,
+          5
+        ]
+      }
+    },
+    {
+      "name": "p3 first",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p3/sub:all))",
+      "expect": {
+        "exit": 2,
+        "stderr": [
+          "ERROR: Unrecognized option"
+        ]
+      }
+    },
+    {
+      "name": "p3 retry",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p3/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          5,
+          5
+        ]
+      }
+    }
+  ]
+}

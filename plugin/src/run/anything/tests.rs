@@ -128,3 +128,38 @@ fn completion_offers_labels_flags_and_commands_in_utf16_spans() {
     assert!(complete(&mut p, ROOT, "bazel", "env", "//java", 6).is_empty());
     assert!(complete(&mut p, ROOT, "bazel", "arguments", "", 99).len() <= 200);
 }
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, daemon_plugin, mirror_peer, peer, sample_index};
+    use gd_proto::methods::{self as m, Method};
+    use gd_proto::testkit::Script;
+
+    #[test]
+    fn suggestions_and_completion_use_the_quick_search() {
+        let mut d = daemon_plugin(mirror_peer(sample_index()), 10);
+        let tests = d.host.run_anything_suggest(&mut d.p, "bazel", "bazel test FooT");
+        assert_eq!(labels(&tests), ["bazel test //java/com/x:FooTest"]);
+        assert_eq!(tests[0].detail.as_deref(), Some("java_test"));
+        let runs = labels(&d.host.run_anything_suggest(&mut d.p, "bazel", "bazel run "));
+        assert_eq!(runs, ["bazel run //:tool", "bazel run //java/com/x:app"]);
+        assert_eq!(d.sent(m::TargetSearchQuick::NAME), 2);
+        let req = d.peer.requests().into_iter().find(|r| r.method == m::TargetSearchQuick::NAME).unwrap();
+        assert!(req.params::<m::TargetSearchQuick>().unwrap().page.limit <= 50);
+        let items = complete(&mut d.p, ROOT, "bz-adhoc-test", "arguments", "test //java/com/x:Foo", 21);
+        assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["//java/com/x:FooTest"]);
+        assert!(DaemonPlugin::waited_us("suggest") <= 150_000);
+    }
+
+    #[test]
+    fn a_silent_daemon_costs_150_ms_per_popup_call() {
+        let peer = peer();
+        peer.fallback(|r| if r.method == m::HelloM::NAME { Script::Default } else { Script::Silence });
+        let mut d = daemon_plugin(peer, 10);
+        assert!(d.host.run_anything_suggest(&mut d.p, "bazel", "bazel test Foo").is_empty());
+        let waited = DaemonPlugin::waited_us("suggest");
+        assert!((140_000..=150_000).contains(&waited), "{waited}");
+        assert!(complete(&mut d.p, ROOT, "bz-adhoc-test", "arguments", "test //a", 8).is_empty());
+        assert!(DaemonPlugin::waited_us("suggest") <= 150_000);
+    }
+}

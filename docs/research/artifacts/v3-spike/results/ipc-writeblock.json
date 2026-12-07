@@ -1,0 +1,15 @@
+{
+ "run": "node docs/research/artifacts/v3-spike/run-writeblock.mjs /tmp/gd-v3-wp19/rt-wb (2026-12-07, v0.1.58-nightly.20261205, macOS aarch64)",
+ "chunk_256": {
+  "ms": 5003,
+  "result": "{\"kind\":\"internal\",\"message\":\"plugin \\\"gdspike.ipc\\\" timed out after 5s\",\"data\":null}",
+  "writes_completed": 32,
+  "last_total_before_block": 8192
+ },
+ "chunk_1024": {
+  "ms": 5008,
+  "result": "{\"kind\":\"internal\",\"message\":\"plugin \\\"gdspike.ipc\\\" timed out after 5s\",\"data\":null}",
+  "writes_completed": 7,
+  "last_total_before_block": 7168
+ }
+}

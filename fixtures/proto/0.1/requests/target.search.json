@@ -1,0 +1,19 @@
+{
+  "d": 250,
+  "m": "target.search",
+  "p": {
+    "filter": {
+      "in_scope_only": true,
+      "kind": {
+        "t": "Runnable"
+      },
+      "repo": ""
+    },
+    "page": {
+      "cursor": "c:42:abc",
+      "limit": 50
+    },
+    "query": "serv"
+  },
+  "x": 0
+}

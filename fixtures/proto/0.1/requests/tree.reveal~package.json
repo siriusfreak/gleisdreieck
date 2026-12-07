@@ -1,0 +1,12 @@
+{
+  "d": 800,
+  "m": "tree.reveal",
+  "p": {
+    "root": "/src/mono/app",
+    "target": {
+      "pkg": "app",
+      "t": "Package"
+    }
+  },
+  "x": 0
+}

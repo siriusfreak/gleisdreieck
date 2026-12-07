@@ -1,0 +1,13 @@
+{
+  "d": 5,
+  "m": "label.resolve",
+  "p": {
+    "from_pkg": "app",
+    "labels": [
+      ":server",
+      "//lib:util",
+      "Main.java"
+    ]
+  },
+  "x": 0
+}

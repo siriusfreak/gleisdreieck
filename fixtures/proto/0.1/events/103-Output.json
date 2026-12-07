@@ -1,0 +1,11 @@
+{
+  "ev": {
+    "channel": "bazel",
+    "job": 9,
+    "t": "Output",
+    "text": "INFO: Build completed\n",
+    "truncated": true
+  },
+  "root": "/src/mono/app",
+  "seq": 103
+}

@@ -1,0 +1,65 @@
+{
+  "description": "Lane assertions (exit 2): `build` in the query output base (it would re-point the workspace's bazel-* symlinks, R-10) and --notrack_incremental_state / --nokeep_state_after_build on the main output base (they wipe the user's analysis graph, R-5). The two lanes have separate servers and locks.",
+  "serves": [
+    "WP22b: qob options never on main; qob never asked to build (§5.3.6)"
+  ],
+  "selftest": [
+    {
+      "name": "qob build",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "build",
+        "//p0/sub:t0"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": [
+          "lane assertion: 'build' must never run in the query output base"
+        ]
+      }
+    },
+    {
+      "name": "qob flags on main",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 2,
+        "stderr": [
+          "must never be sent to the main output base"
+        ]
+      }
+    },
+    {
+      "name": "separate servers",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "info",
+        "server_pid",
+        "output_base"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "/state/qob"
+        ]
+      }
+    }
+  ]
+}

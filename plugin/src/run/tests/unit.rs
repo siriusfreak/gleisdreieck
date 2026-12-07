@@ -219,16 +219,18 @@ fn select_tests_uses_the_exported_args_or_the_newest_adhoc_run() {
 fn locations_outside_the_root_and_without_index_are_omitted() {
     let host = MockHost::install().with_capabilities(ALL_CAPS);
     let p = plugin(ALL_CAPS);
-    let state = p.engine.project(ROOT);
+    let mut index: &gd_index::TargetIndex = &p.engine.project(ROOT).unwrap().index;
     let mut xml = BTreeMap::new();
+    let mut inline = BTreeMap::new();
     let mut scans = ScanCache::default();
     let mut l = Lookup {
         config: ADHOC,
         root: Some(ROOT),
         ws_root: Some(ROOT.to_string()),
-        index: state.map(|s| &s.index),
+        facts: std::cell::RefCell::new(Facts::Local(&mut index)),
         testlogs: None,
         xml: &mut xml,
+        inline: &mut inline,
         scans: &mut scans,
         reads_left: READS_PER_CALL,
         bep: None,
@@ -257,13 +259,16 @@ fn test_xml_reads_are_capped_at_one_mib() {
     xml.insert((ADHOC.to_string(), "//a:b".to_string(), 1, 1), (1, "/out/big.xml".to_string()));
     xml.insert((ADHOC.to_string(), "//a:c".to_string(), 1, 1), (1, "/out/ok.xml".to_string()));
     let mut scans = ScanCache::default();
+    let mut inline = BTreeMap::new();
+    let mut empty = gd_index::TargetIndex::default();
     let mut l = Lookup {
         config: ADHOC,
         root: Some(ROOT),
         ws_root: None,
-        index: None,
+        facts: std::cell::RefCell::new(Facts::Local(&mut empty)),
         testlogs: Some("/out/testlogs".into()),
         xml: &mut xml,
+        inline: &mut inline,
         scans: &mut scans,
         reads_left: 0,
         bep: None,
@@ -369,4 +374,252 @@ fn passing_java_cases_come_from_the_runs_bep_even_before_the_tick_read_it() {
     let passes = "C://java:failing_test:com.example.multilang.FailingTest:passes";
     assert!(ids.contains(passes), "{ids:?}");
     assert!(events.iter().any(|e| matches!(e, PluginTestEvent::Passed(t) if t.id == passes)));
+}
+
+// ------------------------------------------------------------------------------------------------ daemon mode (WP26)
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, RUNS_DIR, daemon_plugin, mirror_peer};
+    use gd_proto::methods::{self as m, Method};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn java_index() -> gd_index::TargetIndex {
+        let mut t = summary("//java:test", "java_test", 20, &["java/com/example/multilang/LibTest.java"]);
+        t.test_class = Some("com.example.multilang.LibTest".into());
+        let mut f = summary("//java:failing_test", "java_test", 32, &["java/com/example/multilang/FailingTest.java"]);
+        f.test_class = Some("com.example.multilang.FailingTest".into());
+        let mut index = gd_index::TargetIndex::default();
+        index.targets = vec![t, f];
+        index.finish();
+        index
+    }
+
+    fn suites(file: &str) -> gd_proto::SuitesWire {
+        gd_bep::junit::parse(&read(&format!("{ML}/testlogs/java/java/{file}/test.xml")))
+            .unwrap()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    /// A daemon that reports both Java tests' parsed test.xml from `run.bep_poll` (two pages), and a compiler error.
+    fn bep_peer(polls: Arc<AtomicU64>) -> gd_proto::testkit::ScriptedPeer {
+        let peer = mirror_peer(java_index());
+        peer.on_typed::<m::RunBepPoll>(move |p| {
+            assert!(p.path.starts_with(RUNS_DIR), "{}", p.path);
+            polls.fetch_add(1, Ordering::Relaxed);
+            let result = |label: &str, file: &str, status: &str| gd_proto::TestResultWire {
+                label: label.into(),
+                status: status.into(),
+                shard: 1,
+                run: 1,
+                attempt: 1,
+                xml: Some(suites(file)),
+            };
+            Ok(match p.after {
+                0 => gd_proto::RunBepPage {
+                    results: vec![result("//java:test", "test", "PASSED")],
+                    next: 100,
+                    ..Default::default()
+                },
+                _ => gd_proto::RunBepPage {
+                    results: vec![result("//java:failing_test", "failing_test", "FAILED")],
+                    diags: vec![gd_proto::FileDiags {
+                        path: "/project/java/Lib.java".into(),
+                        diags: vec![gd_proto::BuildDiagWire {
+                            path: "/project/java/Lib.java".into(),
+                            line: 3,
+                            message: "cannot find symbol".into(),
+                            ..Default::default()
+                        }],
+                    }],
+                    finished: true,
+                    next: 200,
+                },
+            })
+        });
+        peer
+    }
+
+    fn launch_java(d: &mut DaemonPlugin) -> (String, String) {
+        let configs = crate::run::configs::execution_configurations(&mut d.p, ROOT);
+        d.host.set_execution_configurations(configs);
+        let ctx = d.host.invocation();
+        let l = crate::run::launch::Launch::new(
+            ROOT,
+            gd_runtest::argv::Mode::Test,
+            vec!["//java:test".into(), "//java:failing_test".into()],
+        );
+        let crate::run::launch::Launched::Run { op, config } = crate::run::launch::launch(&mut d.p, &ctx, l).unwrap()
+        else {
+            panic!("not started")
+        };
+        (op, config)
+    }
+
+    #[test]
+    fn daemon_runs_write_their_bep_in_the_run_directory_and_ticks_poll_it() {
+        let polls = Arc::new(AtomicU64::new(0));
+        let mut d = daemon_plugin(bep_peer(polls.clone()), 2);
+        let (op, config) = launch_java(&mut d);
+        assert_eq!(config, "bz-adhoc-test");
+        let run = d.p.pending.get(&op).unwrap();
+        let bep = run.bep.clone().unwrap();
+        assert_eq!(bep, format!("{RUNS_DIR}/{}-adhoc-0.json", gd_engine::persist::root_hash(ROOT)));
+        assert!(run.remote.is_some());
+        assert!(d.host.configuration_runs()[0].2.contains(&format!("--build_event_json_file={bep}")));
+        // Briefs of the launched labels are prefetched for the test tree's lookups.
+        assert_eq!(d.sent(m::TargetBrief::NAME), 1);
+        // Ticks: send (no waiting), then claim.
+        assert!(crate::run::launch::poll_live(&mut d.p, ROOT));
+        assert_eq!(polls.load(Ordering::Relaxed), 1);
+        crate::run::launch::poll_live(&mut d.p, ROOT);
+        let key = run_key(Some(ROOT), &config);
+        assert!(d.p.test_xml.inline(&key, "//java:test", 1, 1).is_some());
+        assert!(DaemonPlugin::waited_us("bep_poll") <= 10_000);
+        // `run-exited`: one last poll within the event budget; the compiler diagnostics are published.
+        let ctx = d.host.invocation();
+        let exited = serde_json::json!({"id": op, "config": config, "status": 1, "killed": false}).to_string();
+        crate::run::launch::on_run_event(&mut d.p, "run-exited", &exited, &ctx);
+        assert!(d.p.test_xml.inline(&key, "//java:failing_test", 1, 1).is_some());
+        let rb = d.p.pending.get(&op).unwrap().remote.clone().unwrap();
+        assert!(rb.finished && rb.published, "{rb:?}");
+        assert_eq!(crate::effects::published_for("/project/java/Lib.java").len(), 1);
+        assert!(DaemonPlugin::waited_us("run_exited") <= 10_000);
+        assert!(!crate::run::launch::poll_live(&mut d.p, ROOT), "nothing left to poll");
+        // No file of the daemon's run directory is read by the plugin.
+        assert!(openidea_plugin::host::fs::read_file(&bep).is_err());
+    }
+
+    #[test]
+    fn the_test_tree_reads_daemon_results_with_one_poll_per_call() {
+        let polls = Arc::new(AtomicU64::new(0));
+        let mut d = daemon_plugin(bep_peer(polls.clone()), 2);
+        let (_, config) = launch_java(&mut d);
+        let events =
+            feed_console(&mut d.p, &crate::run::full_config_id(&config), &read(&format!("{ML}/test-output/java.txt")));
+        let ids = check_tree(&events);
+        assert!(ids.contains("T://java:test") && ids.contains("T://java:failing_test"), "{ids:?}");
+        // Passing Java cases exist only in test.xml: they came from the daemon's parsed suites.
+        assert!(ids.contains("C://java:test:com.example.multilang.LibTest:joinsParts"), "{ids:?}");
+        let failed = events.iter().find_map(|e| match e {
+            PluginTestEvent::Failed(f) if f.id.ends_with(":fails") => Some(f),
+            _ => None,
+        });
+        let failed = failed.expect("failed case");
+        assert_eq!((failed.expected.as_deref(), failed.actual.as_deref()), (Some("5"), Some("4")));
+        // The target's location from the briefs cache (BUILD line).
+        let tl = start_of(&events, "T://java:test").location.clone().unwrap();
+        assert_eq!((tl.path.as_str(), tl.range.start.line), ("/project/java/BUILD.bazel", 19));
+        assert!(polls.load(Ordering::Relaxed) <= 2);
+        assert!(DaemonPlugin::waited_us("parse") <= 8_000);
+        let _ = m::RunBepPoll::NAME;
+    }
+
+    #[test]
+    fn a_silent_daemon_costs_the_test_tree_at_most_the_editor_budget() {
+        let peer = mirror_peer(java_index());
+        let mut d = daemon_plugin(peer.clone(), 2);
+        let (_, config) = launch_java(&mut d);
+        // The daemon stops answering after the launch.
+        peer.fallback(|_| gd_proto::testkit::Script::Silence);
+        peer.on(m::RunBepPoll::NAME, |_| gd_proto::testkit::Script::Silence);
+        peer.on(m::TargetBrief::NAME, |_| gd_proto::testkit::Script::Silence);
+        crate::daemon::conn::meter::reset();
+        let events =
+            feed_console(&mut d.p, &crate::run::full_config_id(&config), &read(&format!("{ML}/test-output/java.txt")));
+        let ids = check_tree(&events);
+        assert!(ids.contains("T://java:failing_test"), "{ids:?}");
+        let waited = DaemonPlugin::waited_us("parse");
+        assert!(waited <= 8_000, "{waited}");
+        // The ticks never wait.
+        crate::run::launch::poll_live(&mut d.p, ROOT);
+        assert!(DaemonPlugin::waited_us("bep_poll") <= 1_000);
+    }
+
+    #[test]
+    fn daemon_suites_round_trip_through_junit_xml() {
+        for file in ["test", "failing_test"] {
+            let s = suites(file);
+            let back: gd_proto::SuitesWire =
+                gd_bep::junit::parse(&suites_xml(&s)).unwrap().into_iter().map(Into::into).collect();
+            assert_eq!(back, s, "{file}");
+        }
+        let tricky = vec![gd_proto::TestSuiteWire {
+            name: "a<&>\"'b".into(),
+            time_s: Some(1.5),
+            cases: vec![gd_proto::TestCaseWire {
+                name: "c\nd\te".into(),
+                class_name: Some("x.Y".into()),
+                time_s: Some(0.25),
+                failure: Some(gd_proto::FailureWire {
+                    message: "m & n".into(),
+                    kind: Some("T".into()),
+                    details: "trace <a>\n  at x".into(),
+                    is_error: true,
+                }),
+                skipped: None,
+                stdout: Some("out & <err>".into()),
+                file: Some("a/b.py".into()),
+                line: Some(7),
+            }],
+            suites: vec![gd_proto::TestSuiteWire { name: "nested".into(), ..Default::default() }],
+        }];
+        let back: gd_proto::SuitesWire =
+            gd_bep::junit::parse(&suites_xml(&tricky)).unwrap().into_iter().map(Into::into).collect();
+        assert_eq!(back, tricky);
+    }
+
+    #[test]
+    fn daemon_suites_with_control_characters_and_crlf_round_trip() {
+        // Test output often carries ANSI colours and CR LF line ends.
+        let s = vec![gd_proto::TestSuiteWire {
+            name: "s".into(),
+            cases: vec![gd_proto::TestCaseWire {
+                name: "c".into(),
+                failure: Some(gd_proto::FailureWire {
+                    message: "\u{1b}[31mred\u{1b}[0m\r\nnext".into(),
+                    kind: None,
+                    details: "line 1\r\n\u{1b}[1mbold\u{1b}[0m ]]> \u{7}".into(),
+                    is_error: false,
+                }),
+                stdout: Some("a\r\nb\u{1b}[0m".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        let back: gd_proto::SuitesWire =
+            gd_bep::junit::parse(&suites_xml(&s)).unwrap().into_iter().map(Into::into).collect();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn inline_results_are_bounded_and_keep_the_newest_attempt() {
+        let mut m = XmlMap::default();
+        m.insert_inline(
+            "k",
+            "//a:b",
+            1,
+            1,
+            2,
+            vec![gd_proto::TestSuiteWire { name: "two".into(), ..Default::default() }],
+        );
+        m.insert_inline(
+            "k",
+            "//a:b",
+            1,
+            1,
+            1,
+            vec![gd_proto::TestSuiteWire { name: "one".into(), ..Default::default() }],
+        );
+        assert_eq!(m.inline("k", "//a:b", 1, 1).unwrap()[0].name, "two");
+        for i in 0..(MAX_INLINE + 10) {
+            m.insert_inline("other", &format!("//x:{i}"), 1, 1, 1, Vec::new());
+        }
+        assert!(m.inline.len() <= MAX_INLINE);
+        m.reset_config("other", Some(ROOT));
+        assert!(m.inline.keys().all(|(c, ..)| c != "other"));
+    }
 }

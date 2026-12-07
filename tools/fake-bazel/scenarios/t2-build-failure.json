@@ -1,0 +1,44 @@
+{
+  "description": "A T2 shard naming a target of a package that fails to load (generator broken.txt or `broken_packages`) and an unknown target: Bazel's ERROR lines, exit 1, BEP finished with BUILD_FAILURE; the other targets' events and infos are complete.",
+  "serves": [
+    "WP24b: shard failures with --keep_going (diagnostics, infos of the good targets committed)"
+  ],
+  "broken_packages": [
+    "p3/sub"
+  ],
+  "selftest": [
+    {
+      "name": "failing shard",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//broken/b0:broken\n//p3/sub:t0\n//p2/sub:nope\n",
+      "expect": {
+        "exit": 1,
+        "stderr": [
+          "UNDEFINED_SOURCES",
+          "no such target '//p2/sub:nope'",
+          "ERROR: Build did NOT complete successfully"
+        ],
+        "bep": [
+          "\"name\":\"BUILD_FAILURE\"",
+          "//p1/sub:t1"
+        ]
+      }
+    }
+  ]
+}

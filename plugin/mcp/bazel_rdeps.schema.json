@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bazel_rdeps",
+  "description": "Targets that depend on a Bazel target (reverse dependencies from the IDE's index).",
+  "type": "object",
+  "properties": {
+    "label": {
+      "type": "string",
+      "description": "The target whose dependents are listed, e.g. \"//java/com/example:lib\"."
+    },
+    "depth": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3,
+      "default": 1,
+      "description": "1 = direct dependents only; 2–3 also follows their dependents."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 100,
+      "description": "Most targets returned."
+    }
+  },
+  "required": ["label"],
+  "additionalProperties": false
+}

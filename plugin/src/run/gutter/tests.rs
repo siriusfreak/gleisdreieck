@@ -262,3 +262,61 @@ fn perf_gutters_on_a_large_test_file() {
     println!("worst gutter call: {worst:?} (budget 10 ms native)");
     assert!(worst < std::time::Duration::from_millis(30), "{worst:?}");
 }
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, daemon_plugin, mirror_peer, peer, sample_index};
+    use gd_proto::methods::{self as m, Method};
+    use gd_proto::testkit::Script;
+
+    #[test]
+    fn gutters_are_the_fallback_gutters_with_one_blocking_rpc() {
+        let host = MockHost::install().with_capabilities(ALL_CAPS);
+        let mut local = plugin(ALL_CAPS);
+        let build = doc(&abs("java/com/x/BUILD.bazel"), "starlark", BUILD);
+        let src = doc(&abs("java/com/x/FooTest.java"), "java", FOO_TEST);
+        let want_build = actions(&mut local, &build);
+        let want_src = actions(&mut local, &src);
+        drop(host);
+        let mut d = daemon_plugin(mirror_peer(sample_index()), 10);
+        assert_eq!(actions(&mut d.p, &build), want_build);
+        assert_eq!(d.sent(m::LabelResolve::NAME), 1, "one batch for every target of the file");
+        assert!(DaemonPlugin::waited_us("gutter") <= 8_000);
+        // Cached: no further RPC.
+        assert_eq!(actions(&mut d.p, &build), want_build);
+        assert_eq!(d.sent(m::LabelResolve::NAME), 1);
+        assert_eq!(actions(&mut d.p, &src), want_src);
+        assert_eq!(d.sent(m::FileOwners::NAME), 1, "owners and executables in one fill");
+        assert!(DaemonPlugin::waited_us("gutter") <= 8_000);
+    }
+
+    #[test]
+    fn a_silent_daemon_costs_eight_ms_and_guesses_from_the_rule_class() {
+        let peer = peer();
+        peer.fallback(|r| if r.method == m::HelloM::NAME { Script::Default } else { Script::Silence });
+        let mut d = daemon_plugin(peer, 10);
+        let acts = actions(&mut d.p, &doc(&abs("java/com/x/BUILD.bazel"), "starlark", BUILD));
+        let tips: Vec<&str> = acts.iter().map(|a| a.tooltip.as_str()).collect();
+        assert_eq!(tips[1], "Test //java/com/x:FooTest");
+        assert_eq!(tips[2], "Run //java/com/x:app");
+        let waited = DaemonPlugin::waited_us("gutter");
+        assert!(waited <= 8_000, "{waited}");
+        // Sources: unknown owners → no actions (the next edit/save/focus asks again).
+        assert!(actions(&mut d.p, &doc(&abs("java/com/x/FooTest.java"), "java", FOO_TEST)).is_empty());
+        assert!(DaemonPlugin::waited_us("gutter") <= 8_000);
+        let _ = m::FileOwners::NAME;
+    }
+
+    #[test]
+    fn a_daemon_that_closes_mid_call_does_not_spin_the_provider() {
+        // EOF reads return at once without spending budget: the wait loop must still end (a spinning provider
+        // overruns the host deadline and traps the instance, §6.0).
+        let peer = peer();
+        peer.on(m::LabelResolve::NAME, |_| Script::Close);
+        let mut d = daemon_plugin(peer, 10);
+        let acts = actions(&mut d.p, &doc(&abs("java/com/x/BUILD.bazel"), "starlark", BUILD));
+        let tips: Vec<&str> = acts.iter().map(|a| a.tooltip.as_str()).collect();
+        assert_eq!(tips[1], "Test //java/com/x:FooTest");
+        assert!(DaemonPlugin::waited_us("gutter") <= 8_000);
+    }
+}

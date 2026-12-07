@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# perf-daemon.sh — v3 daemon benchmarks and acceptance numbers (docs/DESIGN-v3-daemon.md §1.4, §12.1 WP27, §12.3,
+# §16.6: "CI" criteria run locally on this machine, which is also the reference machine).
+#
+# Prints every §1.4 metric with its kind (CI/Ref), budget, measured value and status, and exits non-zero on a miss.
+#
+#   scripts/perf-daemon.sh [options]
+#     --scale S          R100k (default) | R1M | R5M | <targets>
+#     --mode ci|ref      assertion mode: ci = 3x budget (default up to R100k), ref = 1x (default above)
+#     --profile P        realistic (default; bare at R5M) | bare           (generator profile, §12.3)
+#     --emit E           generator --emit list (default: workspace,query-ndjson; query-ndjson at R5M)
+#     --seed N           generator seed (default 1)
+#     --work DIR         scratch directory (default /tmp/gd-perf-daemon); generated workspaces are cached there
+#     --regen            regenerate even if a cached workspace with the same parameters exists
+#     --bazel            Bazel-side numbers: T1 query bounds (main and qob lanes) and the R-3 main-server tax
+#     --lanes L          lanes for --bazel (default main,qob)
+#     --shard-packages N packages per T1 shard for --bazel (default 3000, §5.4.2)
+#     --daemon           start gleisdreieckd (temp HOME) and run the RPC latency suite, RSS, idle CPU, ensure times
+#     --load-sync        with --daemon: also measure editor latency during a sync
+#     --shape-check      generator vs real `bazel query` of Bazel 7.5.0, 8.2.0, 9.3.3 on a 1 000-target workspace
+#     --alloc-bench      musl vs glibc allocator workload in Docker (Linux aarch64 container)
+#     --results FILE     merge extra results (TSV id/scale/value/unit/note; repeatable), e.g. from perf_ tests
+#     --report FILE      also write a Markdown report (for docs/reports/)
+#     --strict           also fail on metrics that were not measured (release gate)
+#     --keep-bazel       leave the benchmark Bazel servers running (default: shut down)
+#   Env: BAZEL (default /opt/homebrew/bin/bazel), CARGO_TARGET_DIR, CARGO_FLAGS (default --offline).
+#
+# Exit: 0 all measured metrics within budget; 1 a miss (or --strict and pending); 2 usage; 3 a step failed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=/dev/null
+[ -f "$ROOT/scripts/env.sh" ] && source "$ROOT/scripts/env.sh"
+BAZEL="${BAZEL:-/opt/homebrew/bin/bazel}"
+FLAGS=(${CARGO_FLAGS:---offline})
+export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-false}"
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+
+SCALE="R100k" MODE="" PROFILE="" EMIT="" SEED=1 WORK="/tmp/gd-perf-daemon" REGEN=0 DO_BAZEL=0 LANES="main,qob"
+SHARD=3000 DO_DAEMON=0 LOAD_SYNC=0 SHAPE=0 ALLOC=0 REPORT="" STRICT=0 KEEP_BAZEL=0
+EXTRA_RESULTS=()
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+while (($#)); do
+    case "$1" in
+        --scale) SCALE="$2"; shift ;;
+        --mode) MODE="$2"; shift ;;
+        --profile) PROFILE="$2"; shift ;;
+        --emit) EMIT="$2"; shift ;;
+        --seed) SEED="$2"; shift ;;
+        --work) WORK="$2"; shift ;;
+        --regen) REGEN=1 ;;
+        --bazel) DO_BAZEL=1 ;;
+        --lanes) LANES="$2"; shift ;;
+        --shard-packages) SHARD="$2"; shift ;;
+        --daemon) DO_DAEMON=1 ;;
+        --load-sync) LOAD_SYNC=1 ;;
+        --shape-check) SHAPE=1 ;;
+        --alloc-bench) ALLOC=1 ;;
+        --results) EXTRA_RESULTS+=("$2"); shift ;;
+        --report) REPORT="$2"; shift ;;
+        --strict) STRICT=1 ;;
+        --keep-bazel) KEEP_BAZEL=1 ;;
+        -h|--help) usage ;;
+        *) echo "perf-daemon: unknown option $1" >&2; usage ;;
+    esac
+    shift
+done
+
+case "$SCALE" in
+    R100k|r100k) TARGETS=100000 ;;
+    R1M|r1m) TARGETS=1000000 ;;
+    R5M|r5m) TARGETS=5000000 ;;
+    *[!0-9]*|"") echo "perf-daemon: bad --scale $SCALE" >&2; exit 2 ;;
+    *) TARGETS="$SCALE" ;;
+esac
+if [ -z "$PROFILE" ]; then if [ "$TARGETS" -gt 1000000 ]; then PROFILE=bare; else PROFILE=realistic; fi; fi
+if [ -z "$EMIT" ]; then if [ "$TARGETS" -gt 1000000 ]; then EMIT=query-ndjson; else EMIT=workspace,query-ndjson; fi; fi
+if [ -z "$MODE" ]; then if [ "$TARGETS" -le 100000 ]; then MODE=ci; else MODE=ref; fi; fi
+
+step() { printf '\n==> %s\n' "$*" >&2; }
+die() { echo "perf-daemon: $*" >&2; exit 3; }
+
+mkdir -p "$WORK"
+WORK="$(cd "$WORK" && pwd)"
+# One run per work directory (concurrent runs would share generated workspaces and Bazel servers).
+LOCK="$WORK/.perf-daemon.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    echo "perf-daemon: another run holds $LOCK (remove it if that run is gone)" >&2
+    exit 3
+fi
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+RESULTS="$WORK/results-$SCALE.tsv"
+: > "$RESULTS"
+OUR="$WORK/bazel-our"
+
+step "build xtask and daemon-e2e (release)"
+XTASK="$TARGET_DIR/release/xtask"
+BENCH=("$TARGET_DIR/release/daemon-e2e" bench)
+if ! cargo build "${FLAGS[@]}" -q --release -p xtask -p daemon-e2e >&2; then
+    # Other packages may be mid-edit in a shared tree; previously built tools are good enough for a benchmark run.
+    [ -x "$XTASK" ] && [ -x "${BENCH[0]}" ] || die "cargo build failed"
+    echo "perf-daemon: cargo build failed; using the previously built $XTASK and ${BENCH[0]}" >&2
+fi
+
+# ---------------------------------------------------------------------------------------------------- generator
+GEN_ARGS=(--targets "$TARGETS" --profile "$PROFILE" --seed "$SEED" --emit "$EMIT")
+KEY="$(printf '%s ' "${GEN_ARGS[@]}" | shasum | cut -c1-10)"
+GEN="$WORK/gen-$SCALE-$PROFILE-$KEY"
+if [ "$REGEN" = 1 ] || [ ! -f "$GEN/manifest.json" ] || [ ! -f "$GEN/gen.tsv" ]; then
+    step "generate $SCALE ($PROFILE, emit $EMIT) -> $GEN"
+    rm -rf "$GEN"
+    mkdir -p "$GEN"
+    : > "$GEN/gen.tsv.tmp"
+    "${BENCH[@]}" measure --id gen_seconds --rss-id gen_peak_rss --scale "$SCALE" --out "$GEN/gen.tsv.tmp" \
+        --note "xtask gen-scale ${GEN_ARGS[*]}" -- "$XTASK" gen-scale --out "$GEN" "${GEN_ARGS[@]}" --force \
+        || die "generator failed"
+    DISK_KB="$(du -sk "$GEN" | cut -f1)"
+    FILES="$(sed -n 's/.*"workspace_files": \([0-9]*\).*/\1/p' "$GEN/manifest.json")"
+    QBYTES="$(sed -n 's/.*"query_bytes": \([0-9]*\).*/\1/p' "$GEN/manifest.json")"
+    printf 'gen_disk\t%s\t%s\tMB\tgenerator output on disk (du), %s workspace files\n' "$SCALE" \
+        "$(awk -v k="$DISK_KB" 'BEGIN{printf "%.1f", k/1024}')" "${FILES:-0}" >> "$GEN/gen.tsv.tmp"
+    printf 'gen_query_ndjson\t%s\t%s\tMB\tquery-ndjson bytes (streamed_jsonproto, INDEX_ATTRS)\n' "$SCALE" \
+        "$(awk -v b="${QBYTES:-0}" 'BEGIN{printf "%.1f", b/1000000}')" >> "$GEN/gen.tsv.tmp"
+    mv "$GEN/gen.tsv.tmp" "$GEN/gen.tsv"
+else
+    step "reuse generated $SCALE workspace $GEN"
+fi
+cat "$GEN/gen.tsv" >> "$RESULTS"
+
+# ---------------------------------------------------------------------------------------------------- shape check
+SHAPE_FAIL=0
+if [ "$SHAPE" = 1 ]; then
+    for v in 7.5.0 8.2.0 9.3.3; do
+        step "shape check: generator vs bazel $v"
+        S="$WORK/shape-$v"
+        "$XTASK" gen-scale --out "$S" --targets 1000 --profile realistic --huge-package 100 --ext-repos 3 \
+            --ext-targets 60 --broken-packages 1 --seed 7 --bazel-version "$v" --emit workspace,query-ndjson --force >&2
+        echo 'kind(rule, //...)' > "$S/q.txt"
+        set +e
+        (cd "$S/workspace" && USE_BAZEL_VERSION="$v" "$BAZEL" --output_user_root="$OUR" --nohome_rc --nosystem_rc \
+            query --query_file="$S/q.txt" --keep_going --order_output=no --consistent_labels --relative_locations \
+            --output=streamed_jsonproto \
+            --proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out \
+            --proto:default_values=false --noproto:rule_inputs_and_outputs > "$S/bazel.ndjson" 2> "$S/bazel.err")
+        rc=$?
+        (cd "$S/workspace" && USE_BAZEL_VERSION="$v" "$BAZEL" --output_user_root="$OUR" --nohome_rc --nosystem_rc \
+            query //... --keep_going --output=package > "$S/bazel.packages" 2>/dev/null)
+        "$XTASK" gen-scale --compare "$S/query/main.ndjson" "$S/bazel.ndjson" > "$S/diff.txt" 2>&1
+        drc=$?
+        "$XTASK" gen-scale --compare-lines "$S/query/packages.txt" "$S/bazel.packages" >> "$S/diff.txt" 2>&1
+        prc=$?
+        set -e
+        cat "$S/diff.txt" >&2
+        [ "$rc" = 3 ] || { echo "  expected exit 3 (one broken package), got $rc" >&2; drc=1; }
+        DIGEST="$("$XTASK" gen-scale --digest "$S/bazel.ndjson")"
+        BYTES_SAME=0
+        if cmp -s <(sed -E 's/"stringValue":"[0-9a-f]{64}"/"stringValue":"H"/' "$S/bazel.ndjson") \
+                  <(sed -E 's/"stringValue":"[0-9a-f]{64}"/"stringValue":"H"/' "$S/query/main.ndjson"); then
+            BYTES_SAME=1
+        fi
+        STATUS=$(( drc != 0 || prc != 0 ))
+        printf 'shape_check_%s\t1000\t%s\tdiffs\tstructural diff vs bazel %s (0 = identical); digest %s; byte-identical except rule hash: %s\n' \
+            "$v" "$STATUS" "$v" "$DIGEST" "$BYTES_SAME" >> "$RESULTS"
+        [ "$STATUS" = 0 ] || SHAPE_FAIL=1
+        (cd "$S/workspace" && USE_BAZEL_VERSION="$v" "$BAZEL" --output_user_root="$OUR" --nohome_rc --nosystem_rc \
+            shutdown >/dev/null 2>&1) || true
+    done
+fi
+
+# ---------------------------------------------------------------------------------------------------- Bazel side
+if [ "$DO_BAZEL" = 1 ]; then
+    [ -d "$GEN/workspace" ] || die "--bazel needs a generated workspace (--emit workspace,...)"
+    step "Bazel-side T1 bounds and main-server tax (R-3), lanes $LANES"
+    TAX_RC=0
+    "${BENCH[@]}" tax --bazel "$BAZEL" --workspace "$GEN/workspace" --output-user-root "$OUR" \
+        --packages "$GEN/query/packages.txt" --shard-packages "$SHARD" --lanes "$LANES" --work "$WORK/tax" \
+        --scale "$SCALE" --out "$RESULTS" || TAX_RC=$?
+    if [ "$KEEP_BAZEL" = 0 ]; then
+        (cd "$GEN/workspace" && "$BAZEL" --output_user_root="$OUR" --nohome_rc --nosystem_rc shutdown >/dev/null 2>&1) || true
+        (cd "$GEN/workspace" && "$BAZEL" --output_user_root="$OUR" --output_base="$OUR/qob" --nohome_rc --nosystem_rc \
+            shutdown >/dev/null 2>&1) || true
+    fi
+    [ "$TAX_RC" = 0 ] || die "bench tax failed (exit $TAX_RC)"
+fi
+
+# ---------------------------------------------------------------------------------------------------- daemon
+if [ "$DO_DAEMON" = 1 ]; then
+    step "daemon: build gleisdreieckd (profile daemon)"
+    DAEMON_OK=0
+    if cargo build "${FLAGS[@]}" -q --profile daemon -p gd-daemon >&2 2>/dev/null \
+        || cargo build "${FLAGS[@]}" -q --release -p gd-daemon >&2; then
+        ENGINE="$TARGET_DIR/daemon/gleisdreieckd"
+        [ -x "$ENGINE" ] || ENGINE="$TARGET_DIR/release/gleisdreieckd"
+        HOME_DIR="$WORK/home"
+        mkdir -p "$HOME_DIR"
+        WS="$GEN/workspace"
+        [ -d "$WS" ] || die "--daemon needs a generated workspace"
+        "${BENCH[@]}" measure --id ensure_cold --ms --scale "$SCALE" --out "$RESULTS" --stdout "$WORK/ensure.json" \
+            --note "cold start to socket ready" -- env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" --json \
+            --deadline-ms 3000 || true
+        if grep -q '"ok":true' "$WORK/ensure.json" 2>/dev/null; then
+            DAEMON_OK=1
+            SOCKET="$(sed -n 's/.*"socket":"\([^"]*\)".*/\1/p' "$WORK/ensure.json")"
+            "${BENCH[@]}" measure --id ensure_running --ms --scale "$SCALE" --out "$RESULTS" --stdout "$WORK/ensure2.json" \
+                --note "ensure against a running daemon" -- env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" \
+                --json --deadline-ms 3000 || true
+            RPC=(rpc --socket "$SOCKET" --workspace "$WS" --ndjson "$GEN/query/main.ndjson" --scale "$SCALE" --out "$RESULTS")
+            [ "$LOAD_SYNC" = 1 ] && RPC+=(--load-sync)
+            "${BENCH[@]}" "${RPC[@]}" || echo "perf-daemon: bench rpc failed" >&2
+            env HOME="$HOME_DIR" "$ENGINE" stop --workspace "$WS" >/dev/null 2>&1 || true
+        else
+            echo "perf-daemon: gleisdreieckd ensure did not start a daemon: $(head -c 300 "$WORK/ensure.json" 2>/dev/null)" >&2
+            # A failed `ensure` time is not a startup time.
+            grep -v -E '^ensure_(cold|running)	' "$RESULTS" > "$RESULTS.tmp" || true
+            mv "$RESULTS.tmp" "$RESULTS"
+        fi
+    fi
+    [ "$DAEMON_OK" = 1 ] || echo "perf-daemon: daemon metrics stay PENDING (gleisdreieckd not available yet)" >&2
+fi
+
+# ---------------------------------------------------------------------------------------------------- allocator
+if [ "$ALLOC" = 1 ]; then
+    step "allocator benchmark: glibc vs musl (Docker, rust:1-slim)"
+    command -v docker >/dev/null || die "--alloc-bench needs docker"
+    AW="$WORK/alloc"
+    mkdir -p "$AW"
+    cat > "$AW/alloc.rs" <<'RUST'
+// Daemon-like allocation workload (WP27 musl vs glibc benchmark): per thread, build label strings, split
+// NDJSON-like lines, fill and sort vectors, hash maps of strings, then drop everything; repeated.
+use std::collections::HashMap;
+use std::time::Instant;
+fn work(seed: u64, rounds: usize) -> usize {
+    let mut x = seed;
+    let mut total = 0;
+    for _ in 0..rounds {
+        let mut map: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut labels = Vec::new();
+        for i in 0..20_000u64 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let label = format!("//services/payments/ledger/api/v2:target_{}_{}", i, x >> 50);
+            let line = format!("{{\"name\":\"{label}\",\"deps\":[\"//a:b{}\",\"//c:d{}\",\"//e:f\"]}}", x >> 60, i % 7);
+            let parts: Vec<String> = line.split(',').map(str::to_owned).collect();
+            total += parts.len();
+            map.entry(label.clone()).or_default().extend([i as u32, (x >> 40) as u32]);
+            labels.push(label);
+        }
+        labels.sort();
+        total += labels.len() + map.len();
+    }
+    total
+}
+fn main() {
+    let threads: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8);
+    let rounds: usize = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(10);
+    let t = Instant::now();
+    let hs: Vec<_> = (0..threads).map(|n| std::thread::spawn(move || work(n as u64 + 1, rounds))).collect();
+    let sum: usize = hs.into_iter().map(|h| h.join().unwrap()).sum();
+    println!("{:.3} {}", t.elapsed().as_secs_f64(), sum);
+}
+RUST
+    ARCH="$(uname -m)"; case "$ARCH" in arm64|aarch64) ARCH=aarch64 ;; *) ARCH=x86_64 ;; esac
+    docker run --rm -v "$AW:/w" -w /w rust:1-slim sh -c "
+        rustup target add $ARCH-unknown-linux-musl >/dev/null 2>&1 &&
+        rustc -O --edition 2021 -C codegen-units=1 alloc.rs -o alloc-gnu --target $ARCH-unknown-linux-gnu &&
+        rustc -O --edition 2021 -C codegen-units=1 alloc.rs -o alloc-musl --target $ARCH-unknown-linux-musl &&
+        for t in 1 8; do for b in gnu musl; do best=999; for r in 1 2 3; do
+            s=\$(./alloc-\$b \$t 40 | cut -d' ' -f1); best=\$(echo \"\$s \$best\" | awk '{print (\$1<\$2)?\$1:\$2}'); done;
+            echo \"\$b \$t \$best\"; done; done" > "$AW/out.txt" || die "docker allocator benchmark failed"
+    cat "$AW/out.txt" >&2
+    while read -r libc threads secs; do
+        printf 'alloc_%s_%st\t%s\t%s\ts\tdaemon-like allocation workload, %s thread(s), best of 3, Linux %s container\n' \
+            "$libc" "$threads" "$SCALE" "$secs" "$threads" "$ARCH" >> "$RESULTS"
+    done < "$AW/out.txt"
+    for t in 1 8; do
+        g="$(awk -v t=$t '$1=="gnu" && $2==t {print $3}' "$AW/out.txt")"
+        m="$(awk -v t=$t '$1=="musl" && $2==t {print $3}' "$AW/out.txt")"
+        printf 'alloc_musl_over_gnu_%st\t%s\t%s\tx\tmusl time / glibc time (> 1 = musl slower)\n' "$t" "$SCALE" \
+            "$(awk -v m="$m" -v g="$g" 'BEGIN{printf "%.2f", m/g}')" >> "$RESULTS"
+    done
+fi
+
+# ---------------------------------------------------------------------------------------------------- report
+step "report ($SCALE, mode $MODE)"
+REPORT_ARGS=(report --scale "$TARGETS" --mode "$MODE")
+[ "$STRICT" = 1 ] && REPORT_ARGS+=(--strict)
+MD="$WORK/report-$SCALE.md"
+REPORT_ARGS+=(--markdown-out "$MD" "$RESULTS")
+for r in ${EXTRA_RESULTS[@]+"${EXTRA_RESULTS[@]}"}; do REPORT_ARGS+=("$r"); done
+set +e
+"${BENCH[@]}" "${REPORT_ARGS[@]}"
+RC=$?
+set -e
+if [ -n "$REPORT" ]; then
+    {
+        echo "# perf-daemon report: $SCALE ($PROFILE profile, mode $MODE)"
+        echo
+        echo "Generated by \`scripts/perf-daemon.sh --scale $SCALE --profile $PROFILE --mode $MODE$( [ "$DO_BAZEL" = 1 ] && echo " --bazel --lanes $LANES")$( [ "$SHAPE" = 1 ] && echo " --shape-check")$( [ "$ALLOC" = 1 ] && echo " --alloc-bench")$( [ "$DO_DAEMON" = 1 ] && echo " --daemon")\`"
+        echo "on $(date -u '+%Y-%m-%d %H:%M UTC'); machine: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)," \
+             "$(sysctl -n hw.ncpu 2>/dev/null || nproc) cores, $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )) GiB RAM," \
+             "$(uname -sr); Bazel $(cat "$GEN/workspace/.bazelversion" 2>/dev/null || echo 8.2.0) via $BAZEL."
+        echo
+        echo "Generator parameters: \`${GEN_ARGS[*]}\`; manifest:"
+        echo
+        echo '```json'
+        cat "$GEN/manifest.json"
+        echo '```'
+        echo
+        cat "$MD"
+    } > "$REPORT"
+    echo "perf-daemon: report written to $REPORT" >&2
+fi
+if [ "$SHAPE_FAIL" = 1 ]; then
+    echo "perf-daemon: shape check FAILED (generator output differs from real Bazel)" >&2
+    exit 1
+fi
+exit "$RC"

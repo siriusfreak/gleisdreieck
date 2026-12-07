@@ -1,0 +1,21 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": [
+    {
+      "build_file": "app/BUILD.bazel",
+      "t": "Package"
+    },
+    {
+      "has_packages_below": true,
+      "t": "Dir"
+    },
+    {
+      "t": "Missing"
+    },
+    {
+      "t": "Unknown"
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "description": "User `bazel test` outcomes: exit 3 (tests failed), exit 4 (no test targets), exit 1 (build failure).",
+  "serves": [
+    "WP24b: user builds/tests through the engine thread and DaemonHostIo (P0 on main)"
+  ],
+  "rules": [
+    {
+      "name": "failed",
+      "when": {
+        "command": [
+          "test"
+        ],
+        "patterns_contain": [
+          "//p0/sub:t4"
+        ]
+      },
+      "then": {
+        "exit": 3
+      }
+    },
+    {
+      "name": "none",
+      "when": {
+        "command": [
+          "test"
+        ],
+        "patterns_contain": [
+          "//p1/sub:t0"
+        ]
+      },
+      "then": {
+        "exit": 4
+      }
+    },
+    {
+      "name": "broken",
+      "when": {
+        "command": [
+          "test"
+        ],
+        "patterns_contain": [
+          "//broken/"
+        ]
+      },
+      "then": {
+        "exit": 1
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "failed",
+      "argv": [
+        "test",
+        "--build_event_json_file=${BEP}",
+        "//p0/sub:t4"
+      ],
+      "expect": {
+        "exit": 3,
+        "stderr": [
+          "1 test FAILED"
+        ],
+        "bep": [
+          "\"name\":\"TESTS_FAILED\""
+        ]
+      }
+    },
+    {
+      "name": "no tests",
+      "argv": [
+        "test",
+        "//p1/sub:t0"
+      ],
+      "expect": {
+        "exit": 4,
+        "stderr": [
+          "No test targets were found"
+        ]
+      }
+    },
+    {
+      "name": "broken",
+      "argv": [
+        "test",
+        "//broken/b0:broken"
+      ],
+      "expect": {
+        "exit": 1,
+        "stderr": [
+          "Build did NOT complete successfully"
+        ]
+      }
+    }
+  ]
+}

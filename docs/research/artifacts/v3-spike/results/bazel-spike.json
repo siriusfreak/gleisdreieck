@@ -1,0 +1,143 @@
+{
+ "ws": "/tmp/gd-v3-wp19/ws1m",
+ "bazel": "/opt/homebrew/bin/bazel",
+ "release": "release 8.2.0",
+ "main_cold_start_info_s": 0.064,
+ "R1_one_pkg_query_before_load_s": [
+  5.455,
+  0.078,
+  0.07,
+  0.067,
+  0.069
+ ],
+ "info_before_load_s": [
+  0.053,
+  0.058,
+  0.102
+ ],
+ "build_nobuild_before_load_s": [
+  0.681,
+  0.096,
+  0.1
+ ],
+ "heap_before_load": "used-heap-size-after-gc: 33MB; used-heap-size: 33MB",
+ "R2_full_load_s": 8.548,
+ "R2_full_load_lines": 1000000,
+ "heap_after_load": "used-heap-size-after-gc: 568MB; used-heap-size: 568MB",
+ "R3_one_pkg_query_after_load_s": [
+  0.772,
+  0.727,
+  0.907,
+  1.078,
+  0.969
+ ],
+ "info_after_load_s": [
+  0.089,
+  0.102,
+  0.065
+ ],
+ "build_nobuild_after_load_s": [
+  1.024,
+  1.112,
+  0.981
+ ],
+ "U45_main": {
+  "rows": [
+   {
+    "edit": "comment",
+    "edited_pkg_query_s": 0.887,
+    "lines": 20,
+    "other_pkg_query_after_edit_s": 0.872
+   },
+   {
+    "edit": "target",
+    "edited_pkg_query_s": 0.896,
+    "lines": 21,
+    "other_pkg_query_after_edit_s": 0.861
+   },
+   {
+    "edit": "comment",
+    "edited_pkg_query_s": 0.863,
+    "lines": 21,
+    "other_pkg_query_after_edit_s": 0.871
+   }
+  ],
+  "no_edit_query_s": [
+   0.866,
+   0.862,
+   0.877
+  ]
+ },
+ "R3_watchfs_one_pkg_query_after_load_s": [
+  0.164,
+  0.183,
+  0.195,
+  0.18,
+  0.17
+ ],
+ "U45_main_watchfs": {
+  "rows": [
+   {
+    "edit": "comment",
+    "edited_pkg_query_s": 0.175,
+    "lines": 21,
+    "other_pkg_query_after_edit_s": 0.166
+   },
+   {
+    "edit": "target",
+    "edited_pkg_query_s": 0.168,
+    "lines": 22,
+    "other_pkg_query_after_edit_s": 0.16
+   },
+   {
+    "edit": "comment",
+    "edited_pkg_query_s": 0.161,
+    "lines": 22,
+    "other_pkg_query_after_edit_s": 0.162
+   }
+  ],
+  "no_edit_query_s": [
+   0.16,
+   0.164,
+   0.154
+  ]
+ },
+ "heap_end_main": "used-heap-size-after-gc: 571MB; used-heap-size: 571MB",
+ "qob_cold_start_info_s": 0.995,
+ "qob_full_load_s": 12.011,
+ "qob_heap_after_load": "used-heap-size-after-gc: 87MB; used-heap-size: 87MB",
+ "qob_one_pkg_query_after_load_s": [
+  0.343,
+  0.153,
+  0.157,
+  0.198,
+  0.142
+ ],
+ "U45_qob": {
+  "rows": [
+   {
+    "edit": "comment",
+    "edited_pkg_query_s": 0.14,
+    "lines": 22,
+    "other_pkg_query_after_edit_s": 0.123
+   },
+   {
+    "edit": "target",
+    "edited_pkg_query_s": 0.135,
+    "lines": 23,
+    "other_pkg_query_after_edit_s": 0.136
+   },
+   {
+    "edit": "comment",
+    "edited_pkg_query_s": 0.186,
+    "lines": 23,
+    "other_pkg_query_after_edit_s": 0.151
+   }
+  ],
+  "no_edit_query_s": [
+   0.15,
+   0.118,
+   0.145
+  ]
+ }
+}

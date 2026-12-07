@@ -1,0 +1,13 @@
+{
+  "d": 500,
+  "m": "sync.start",
+  "p": {
+    "interactive": true,
+    "mode": {
+      "build": true,
+      "t": "Full"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

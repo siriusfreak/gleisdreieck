@@ -1,0 +1,12 @@
+{
+  "ev": {
+    "actions": [],
+    "body": "Index failed",
+    "key": null,
+    "level": "error",
+    "t": "Notify",
+    "title": "Bazel"
+  },
+  "root": null,
+  "seq": 122
+}

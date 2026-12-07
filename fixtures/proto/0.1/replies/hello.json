@@ -1,0 +1,40 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "daemon": {
+      "build_id": "b-1234",
+      "env_hash": 4276993775,
+      "env_path": "/usr/local/bin:/usr/bin:/bin",
+      "features": [
+        "graph.edges",
+        "index.repo"
+      ],
+      "host_id": "4C4C4544-0042-3510-8051-B4C04F4E3732",
+      "index_format": 2,
+      "pid": 4242,
+      "runs_dir": "/Users/u/.cache/gleisdreieck/ws/0123456789abcdef/runs",
+      "started_ms": 1765000000000,
+      "state_dir": "/Users/u/.cache/gleisdreieck/ws/0123456789abcdef",
+      "upgrade_pending": false,
+      "version": "3.0.0",
+      "workspace": "/src/mono"
+    },
+    "ev": 118,
+    "gen": 42,
+    "limits": {
+      "max_files_changed": 2000,
+      "max_frame": 1048576,
+      "max_inflight": 16,
+      "max_unacked": 4096
+    },
+    "proto": {
+      "major": 0,
+      "minor": 1
+    },
+    "resume_token": "00112233445566778899aabbccddeeff",
+    "resumed": true,
+    "session": 3
+  }
+}

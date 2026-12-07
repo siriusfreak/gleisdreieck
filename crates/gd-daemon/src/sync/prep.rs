@@ -1,0 +1,657 @@
+//! S1–S6 of a daemon sync (docs/DESIGN.md §4.2.2 as adapted by DESIGN-v3-daemon §5.4.3/§11.1): the project view,
+//! `bazel info`, the options probe, gazelle, the repository mapping (`mod dump_repo_mapping`, `mod graph`, `mod
+//! show_repo`, `//external:*` in WORKSPACE mode) and the aspect files under `.bazelbsp/`. S4 (the per-sync query) does
+//! not exist in daemon mode: T1 is the index. Every Bazel command goes through the lanes ([`super::bazel::run`]).
+//! The result ([`Prepared`]) is cached per root; T3 batches reuse it while its inputs are unchanged.
+
+use super::bazel::{self, Command, usable};
+use super::view::{self, Origin, Placement, ViewData};
+use super::{Ctx, TOOL_TAG, action, repos};
+use crate::lanes::{Audience, JobClass, JobSpec, LaneChoice, Prio};
+use crate::server::RootConsent;
+use gd_bazel_cli::mod_out::{ModuleDep, ShowRepo};
+use gd_bazel_cli::{self as cli, BazelInfo, BazelStatus, Common, EffectiveOptions};
+use gd_bep::diagnostics::BuildDiag;
+use gd_bep::tail::TailItem;
+use gd_core::{Severity, paths};
+use gd_label::RepoMapping;
+use gd_label::patterns::TargetPattern;
+use gd_proto::{JobId, JobKind, Level, Phase, UiAction};
+use gd_sync::aspect::{self, AspectConfig};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+
+/// `show_repo` retries without a rejected repository (HG `resolveOneModuleBatch`).
+const MAX_SHOW_RETRIES: u32 = 8;
+/// A cached [`Prepared`] older than this is recomputed even when its inputs are unchanged.
+pub const PREPARED_TTL_S: u64 = 3600;
+
+/// The result of S1–S6.
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    /// Project view.
+    pub view: ViewData,
+    /// Package prefix (`""` or `"sub/"`).
+    pub prefix: String,
+    /// The view's sync patterns (`derived_patterns`).
+    pub patterns: Vec<TargetPattern>,
+    /// Where each pattern comes from.
+    pub origins: Vec<Origin>,
+    /// `bazel info`.
+    pub info: BazelInfo,
+    /// Effective options of the probe.
+    pub eff: EffectiveOptions,
+    /// Repository mapping.
+    pub mapping: RepoMapping,
+    /// Repositories known not to be local.
+    pub nonlocal: BTreeSet<String>,
+    /// The aspect configuration.
+    pub aspect: AspectConfig,
+    /// Builder options (tool tag, project-view flags + the root's sync flags).
+    pub common: Common,
+    /// Unsupported Bazel version (D11).
+    pub unsupported: Option<String>,
+    /// Fingerprint of the inputs (view files, MODULE/WORKSPACE/.bazelversion, `.bazelrc`, settings).
+    pub key: u64,
+    /// When it was computed.
+    pub at: Instant,
+}
+
+/// Why S1–S6 stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepError {
+    /// Cancelled.
+    Cancelled,
+    /// No `project.write` (aspect files) or `infoSource = query`: the sync is index-only.
+    QueryOnly(String),
+    /// Failed: notification title, body, actions.
+    Failed {
+        /// Title.
+        title: String,
+        /// Body.
+        body: String,
+        /// Actions.
+        actions: Vec<UiAction>,
+    },
+}
+
+fn failed(title: &str, body: impl Into<String>, actions: Vec<UiAction>) -> PrepError {
+    PrepError::Failed { title: title.to_string(), body: body.into(), actions }
+}
+
+/// The context of one preparation.
+pub struct PrepCx<'a> {
+    /// Daemon context.
+    pub ctx: &'a Ctx,
+    /// Project root.
+    pub root: &'a str,
+    /// The requesting root's consent.
+    pub consent: &'a RootConsent,
+    /// Composite job.
+    pub job: JobId,
+    /// Kind (lanes `JobSpec`).
+    pub kind: JobKind,
+    /// Owning session.
+    pub session: Option<u64>,
+    /// Priority of the commands.
+    pub priority: Prio,
+    /// Cancel flag.
+    pub cancel: &'a AtomicBool,
+    /// A full sync (gazelle runs, the probe is not skipped).
+    pub full: bool,
+    /// Log lines (flushed to the job output by the caller).
+    pub log: Vec<String>,
+    /// Sync diagnostics (view problems, pattern errors).
+    pub diags: Vec<BuildDiag>,
+}
+
+impl PrepCx<'_> {
+    fn to(&self) -> Audience {
+        Ctx::audience(self.root, self.session)
+    }
+
+    /// Notes a log line (also to the job output at once).
+    pub fn note(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        self.ctx.output(self.job, self.to(), &format!("[gleisdreieck] {msg}\n"));
+        self.log.push(msg);
+    }
+
+    fn status(&self, text: &str, tooltip: &str) {
+        self.ctx.status(self.root, text, tooltip, Phase::Syncing { shard: 0, shards: 0 }, true);
+    }
+
+    fn notify_once(&mut self, key: &str, level: Level, title: &str, body: &str, actions: Vec<UiAction>) {
+        let k = format!("once:{key}");
+        if self.ctx.meta(self.root).onboarding.get(&k).copied().unwrap_or(false) {
+            return;
+        }
+        let _ = self.ctx.update_meta(self.root, |m| {
+            m.onboarding.insert(k.clone(), true);
+        });
+        self.ctx.notify(Audience::Root(self.root.to_string()), level, title, body, actions, Some(key));
+    }
+
+    /// The lanes spec of a prep command.
+    pub fn spec(&self, title: &str) -> JobSpec {
+        let mut s = JobSpec::new(self.kind, title, self.priority);
+        s.class = JobClass::Plain;
+        s.lane = LaneChoice::Main;
+        s.root = Some(self.root.to_string());
+        s.session = self.session;
+        s
+    }
+
+    /// Runs one command (logged like v2.1: `$ bazel …` and `exit N (Status) after T`).
+    pub fn run(&mut self, cmd: Command, label: &str, bep: Option<&mut dyn bazel::BepSink>) -> bazel::Run {
+        self.status(&format!("Bazel: {label}"), "Sync");
+        let shown: Vec<String> = cmd.inv.argv().iter().map(|a| shell_word(a)).collect();
+        self.note(format!("$ bazel {}", shown.join(" ")));
+        let (ctx, job) = (self.ctx, self.job);
+        let r = bazel::run(&ctx.lanes, cmd, self.cancel, bep, &self.consent.workspace_rel, &mut |lj| {
+            ctx.jobs.add_lanes(job, lj)
+        });
+        let secs = r.elapsed.as_secs_f64();
+        self.note(format!("{} ({:?}) after {secs:.1} s", r.exit_text(), r.status()));
+        r
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.ctx.cfg.state_dir.join("bep")
+    }
+}
+
+/// A word as a shell would need it (log lines only).
+pub fn shell_word(a: &str) -> String {
+    if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_=/.,:@+%^".contains(c)) {
+        a.to_string()
+    } else {
+        format!("'{}'", a.replace('\'', "'\\''"))
+    }
+}
+
+/// Java `os.name` of the machine Bazel runs on, from `bazel info` (v2.1 `os_of`).
+pub fn os_of(info: &BazelInfo) -> String {
+    let ob = info.output_base.as_str();
+    let b = ob.as_bytes();
+    let config = info.bazel_bin.rsplit_once("/bazel-out/").map_or("", |(_, c)| c);
+    if config.contains("windows")
+        || (b.len() >= 3 && b.first().is_some_and(u8::is_ascii_alphabetic) && b.get(1) == Some(&b':'))
+    {
+        "windows".into()
+    } else if config.starts_with("darwin")
+        || ["/private/var/", "/var/folders/", "/Users/"].iter().any(|p| ob.starts_with(p))
+    {
+        "mac os x".into()
+    } else {
+        "linux".into()
+    }
+}
+
+/// Builder options of a root: the view's flags plus the root's `sync_flags` setting.
+pub fn common(view: &gd_projectview::ProjectView, consent: &RootConsent) -> Common {
+    let mut sync_flags = view.sync_flags.clone();
+    sync_flags.extend(consent.settings.wire.sync_flags.iter().cloned());
+    Common {
+        tool_tag: TOOL_TAG.to_string(),
+        color: false,
+        build_flags: view.build_flags.clone(),
+        sync_flags,
+        debug_flags: view.debug_flags.clone(),
+        user_flags: Vec::new(),
+    }
+}
+
+/// The inputs fingerprint of a root (cheap, no Bazel): view files, the workspace's MODULE/WORKSPACE/`.bazelversion`/
+/// `.bazelrc`, the settings that shape the aspect.
+pub fn inputs_key(root: &Path, workspace: &Path, view: &ViewData, consent: &RootConsent) -> u64 {
+    let mut text = format!("{}\u{0}{:?}", view.fingerprint(), consent.settings.wire.sync_flags);
+    for f in ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod", ".bazelversion", ".bazelrc"] {
+        text.push_str(&format!("\u{0}{f}\u{1}"));
+        if let Ok(c) = std::fs::read_to_string(workspace.join(f)) {
+            text.push_str(&c);
+        }
+    }
+    text.push_str(&root.to_string_lossy());
+    gd_core::fnv1a64(text.as_bytes())
+}
+
+/// S1: the view (diagnostics of its problems go to `px.diags`).
+pub fn load_view(px: &mut PrepCx<'_>) -> ViewData {
+    let root = Path::new(px.root);
+    let (v, log) = view::load(
+        root,
+        &px.consent.settings.wire.project_view_file,
+        px.consent.pv_override.as_deref(),
+        px.consent.may_write_project(),
+    );
+    for l in log {
+        px.note(l);
+    }
+    px.diags.extend(view::problem_diags(px.root, &v));
+    if let Some(b) = v.view().bazel_binary.clone() {
+        px.notify_once(
+            "bazel-binary",
+            Level::Info,
+            "bazel_binary is not used",
+            &format!(
+                "The project view sets bazel_binary: {b}. The daemon runs the Bazel program on its PATH (or \
+                 `bazel` in daemon.toml) instead."
+            ),
+            Vec::new(),
+        );
+    }
+    v
+}
+
+/// S1–S6 (see the module docs). `cached`: a previous result of the same root (its repository mapping and aspect are
+/// reused when the inputs fingerprint is unchanged; `bazel info` always runs again).
+pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepared, PrepError> {
+    let v = load_view(px);
+    // ---- S2: bazel info
+    let r = px.run(Command::new(cli::info(), px.spec("Reading bazel info")), "reading bazel info", None);
+    if r.was_cancelled() {
+        return Err(PrepError::Cancelled);
+    }
+    let info = match usable(r.status()).then(|| cli::parse_info(&r.stdout)) {
+        Some(Ok(i)) => i,
+        other => {
+            let e = match other {
+                Some(Err(e)) => e.to_string(),
+                _ => String::new(),
+            };
+            let first = r.first_error().unwrap_or(e);
+            let low = r.stderr_tail.to_lowercase();
+            if low.contains("within a workspace") {
+                return Err(failed(
+                    "Not a Bazel workspace",
+                    "Open the Bazel workspace directory (the one containing MODULE.bazel) as the project.",
+                    Vec::new(),
+                ));
+            }
+            let body = if first.is_empty() {
+                format!("bazel info failed ({}).", r.exit_text())
+            } else {
+                format!("bazel info failed: {first}")
+            };
+            return Err(failed("Bazel sync failed", body, vec![action("Show log", "show-log")]));
+        }
+    };
+    let mut unsupported = None;
+    if let Some(ver) = &info.release
+        && let Some(msg) = cli::unsupported_version_message(ver)
+    {
+        px.notify_once(
+            &format!("unsupported-bazel-{ver}"),
+            Level::Warning,
+            &format!("Bazel {ver} is not supported"),
+            &msg,
+            Vec::new(),
+        );
+        unsupported = Some(ver.to_string());
+    }
+    let prefix = match view::package_prefix(&info.workspace, px.root) {
+        Placement::Prefix(p) => p,
+        Placement::WorkspaceBelowRoot => {
+            return Err(failed(
+                "Not a Bazel workspace",
+                "Open the Bazel workspace directory (the one containing MODULE.bazel) as the project.",
+                Vec::new(),
+            ));
+        }
+        Placement::Elsewhere => {
+            let body = format!("The project root {} is not inside the Bazel workspace {}.", px.root, info.workspace);
+            return Err(failed("Bazel sync failed", body, Vec::new()));
+        }
+    };
+    if !prefix.is_empty() {
+        px.note(format!("project root is below the workspace root: package prefix //{prefix}"));
+    }
+    if prefix.is_empty()
+        && let Some(text) = view::read_project(Path::new(px.root), ".bazelignore")
+        && view::bazelignore_lists_aspect(&text, &prefix)
+    {
+        let path = paths::join(px.root, ".bazelignore");
+        px.diags.push(view::diag(&path, 1, None, Severity::Error, ".bazelbsp must not be listed in .bazelignore"));
+        return Err(failed(
+            "Bazel sync failed",
+            ".bazelignore lists .bazelbsp: Bazel cannot load the aspect from an ignored directory. Remove the entry \
+             and sync again.",
+            vec![action("Show log", "show-log")],
+        ));
+    }
+    // ---- patterns
+    let answers = view::build_file_answers(Path::new(px.root), v.view());
+    let patterns = match view::patterns(v.view(), &prefix, &answers).and_then(|p| {
+        if p.iter().any(|t| !t.exclude) {
+            Ok(p)
+        } else {
+            Err("no `targets:` or derived `directories:` to sync".to_string())
+        }
+    }) {
+        Ok(p) => p,
+        Err(e) => {
+            px.diags.push(view::file_diag(px.root, &v, Severity::Error, &e));
+            return Err(failed(
+                "Bazel sync failed",
+                format!("The project view selects no targets: {e}"),
+                vec![action("Open project view", "open-project-view")],
+            ));
+        }
+    };
+    let origins = view::origins(v.view(), &prefix);
+    // ---- route (§4.2.3 in daemon mode: the aspect needs project.write; `infoSource = query` = index only)
+    if !px.consent.may_write_project() {
+        px.notify_once(
+            "grant-project-write",
+            Level::Info,
+            "Full Bazel sync needs write access",
+            "Full sync writes the IntelliJ aspect into .bazelbsp/ — grant 'project.write' for libraries, Python paths \
+             and test data.",
+            vec![action("Grant access", "open-permissions")],
+        );
+        return Err(PrepError::QueryOnly("Info source: query (grant 'project.write' for the aspect sync)".into()));
+    }
+    if px.consent.settings.wire.info_source == "query" {
+        return Err(PrepError::QueryOnly("Info source: query (setting infoSource)".into()));
+    }
+    px.note(format!("info source: output base ({})", info.output_base));
+    let common = common(v.view(), px.consent);
+    let key = inputs_key(Path::new(px.root), &px.ctx.cfg.workspace, &v, px.consent);
+    if let Some(c) = cached.filter(|c| c.key == key && c.info.release == info.release) {
+        // Same inputs: the probe, repository mapping and aspect files are still valid.
+        let mut p = c.clone();
+        p.view = v;
+        p.info = info;
+        p.patterns = patterns;
+        p.origins = origins;
+        p.prefix = prefix;
+        p.common = common;
+        p.unsupported = unsupported;
+        p.at = Instant::now();
+        write_aspect(px, &p.aspect)?;
+        return Ok(p);
+    }
+    // ---- S2b: options probe
+    let eff = probe(px, &common)?;
+    // ---- S3: gazelle
+    if px.full
+        && let Some(label) = v.view().gazelle_target.clone().filter(|l| !l.trim().is_empty())
+    {
+        let inv = cli::run_label(&common, label.trim(), &[]);
+        let r = px.run(Command::new(inv, px.spec("Running gazelle")), "running gazelle", None);
+        if r.was_cancelled() {
+            return Err(PrepError::Cancelled);
+        }
+        if !usable(r.status()) {
+            px.ctx.notify(
+                px.to(),
+                Level::Warning,
+                "Gazelle failed",
+                &format!("{label} failed ({}); the sync continues.", r.exit_text()),
+                vec![action("Show log", "show-log")],
+                None,
+            );
+        }
+    }
+    // ---- S5: repository mapping
+    let (mapping, nonlocal, direct, show) = repo_mapping(px, &info, &v)?;
+    // ---- S6: aspect
+    let detected = gd_sync::rulesets::detect(
+        &mapping,
+        &v.view().enabled_rules,
+        info.release.as_ref(),
+        &info.semantics,
+        &direct,
+        &show,
+    );
+    for n in &detected.notes {
+        px.note(n.clone());
+        px.notify_once(&format!("ruleset-note:{n}"), Level::Warning, "Bazel rule set", n, Vec::new());
+    }
+    let cfg = AspectConfig {
+        dir: aspect::DIR_NAME.to_string(),
+        package_prefix: prefix.clone(),
+        bazel_version: info.release.clone().unwrap_or(cli::FALLBACK_VERSION),
+        os: os_of(&info),
+        bindings: detected.bindings,
+        attr_aspects: v.view().aspects_attrs.clone(),
+        drop_no_ide: v.view().drop_no_ide,
+    };
+    write_aspect(px, &cfg)?;
+    Ok(Prepared {
+        view: v,
+        prefix,
+        patterns,
+        origins,
+        info,
+        eff,
+        mapping,
+        nonlocal,
+        aspect: cfg,
+        common,
+        unsupported,
+        key,
+        at: Instant::now(),
+    })
+}
+
+/// S6: writes the aspect files that differ (atomic, never through a symlink outside the root).
+fn write_aspect(px: &mut PrepCx<'_>, cfg: &AspectConfig) -> Result<(), PrepError> {
+    let files = aspect::materialize(cfg);
+    let total = files.len();
+    let mut written = 0usize;
+    let root = Path::new(px.root);
+    for (path, text) in files {
+        let abs = root.join(&path);
+        if std::fs::read_to_string(&abs).ok().as_deref() == Some(text.as_str()) {
+            continue;
+        }
+        let res = abs
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| crate::lifecycle::write_atomic(&abs, text.as_bytes()));
+        if let Err(e) = res {
+            return Err(failed(
+                "Bazel sync failed",
+                format!("Cannot write the aspect file {path}: {e}"),
+                vec![action("Show log", "show-log")],
+            ));
+        }
+        written += 1;
+    }
+    let names: Vec<&str> = cfg.bindings.keys().map(|r| r.ia_name()).collect();
+    px.note(format!("aspect: {written} of {total} files written; rule sets: [{}]", names.join(", ")));
+    Ok(())
+}
+
+struct ProbeBep {
+    cmd_line: Option<Vec<String>>,
+    finished: bool,
+}
+
+impl bazel::BepSink for ProbeBep {
+    fn attempt(&mut self, _attempt: u32) {
+        self.cmd_line = None;
+        self.finished = false;
+    }
+
+    fn items(&mut self, items: Vec<TailItem>) {
+        for i in items {
+            match i {
+                TailItem::Event(e) => {
+                    if let gd_bep::Payload::OptionsParsed { cmd_line } = e.payload {
+                        self.cmd_line = Some(cmd_line);
+                    }
+                }
+                TailItem::Finished => self.finished = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// S2b: the options probe (`build --nobuild`; BEP `optionsParsed.cmdLine`).
+fn probe(px: &mut PrepCx<'_>, common: &Common) -> Result<EffectiveOptions, PrepError> {
+    let bep = px.data_dir().join(format!("probe-{}.json", gd_proto::paths::hash16(px.root)));
+    let inv = cli::options_probe(common, &bep.to_string_lossy());
+    let mut cmd = Command::new(inv, px.spec("Checking options"));
+    cmd.bep = Some(bep.clone());
+    cmd.keep_options = true;
+    let mut sink = ProbeBep { cmd_line: None, finished: false };
+    let r = px.run(cmd, "checking options", Some(&mut sink));
+    let _ = std::fs::remove_file(&bep);
+    if r.was_cancelled() {
+        return Err(PrepError::Cancelled);
+    }
+    Ok(match sink.cmd_line {
+        Some(cl) if usable(r.status()) => {
+            let eff = cli::parse_effective_options(&cl);
+            px.note(format!(
+                "effective options: build_tag_filters={}, remote_download_outputs={}",
+                eff.build_tag_filters.as_deref().unwrap_or("(unset)"),
+                eff.remote_download_outputs.as_deref().unwrap_or("(unset)")
+            ));
+            eff
+        }
+        _ => {
+            px.note(format!(
+                "options probe failed ({}): effective --build_tag_filters/--remote_download_outputs unknown; a \
+                 .bazelrc --build_tag_filters is overridden by the sync",
+                r.exit_text()
+            ));
+            EffectiveOptions::default()
+        }
+    })
+}
+
+/// A repository-mapping command.
+fn data(px: &PrepCx<'_>, inv: gd_bazel_cli::Invocation) -> Command {
+    Command::new(inv, px.spec("Resolving repositories"))
+}
+
+type Mapping = (RepoMapping, BTreeSet<String>, Vec<ModuleDep>, Vec<ShowRepo>);
+
+/// S5: the repository mapping and the rule-set inputs.
+fn repo_mapping(px: &mut PrepCx<'_>, info: &BazelInfo, v: &ViewData) -> Result<Mapping, PrepError> {
+    let bzlmod = info.semantics.bzlmod(info.release.as_ref());
+    let mut nonlocal = BTreeSet::new();
+    let mut direct: Vec<ModuleDep> = Vec::new();
+    let mut show: Vec<ShowRepo> = Vec::new();
+    let mut root_names: Option<BTreeMap<String, String>> = None;
+    let mut transitive_maps = Vec::new();
+    if bzlmod {
+        let r = px.run(data(px, cli::mod_dump_repo_mapping(&[""])), "resolving repositories", None);
+        if r.was_cancelled() {
+            return Err(PrepError::Cancelled);
+        }
+        let parsed = if usable(r.status()) {
+            gd_bazel_cli::mod_out::parse_dump_repo_mapping(&r.stdout, 1).map_err(|e| e.to_string())
+        } else {
+            Err(r.first_error().unwrap_or_else(|| r.exit_text()))
+        };
+        let mut transitive = Vec::new();
+        match parsed.map(|v| v.into_iter().next().unwrap_or_default()) {
+            Ok(root) => {
+                transitive = repos::transitive_repos(&root);
+                root_names = Some(root);
+            }
+            Err(e) => px.note(format!("mod dump_repo_mapping failed ({e}): repository mapping disabled")),
+        }
+        if !transitive.is_empty() {
+            let refs: Vec<&str> = transitive.iter().map(String::as_str).collect();
+            let r = px.run(data(px, cli::mod_dump_repo_mapping(&refs)), "resolving repositories", None);
+            if r.was_cancelled() {
+                return Err(PrepError::Cancelled);
+            }
+            match gd_bazel_cli::mod_out::parse_dump_repo_mapping(&r.stdout, transitive.len()) {
+                Ok(maps) if usable(r.status()) => transitive_maps = maps,
+                Ok(_) | Err(_) => px.note(format!("mod dump_repo_mapping of {transitive:?} failed")),
+            }
+        }
+        let r = px.run(data(px, cli::mod_graph_json()), "resolving repositories", None);
+        if r.was_cancelled() {
+            return Err(PrepError::Cancelled);
+        }
+        match gd_bazel_cli::mod_out::parse_mod_graph_direct_deps(&r.stdout) {
+            Ok((_, deps)) => direct = deps,
+            Err(e) => px.note(format!("mod graph failed ({}): {e}", r.exit_text())),
+        }
+        let mut names = gd_sync::rulesets::repos_to_show(&direct);
+        for r in repos::target_repos(v.view()) {
+            if !names.contains(&r) {
+                names.push(r);
+            }
+        }
+        show = show_repos(px, info, &names)?;
+    }
+    let ws_enabled = info.semantics.workspace(info.release.as_ref());
+    if ws_enabled && v.view().enabled_rules.is_empty() {
+        let r = px.run(data(px, cli::workspace_external_query()), "resolving repositories", None);
+        if r.was_cancelled() {
+            return Err(PrepError::Cancelled);
+        }
+        if usable(r.status()) {
+            let names = gd_bazel_cli::query_out::workspace_ruleset_names(&r.stdout);
+            direct.extend(gd_sync::rulesets::workspace_deps(&names));
+        } else {
+            px.note(format!("query //external:* failed ({})", r.exit_text()));
+        }
+    }
+    let mapping = match root_names {
+        Some(root) if bzlmod => {
+            let names = repos::merge_name_maps(root, transitive_maps);
+            repos::bzlmod_mapping(info, names, &show, &mut nonlocal)
+        }
+        _ => repos::workspace_mapping(info),
+    };
+    Ok((mapping, nonlocal, direct, show))
+}
+
+/// `mod show_repo` of `names` in batches (retrying without a repository Bazel rejects).
+pub fn show_repos(px: &mut PrepCx<'_>, info: &BazelInfo, names: &[String]) -> Result<Vec<ShowRepo>, PrepError> {
+    let json = info.release.as_ref().is_some_and(|v| v.major >= 9);
+    let mut sorted = names.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    let mut queue: Vec<Vec<String>> = sorted.chunks(cli::SHOW_REPO_BATCH).map(<[String]>::to_vec).collect();
+    queue.reverse();
+    let mut out = Vec::new();
+    let mut retries = 0u32;
+    while let Some(mut batch) = queue.pop() {
+        let inv = cli::mod_show_repo(&batch, json);
+        let r = px.run(Command::new(inv, px.spec("Resolving repositories")), "resolving repositories", None);
+        if r.was_cancelled() {
+            return Err(PrepError::Cancelled);
+        }
+        if usable(r.status()) {
+            out.extend(repos::parse_show(&r.stdout, json));
+        } else if retries < MAX_SHOW_RETRIES && repos::drop_bad_repo(&mut batch, &r.stderr_tail) {
+            retries += 1;
+            if !batch.is_empty() {
+                queue.push(batch);
+            }
+        } else if r.status() != BazelStatus::Success {
+            px.note(format!("mod show_repo failed ({}): {}", r.exit_text(), r.first_error().unwrap_or_default()));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_and_os() {
+        assert_eq!(shell_word("--x=y"), "--x=y");
+        assert_eq!(shell_word("a b"), "'a b'");
+        assert_eq!(shell_word(""), "''");
+        let info =
+            |ob: &str, bin: &str| BazelInfo { output_base: ob.into(), bazel_bin: bin.into(), ..BazelInfo::default() };
+        assert_eq!(os_of(&info("/home/u/.cache/bazel/x", "/e/bazel-out/k8-fastbuild/bin")), "linux");
+        assert_eq!(os_of(&info("/private/tmp/x", "/e/bazel-out/darwin_arm64-fastbuild/bin")), "mac os x");
+    }
+}

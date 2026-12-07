@@ -1,0 +1,11 @@
+{
+  "d": 800,
+  "m": "output.read",
+  "p": {
+    "max_bytes": 524288,
+    "offset": 0,
+    "path": "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/testlogs/app/t/test.log",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

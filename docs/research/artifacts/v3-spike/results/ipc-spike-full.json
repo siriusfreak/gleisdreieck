@@ -1,0 +1,464 @@
+{
+ "started": "2026-12-07T00:22:18.384Z",
+ "install": {
+  "failed": [],
+  "installed": [
+   "gdspike.ipc"
+  ],
+  "missing": [],
+  "removed": []
+ },
+ "echo_200B": {
+  "ms": 3,
+  "result": {
+   "bytes": 200,
+   "command_us": 2831,
+   "connect_us": 100,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
+   "reads_per_round": 1,
+   "rounds": 200,
+   "rtt_us_max": 189,
+   "rtt_us_p50": 11,
+   "rtt_us_p99": 23,
+   "short_rounds": 0
+  }
+ },
+ "echo_16KiB": {
+  "ms": 2,
+  "result": {
+   "bytes": 16384,
+   "command_us": 1614,
+   "connect_us": 60,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
+   "reads_per_round": 2.02,
+   "rounds": 50,
+   "rtt_us_max": 115,
+   "rtt_us_p50": 27,
+   "rtt_us_p99": 115,
+   "short_rounds": 0
+  }
+ },
+ "sink_256KiB": {
+  "ms": 1,
+  "result": {
+   "bytes": 262144,
+   "command_us": 1541,
+   "connect_us": 38,
+   "op": "sink",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
+   "writes": [
+    {
+     "err": null,
+     "us": 360
+    },
+    {
+     "err": null,
+     "us": 274
+    },
+    {
+     "err": null,
+     "us": 279
+    },
+    {
+     "err": null,
+     "us": 265
+    },
+    {
+     "err": null,
+     "us": 276
+    }
+   ]
+  }
+ },
+ "sink_1MiB": {
+  "ms": 7,
+  "result": {
+   "bytes": 1048576,
+   "command_us": 5991,
+   "connect_us": 43,
+   "op": "sink",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
+   "writes": [
+    {
+     "err": null,
+     "us": 1114
+    },
+    {
+     "err": null,
+     "us": 1159
+    },
+    {
+     "err": null,
+     "us": 1176
+    },
+    {
+     "err": null,
+     "us": 1191
+    },
+    {
+     "err": null,
+     "us": 1222
+    }
+   ]
+  }
+ },
+ "echo_abs_path": {
+  "ms": 0,
+  "result": {
+   "bytes": 200,
+   "command_us": 390,
+   "connect_us": 67,
+   "op": "echo",
+   "path": "/Users/sirius/.cache/gleisdreieck/run/spike-echo.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 44,
+   "rtt_us_p50": 13,
+   "rtt_us_p99": 44,
+   "short_rounds": 0
+  }
+ },
+ "alias_symlink": {
+  "ms": 1,
+  "result": {
+   "bytes": 200,
+   "command_us": 336,
+   "connect_us": 57,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-alias.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 33,
+   "rtt_us_p50": 11,
+   "rtt_us_p99": 33,
+   "short_rounds": 0
+  }
+ },
+ "connect_missing": {
+  "ms": 0,
+  "result": {
+   "command_us": 28,
+   "connect_err": "No such file or directory (os error 2)",
+   "connect_ok": false,
+   "connect_us": 28,
+   "op": "echo"
+  }
+ },
+ "connect_ungranted": {
+  "ms": 0,
+  "result": {
+   "command_us": 6,
+   "connect_err": "permission denied: ipc:/tmp/gd-v3-wp19-other.sock is not granted",
+   "connect_ok": false,
+   "connect_us": 5,
+   "op": "echo"
+  }
+ },
+ "empty_read": {
+  "ms": 181,
+  "result": {
+   "command_us": 180701,
+   "connect_us": 43,
+   "op": "empty-read",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
+   "reads": [
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 20,
+     "us": 22059
+    },
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 20,
+     "us": 22034
+    },
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 300,
+     "us": 136519
+    },
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 20,
+     "us": 6
+    },
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 20,
+     "us": 1
+    },
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 5,
+     "us": 1
+    },
+    {
+     "err": null,
+     "len": 0,
+     "timeout_ms": 5,
+     "us": 1
+    }
+   ],
+   "write_after_close_err": "Broken pipe (os error 32)",
+   "write_after_close_us": 14
+  }
+ },
+ "launch_cmd": {
+  "ms": 0,
+  "result": {
+   "scheduled": true
+  }
+ },
+ "launch": {
+  "ms": 1,
+  "result": {
+   "activations": "1",
+   "child_live": false,
+   "launch": {
+    "polls": [
+     {
+      "start_us": 562
+     },
+     {
+      "since_ms": 254,
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"ok\": true, \"started\": true, \"pid\": 77918, \"ms\": 175.3, \"launcher_pid\": 77917, \"launcher_pgid\": 77917, \"launcher_sid\": 77863}\n",
+      "wait0_us": 19
+     }
+    ]
+   }
+  }
+ },
+ "daemon_ps_after_launch": "77918     1 77918 /opt/homebrew/Caskroom/miniconda/base/bin/python3 -I /Users/sirius/repos/gleisdreieck/docs/research/artifacts/v3-spike/spike_server.py --sock /Users/sirius/.cache/gleisdreieck/run/spike-daemon.sock",
+ "daemon_sid_pgid": {
+  "sid": 77918,
+  "pgid": 77918
+ },
+ "daemon_alive_after_launcher_group_kill": true,
+ "echo_daemon_1": {
+  "ms": 1,
+  "result": {
+   "bytes": 200,
+   "command_us": 674,
+   "connect_us": 92,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-daemon.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 184,
+   "rtt_us_p50": 15,
+   "rtt_us_p99": 184,
+   "short_rounds": 0
+  }
+ },
+ "close_project": "ok",
+ "daemon_alive_after_close_project": true,
+ "reopen": "ok",
+ "echo_daemon_after_reopen": {
+  "ms": 1,
+  "result": {
+   "bytes": 200,
+   "command_us": 503,
+   "connect_us": 71,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-daemon.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 125,
+   "rtt_us_p50": 14,
+   "rtt_us_p99": 125,
+   "short_rounds": 0
+  }
+ },
+ "write_block": {
+  "ms": 5002,
+  "error": "{\"kind\":\"internal\",\"message\":\"plugin \\\"gdspike.ipc\\\" timed out after 5s\",\"data\":null}"
+ },
+ "status_after_write_block": {
+  "ms": 2,
+  "result": {
+   "activations": "2",
+   "child_live": false,
+   "launch": {
+    "polls": [
+     {
+      "start_us": 562
+     },
+     {
+      "since_ms": 254,
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"ok\": true, \"started\": true, \"pid\": 77918, \"ms\": 175.3, \"launcher_pid\": 77917, \"launcher_pgid\": 77917, \"launcher_sid\": 77863}\n",
+      "wait0_us": 19
+     }
+    ]
+   }
+  }
+ },
+ "echo_256KiB_one_write": {
+  "ms": 5002,
+  "error": "{\"kind\":\"internal\",\"message\":\"plugin \\\"gdspike.ipc\\\" timed out after 5s\",\"data\":null}"
+ },
+ "status_after_echo_deadlock": {
+  "ms": 2,
+  "result": {
+   "activations": "3",
+   "child_live": false,
+   "launch": {
+    "polls": [
+     {
+      "start_us": 562
+     },
+     {
+      "since_ms": 254,
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"ok\": true, \"started\": true, \"pid\": 77918, \"ms\": 175.3, \"launcher_pid\": 77917, \"launcher_pgid\": 77917, \"launcher_sid\": 77863}\n",
+      "wait0_us": 19
+     }
+    ]
+   }
+  }
+ },
+ "read_past_deadline": {
+  "ms": 5002,
+  "error": "{\"kind\":\"internal\",\"message\":\"plugin \\\"gdspike.ipc\\\" timed out after 5s\",\"data\":null}"
+ },
+ "status_after_read_trap": {
+  "ms": 2,
+  "result": {
+   "activations": "4",
+   "child_live": false,
+   "launch": {
+    "polls": [
+     {
+      "start_us": 562
+     },
+     {
+      "since_ms": 254,
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"ok\": true, \"started\": true, \"pid\": 77918, \"ms\": 175.3, \"launcher_pid\": 77917, \"launcher_pgid\": 77917, \"launcher_sid\": 77863}\n",
+      "wait0_us": 19
+     }
+    ]
+   }
+  }
+ },
+ "echo_after_traps": {
+  "ms": 1,
+  "result": {
+   "bytes": 200,
+   "command_us": 663,
+   "connect_us": 70,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 146,
+   "rtt_us_p50": 23,
+   "rtt_us_p99": 146,
+   "short_rounds": 0
+  }
+ },
+ "trap_log": [
+  "2026-12-07T00:22:21.456504Z  INFO ide_plugin::wit_host: gdspike: write-block: total=0 write_us=6 ok=true plugin=gdspike.ipc",
+  "2026-12-07T00:22:26.457802Z  WARN ide_host::plugins: crashed (1), restarting in 1s: timed out after 5s plugin=gdspike.ipc",
+  "2026-12-07T00:22:32.962895Z  WARN ide_host::plugins: crashed (1), restarting in 1s: timed out after 5s plugin=gdspike.ipc",
+  "2026-12-07T00:22:39.468092Z  WARN ide_host::plugins: crashed (1), restarting in 1s: timed out after 5s plugin=gdspike.ipc"
+ ],
+ "idle_ms": 330001,
+ "daemon_alive_after_idle": true,
+ "status_after_idle": {
+  "ms": 4,
+  "result": {
+   "activations": "5",
+   "child_live": false,
+   "launch": {
+    "polls": [
+     {
+      "start_us": 562
+     },
+     {
+      "since_ms": 254,
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"ok\": true, \"started\": true, \"pid\": 77918, \"ms\": 175.3, \"launcher_pid\": 77917, \"launcher_pgid\": 77917, \"launcher_sid\": 77863}\n",
+      "wait0_us": 19
+     }
+    ]
+   }
+  }
+ },
+ "echo_daemon_after_idle": {
+  "ms": 1,
+  "result": {
+   "bytes": 200,
+   "command_us": 1010,
+   "connect_us": 78,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-daemon.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 393,
+   "rtt_us_p50": 25,
+   "rtt_us_p99": 393,
+   "short_rounds": 0
+  }
+ },
+ "idle_log": [
+  "2026-12-07T00:22:18.947508Z  INFO ide_plugin::wit_host: gdspike: activate #1 plugin=gdspike.ipc",
+  "2026-12-07T00:22:27.960800Z  INFO ide_plugin::wit_host: gdspike: activate #2 plugin=gdspike.ipc",
+  "2026-12-07T00:22:34.465844Z  INFO ide_plugin::wit_host: gdspike: activate #3 plugin=gdspike.ipc",
+  "2026-12-07T00:22:40.970860Z  INFO ide_plugin::wit_host: gdspike: activate #4 plugin=gdspike.ipc",
+  "2026-12-07T00:28:10.976536Z  INFO ide_plugin::wit_host: gdspike: activate #5 plugin=gdspike.ipc"
+ ],
+ "daemon_alive_after_server_exit": true,
+ "echo_daemon_after_server_restart": {
+  "ms": 7,
+  "result": {
+   "bytes": 200,
+   "command_us": 4469,
+   "connect_us": 321,
+   "op": "echo",
+   "path": "~/.cache/gleisdreieck/run/spike-daemon.sock",
+   "reads_per_round": 1,
+   "rounds": 20,
+   "rtt_us_max": 1225,
+   "rtt_us_p50": 142,
+   "rtt_us_p99": 1225,
+   "short_rounds": 0
+  }
+ },
+ "status_after_server_restart": {
+  "ms": 2,
+  "result": {
+   "activations": "7",
+   "child_live": false,
+   "launch": {
+    "polls": [
+     {
+      "start_us": 562
+     },
+     {
+      "since_ms": 254,
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"ok\": true, \"started\": true, \"pid\": 77918, \"ms\": 175.3, \"launcher_pid\": 77917, \"launcher_pgid\": 77917, \"launcher_sid\": 77863}\n",
+      "wait0_us": 19
+     }
+    ]
+   }
+  }
+ },
+ "finished": "2026-12-07T00:28:16.047Z"
+}

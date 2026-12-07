@@ -1,0 +1,34 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "gen": 42,
+    "items": [
+      {
+        "args": [
+          "run",
+          "//app:server"
+        ],
+        "id": "bz-1a2b3c",
+        "name": "run //app:server",
+        "plugin_tests": false,
+        "test": false
+      },
+      {
+        "args": [
+          "test",
+          "//app:server"
+        ],
+        "id": "bz-4d5e6f",
+        "name": "test //app:server",
+        "plugin_tests": true,
+        "test": true
+      }
+    ],
+    "next": "c:42:def",
+    "restarted": false,
+    "total": 1234,
+    "truncated": false
+  }
+}

@@ -5,17 +5,56 @@
 //! with `gd_runtest::configs::is_valid` and dropped when invalid: one invalid entry would make the host discard the
 //! whole list (C6). The ids returned are remembered per root ([`Exported`]) so launches use a per-target id only when
 //! the IDE actually knows it (§4.4.3).
+//!
+//! Daemon mode (docs/DESIGN-v3-daemon.md §6.6; WP26): the export serves the same cache file, which the root's tick
+//! refreshes in the background ([`on_tick`]: `runconfigs.list` pages collected over ticks, ≤ 1 200 entries, written
+//! ≤ 4 MiB) whenever the index generation moved (the daemon's `RunConfigsChanged` follows index commits and MRU
+//! changes) or [`invalidate`] was called. Only when the file is missing does the export make one `runconfigs.list`
+//! RPC (Export class, ≤ 500 ms). Per-target BEP files are named in the daemon's run directory
+//! (`launch::remote_config_bep`), where the daemon reads them for `run.bep_poll`.
 
 use std::collections::BTreeMap;
 
+use crate::daemon::Client;
+use crate::daemon::conn::{IpcBudget, meter};
+use crate::run::launch::remote::{self, Inflight, Polled};
 use crate::state::Gleisdreieck;
+use gd_proto::methods as m;
 use gd_runtest::configs::{self, ConfigSpec};
 use openidea_plugin::{OutputMode, PluginExecutionConfiguration, PluginLaunchConfiguration, PluginRunConfiguration};
+
+/// Largest cache file written (§6.7 "Run-config cache file ≤ 4 MiB").
+pub const MAX_FILE_BYTES: usize = 4 << 20;
+/// Most entries kept from `runconfigs.list` (S-16: top-k ≤ 1 200).
+pub const MAX_REMOTE_CONFIGS: usize = 1200;
+/// Page size of `runconfigs.list` (§4.9: ≤ 300).
+const REMOTE_PAGE: u32 = 300;
+/// Least time between two background refreshes of one root's cache file.
+pub const REFRESH_EVERY_MS: u64 = 10_000;
+
+/// Background refresh of one daemon-mode root's cache file.
+#[derive(Debug, Clone, Default)]
+pub struct Refresh {
+    /// Index generation of the last complete refresh.
+    pub fetched_gen: Option<u64>,
+    /// Refresh at the next tick regardless of the generation.
+    pub stale: bool,
+    /// When the last refresh started (ms since the epoch).
+    pub last_ms: u64,
+    /// Generation the refresh in progress started on.
+    started_gen: u64,
+    /// Entries collected so far.
+    specs: Vec<ConfigSpec>,
+    /// The page in flight.
+    inflight: Option<(Inflight, Client)>,
+}
 
 /// Ids last returned by the export, per root, with their argv (for `extra_args` and `select_tests`).
 #[derive(Debug, Clone, Default)]
 pub struct Exported {
     roots: BTreeMap<String, ExportedRoot>,
+    /// Daemon mode: cache-file refreshes per root.
+    refresh: BTreeMap<String, Refresh>,
 }
 
 /// One root's last export.
@@ -60,12 +99,29 @@ impl Exported {
     /// Forgets a root (project closed).
     pub fn forget(&mut self, root: &str) {
         self.roots.remove(root);
+        if let Some(r) = self.refresh.remove(root)
+            && let Some((inf, c)) = r.inflight
+            && let Ok(mut core) = c.0.try_borrow_mut()
+        {
+            inf.abandon(&mut core);
+        }
     }
+
+    /// The background refresh state of `root` (daemon mode).
+    pub fn refresh_of(&self, root: &str) -> Option<&Refresh> {
+        self.refresh.get(root)
+    }
+}
+
+/// Asks the next tick to refresh `root`'s cache file (MRU changed, export found no file).
+pub fn invalidate(p: &mut Gleisdreieck, root: &str) {
+    p.exported.refresh.entry(root.to_string()).or_default().stale = true;
 }
 
 /// The export (§4.4.1).
 pub fn execution_configurations(p: &mut Gleisdreieck, project_root: &str) -> Vec<PluginExecutionConfiguration> {
     let root = super::norm_root(project_root);
+    let _m = meter::enter("export");
     let Some(program) = super::program(p, &super::settings(p, &root)) else {
         p.exported.forget(&root);
         return Vec::new();
@@ -75,11 +131,26 @@ pub fn execution_configurations(p: &mut Gleisdreieck, project_root: &str) -> Vec
     let mut seen = std::collections::BTreeSet::new();
     let mut valid: Vec<ConfigSpec> = valid.into_iter().filter(|s| seen.insert(s.id.clone())).collect();
     let h = gd_engine::persist::root_hash(&root);
+    let runs_dir = remote::runs_dir(p, &root);
     for s in &mut valid {
-        root_bep_file(&h, &s.id, &mut s.args);
+        match &runs_dir {
+            Some(dir) => remote_bep_file(dir, &root, &s.id, &mut s.args),
+            None => root_bep_file(&h, &s.id, &mut s.args),
+        }
     }
     p.exported.record(&root, program, &valid);
     valid.iter().map(|s| to_sdk(s, program)).collect()
+}
+
+/// Daemon mode: names a config's BEP file in the daemon's run directory (`launch::remote_config_bep`), so the daemon
+/// can read it for `run.bep_poll` (§6.6). Entries without a BEP flag (ad-hoc) are kept.
+pub fn remote_bep_file(runs_dir: &str, root: &str, id: &str, args: &mut [String]) {
+    const FLAG: &str = "--build_event_json_file=";
+    for a in args.iter_mut().take_while(|a| a.as_str() != "--") {
+        if a.starts_with(FLAG) {
+            *a = format!("{FLAG}{}", super::launch::remote_config_bep(runs_dir, root, id));
+        }
+    }
 }
 
 /// Gives a per-target config's BEP file a per-root name: `<dir>/bep-run-<hex16 of id>.json` →
@@ -100,19 +171,39 @@ pub fn root_bep_file(h: &str, id: &str, args: &mut [String]) {
     }
 }
 
-/// The specs of `root`: `runconfigs-<h>.json` (written by the engine at every sync and on settings/MRU changes),
-/// else computed from the in-memory index, else the three ad-hoc entries.
-pub fn specs_for(p: &Gleisdreieck, root: &str) -> Vec<ConfigSpec> {
+/// The cache file of `root` (`runconfigs-<h>.json` in the plugin data dir).
+fn cache_path(root: &str) -> Option<String> {
     let h = gd_engine::persist::root_hash(root);
-    if let Some(dir) = super::data_dir() {
-        let path = gd_engine::persist::data_path(&dir, &gd_engine::persist::names::runconfigs(&h));
-        if let Ok(text) = openidea_plugin::host::fs::read_file(&path)
-            && let Ok(specs) = serde_json::from_str::<Vec<ConfigSpec>>(&text)
-            && !specs.is_empty()
-        {
-            return specs;
-        }
+    super::data_dir().map(|dir| gd_engine::persist::data_path(&dir, &gd_engine::persist::names::runconfigs(&h)))
+}
+
+/// The cached specs of `root`, if the file exists and parses.
+fn read_cache(root: &str) -> Option<Vec<ConfigSpec>> {
+    let text = openidea_plugin::host::fs::read_file(&cache_path(root)?).ok()?;
+    serde_json::from_str::<Vec<ConfigSpec>>(&text).ok().filter(|v| !v.is_empty())
+}
+
+/// The specs of `root`: `runconfigs-<h>.json` (written by the engine at every sync and on settings/MRU changes;
+/// daemon mode: by [`on_tick`]), else computed from the in-memory index (fallback) or one `runconfigs.list` RPC
+/// (daemon), else the three ad-hoc entries.
+pub fn specs_for(p: &mut Gleisdreieck, root: &str) -> Vec<ConfigSpec> {
+    if let Some(specs) = read_cache(root) {
+        return specs;
     }
+    if remote::is_daemon(p, root) {
+        invalidate(p, root);
+        let Some(c) = remote::client(p, root) else { return configs::adhoc() };
+        let mut budget = IpcBudget::of_class(gd_proto::CallClass::Export);
+        let params = m::RunconfigsListParams {
+            root: root.to_string(),
+            page: gd_proto::PageReq { cursor: None, limit: REMOTE_PAGE },
+        };
+        return match remote::call::<m::RunconfigsList>(&c, &params, &mut budget) {
+            Ok(page) if !page.items.is_empty() => page.items.into_iter().map(Into::into).collect(),
+            _ => configs::adhoc(),
+        };
+    }
+    // Fallback only: the in-IDE engine computes the list from its whole index (≤ 40 000 targets, §7.1).
     match super::index(p, root) {
         Some(index) if !index.targets.is_empty() => {
             let s = super::settings(p, root);
@@ -126,6 +217,96 @@ pub fn specs_for(p: &Gleisdreieck, root: &str) -> Vec<ConfigSpec> {
             configs::export(index, &super::common(p, root, true), &prefs)
         }
         _ => configs::adhoc(),
+    }
+}
+
+/// Root tick (daemon mode): refreshes the cache file in the background — one `runconfigs.list` page per tick, sent
+/// without waiting and claimed by a later tick; the complete list replaces the file. Returns whether a refresh is in
+/// progress.
+pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
+    let Some(c) = remote::client(p, root) else { return false };
+    let generation = c.with(|core| core.meta.g);
+    let now = crate::daemon::sys::now_ms();
+    let r = p.exported.refresh.entry(root.to_string()).or_default();
+    let busy = r.inflight.is_some();
+    let due = !busy
+        && (r.stale || r.fetched_gen != Some(generation))
+        && (r.stale || now.saturating_sub(r.last_ms) >= REFRESH_EVERY_MS || r.fetched_gen.is_none());
+    if !busy && !due {
+        return false;
+    }
+    let _m = meter::enter("configs_tick");
+    let mut b = IpcBudget::none();
+    if due {
+        r.stale = false;
+        r.last_ms = now;
+        r.started_gen = generation;
+        r.specs.clear();
+        let params = m::RunconfigsListParams {
+            root: root.to_string(),
+            page: gd_proto::PageReq { cursor: None, limit: REMOTE_PAGE },
+        };
+        match c.with(|core| Inflight::send::<m::RunconfigsList>(core, &params, &mut b)) {
+            Ok(inf) => r.inflight = Some((inf, c.clone())),
+            Err(_) => r.stale = true,
+        }
+        return r.inflight.is_some();
+    }
+    let Some((inf, client)) = r.inflight.clone() else { return false };
+    let polled = client.with(|core| {
+        remote::collect_now(core);
+        inf.poll::<m::RunconfigsList>(core)
+    });
+    match polled {
+        Polled::Waiting => true,
+        Polled::Gone => {
+            r.inflight = None;
+            r.stale = true;
+            false
+        }
+        Polled::Done(Err(_)) => {
+            r.inflight = None;
+            r.stale = true;
+            false
+        }
+        Polled::Done(Ok(page)) => {
+            r.inflight = None;
+            r.specs.extend(page.items.into_iter().map(Into::into));
+            if let Some(cursor) = page.next.filter(|_| r.specs.len() < MAX_REMOTE_CONFIGS && !page.restarted) {
+                let params = m::RunconfigsListParams {
+                    root: root.to_string(),
+                    page: gd_proto::PageReq { cursor: Some(cursor), limit: REMOTE_PAGE },
+                };
+                match client.with(|core| Inflight::send::<m::RunconfigsList>(core, &params, &mut b)) {
+                    Ok(inf) => r.inflight = Some((inf, client.clone())),
+                    Err(_) => r.stale = true,
+                }
+                return r.inflight.is_some();
+            }
+            if page.restarted {
+                r.stale = true;
+                return false;
+            }
+            let mut specs = std::mem::take(&mut r.specs);
+            specs.truncate(MAX_REMOTE_CONFIGS);
+            r.fetched_gen = Some(r.started_gen);
+            write_cache(root, specs);
+            false
+        }
+    }
+}
+
+/// Writes the cache file (≤ [`MAX_FILE_BYTES`]: entries are dropped from the end until it fits).
+fn write_cache(root: &str, mut specs: Vec<ConfigSpec>) {
+    let Some(path) = cache_path(root) else { return };
+    loop {
+        let Ok(text) = serde_json::to_string(&specs) else { return };
+        if text.len() <= MAX_FILE_BYTES || specs.is_empty() {
+            let _ = openidea_plugin::host::fs::write_file(&path, &text);
+            return;
+        }
+        let keep = specs.len() * MAX_FILE_BYTES / text.len();
+        specs.truncate(keep.min(specs.len() - 1));
     }
 }
 

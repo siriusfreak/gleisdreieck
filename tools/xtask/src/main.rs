@@ -1,8 +1,8 @@
 //! `cargo run -p xtask -- <subcommand> [args…]` (docs/DESIGN.md §2.4.14).
 //!
 //! The dispatcher is owned by WP0/the integrator; each subcommand lives in its own file owned by its package:
-//! `gen_builtins.rs` (WP3), `gen_flags.rs` and `gen_pv_docs.rs` (WP5), `check_third_party.rs` (WP0). Every
-//! subcommand module exposes `pub fn run(root: &Path, args: &[String]) -> Result<(), String>` where `root` is the
+//! `gen_builtins.rs` (WP3), `gen_flags.rs` and `gen_pv_docs.rs` (WP5), `check_third_party.rs` (WP0),
+//! `gen_scale.rs` (WP27, v3). Every subcommand module exposes `pub fn run(root: &Path, args: &[String]) -> Result<(), String>` where `root` is the
 //! repository root.
 
 #[cfg(target_family = "wasm")]
@@ -12,6 +12,7 @@ mod check_third_party;
 mod gen_builtins;
 mod gen_flags;
 mod gen_pv_docs;
+mod gen_scale;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -28,6 +29,12 @@ const SUBCOMMANDS: &[(&str, &str, &str, Run)] = &[
     ),
     ("gen-flags", "WP5", "generate crates/gd-bazelrc/data/flags.json from KnownFlags.kt", gen_flags::run),
     ("gen-pv-docs", "WP5", "generate crates/gd-projectview/src/docs.rs from BazelProjectViewBundle", gen_pv_docs::run),
+    (
+        "gen-scale",
+        "WP27",
+        "synthetic Bazel workspaces + query NDJSON/BEP/infos for the v3 scale benchmarks (--help)",
+        gen_scale::run,
+    ),
     (
         "check-third-party",
         "WP0",

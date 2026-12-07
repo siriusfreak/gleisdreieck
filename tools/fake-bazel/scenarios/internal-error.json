@@ -1,0 +1,63 @@
+{
+  "description": "A query on the main lane crashes the server with exit 37 (\"FATAL: bazel crashed due to an internal error\") after its full output; the next command restarts the server.",
+  "serves": [
+    "WP23 (§3.7): exit 37 on main → mark failed, never shut main down automatically",
+    "WP22b: runner reaps and journals a crashed command"
+  ],
+  "rules": [
+    {
+      "name": "ice",
+      "when": {
+        "command": [
+          "query"
+        ],
+        "lane": "main",
+        "times": 1
+      },
+      "then": {
+        "exit": 37
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "crash",
+      "argv": [
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 37,
+        "stdout_lines": [
+          10,
+          10
+        ],
+        "stderr": [
+          "FATAL: bazel crashed due to an internal error"
+        ]
+      }
+    },
+    {
+      "name": "restart",
+      "argv": [
+        "info",
+        "release"
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": [
+          "Starting local Bazel server"
+        ]
+      }
+    }
+  ]
+}

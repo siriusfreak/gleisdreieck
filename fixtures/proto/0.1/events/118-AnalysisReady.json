@@ -1,0 +1,11 @@
+{
+  "ev": {
+    "aspect_gen": 8,
+    "files": [
+      "app/src/Main.java"
+    ],
+    "t": "AnalysisReady"
+  },
+  "root": "/src/mono/app",
+  "seq": 118
+}

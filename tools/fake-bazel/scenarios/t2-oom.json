@@ -1,0 +1,89 @@
+{
+  "description": "The first T2 shard runs out of memory after 1 target: exit 33, BEP without buildFinished (server crashed); later shards succeed. The heap model gives the same with `heap.max_mb` (see README).",
+  "serves": [
+    "WP24b: OOM (exit 33 from fake-bazel) halves the current and remaining shards + notification"
+  ],
+  "rules": [
+    {
+      "name": "t2-oom",
+      "when": {
+        "command": [
+          "build"
+        ],
+        "args_contain": [
+          "--aspects="
+        ],
+        "times": 1
+      },
+      "then": {
+        "exit": 33,
+        "stop_after": 1
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "OOM",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "expect": {
+        "exit": 33,
+        "stderr": [
+          "ran out of memory"
+        ],
+        "bep": [
+          "\"namedSet\""
+        ],
+        "bep_absent": [
+          "\"buildFinished\":{}},\"children\":[{\"buildMetrics\""
+        ]
+      }
+    },
+    {
+      "name": "half",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n",
+      "expect": {
+        "exit": 0,
+        "stderr": [
+          "Starting local Bazel server"
+        ],
+        "bep": [
+          "\"name\":\"SUCCESS\""
+        ]
+      }
+    }
+  ]
+}

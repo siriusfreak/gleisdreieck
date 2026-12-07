@@ -14,6 +14,7 @@ unused_dependencies = "allow"
 
 [dependencies]
 gd-engine = { workspace = true }
+gd-hostio-std = { workspace = true }   # StdHostIo with StdLimits::host() (WP24a-2)
 serde = { workspace = true }
 serde_json = { workspace = true }
 

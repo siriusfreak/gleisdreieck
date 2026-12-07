@@ -1,0 +1,27 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": [
+    {
+      "flags": 2,
+      "kind": "java_binary",
+      "t": "Target"
+    },
+    {
+      "t": "File"
+    },
+    {
+      "t": "Output"
+    },
+    {
+      "t": "Package"
+    },
+    {
+      "t": "Missing"
+    },
+    {
+      "t": "Unknown"
+    }
+  ]
+}

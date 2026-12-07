@@ -13,7 +13,8 @@ activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", 
 [capabilities]
 required = ["project.read", "events", "storage"]
 optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.write",
-            "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls"]
+            "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls",
+            "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon"]
 
 [capabilities.reasons]
 "process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
@@ -26,6 +27,9 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "clipboard" = "Copies Bazel target labels."
 "editor.read" = "Finds the Bazel target under the caret for Copy Label, Jump to BUILD and Build/Target actions."
 "lsp:jdtls" = "Asks the Java language server to reload the generated .classpath after a sync."
+"ipc:~/.cache/gleisdreieck/run/*" = "Talks to gleisdreieck-daemon, a background helper you install separately that indexes large Bazel repositories, runs syncs and builds, and answers target searches."
+"ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
+"process:gleisdreieck-daemon" = "Starts gleisdreieck-daemon for the open Bazel workspace when it is not running yet."
 
 # ---------------- languages ----------------
 [[contributes.languages]]
@@ -193,6 +197,37 @@ title = "Bazel: Prepare Launch (internal)"
 [[contributes.commands]]
 id = "status-menu"
 title = "Bazel: Status…"
+# v3 daemon commands (docs/DESIGN-v3-daemon.md §9.4; WP25)
+[[contributes.commands]]
+id = "daemon-status"
+title = "Bazel: Show Daemon Status"
+[[contributes.commands]]
+id = "daemon-connect"
+title = "Bazel: Connect to Daemon"
+[[contributes.commands]]
+id = "daemon-restart"
+title = "Bazel: Restart Daemon"
+[[contributes.commands]]
+id = "daemon-stop"
+title = "Bazel: Stop Daemon"
+[[contributes.commands]]
+id = "daemon-log"
+title = "Bazel: Show Daemon Log"
+[[contributes.commands]]
+id = "enable-analysis"
+title = "Bazel: Analyse Current File"
+[[contributes.commands]]
+id = "index-rebuild"
+title = "Bazel: Rebuild Target Index"
+[[contributes.commands]]
+id = "suggest-scope"
+title = "Bazel: Suggest Project View Scope"
+[[contributes.commands]]
+id = "daemon-install-help"
+title = "Bazel: How to Install gleisdreieck-daemon"
+[[contributes.commands]]
+id = "daemon-keep-in-ide"
+title = "Bazel: Keep In-IDE Engine for This Project"
 
 # ---------------- menus ----------------
 [[contributes.menus]]

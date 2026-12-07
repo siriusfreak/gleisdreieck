@@ -1,0 +1,12 @@
+{
+  "d": 500,
+  "m": "analysis.hint",
+  "p": {
+    "files": [
+      "app/src/Main.java"
+    ],
+    "reason": "opened",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

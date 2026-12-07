@@ -1,0 +1,11 @@
+{
+  "d": 5,
+  "m": "target.brief",
+  "p": {
+    "labels": [
+      "//app:server",
+      "@@rules_java+//java:runtime"
+    ]
+  },
+  "x": 0
+}

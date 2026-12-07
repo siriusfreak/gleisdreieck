@@ -37,3 +37,11 @@ Implementation PRs follow once maintainers label an issue `planned`.
 | H24 | [#8444](https://github.com/l0ng-ai/openidea/issues/8444) | Plugin API: let a plugin read how much time its current call has left (answer deadline and interrupt deadline) |
 | H25 | [#8445](https://github.com/l0ng-ai/openidea/issues/8445) | Plugin API: recover a `process:` grant that was allowed before its program was installed (report the state, approve in one step) |
 | H26 | [#8446](https://github.com/l0ng-ai/openidea/issues/8446) | Plugin API: let a plugin ask open editors for its line markers again (editor.refresh-line-markers) |
+
+Runtime evidence for these requests (WP19 day-1 spike on the v0.1.58 nightly, 2026-12-07; [`docs/reports/v3-spike.md`](reports/v3-spike.md)):
+H19 — an IPC `write` to a peer that stops reading blocks after ≈ 7–8 KiB and runs to the call deadline, and a `read`
+whose timeout exceeds the budget is clamped to it; both end in "timed out after 5s" → "crashed (1), restarting in 1s"
+(instance dropped), while a `write` after the peer closed returns `Broken pipe` at once. H18/H24 — `read` returns an
+empty vector both after the timeout (20 ms → 21–22 ms) and, immediately (1–6 µs), after the peer closed. H21 — a
+`setsid` child of a launcher started with `process.start` from a timer survives the host's group kill on leader exit,
+`close_project`, idle reclaim and the server's exit.

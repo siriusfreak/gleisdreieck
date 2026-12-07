@@ -1,0 +1,79 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": [
+    {
+      "job": 9,
+      "kind": "quick_sync",
+      "priority": "p1_incremental",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": 1,
+      "title": "job 9"
+    },
+    {
+      "job": 10,
+      "kind": "sync",
+      "priority": "p2_background",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 10"
+    },
+    {
+      "job": 11,
+      "kind": "partial_sync",
+      "priority": "p0_interactive",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 11"
+    },
+    {
+      "job": 12,
+      "kind": "command",
+      "priority": "p0_interactive",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 12"
+    },
+    {
+      "job": 13,
+      "kind": "gazelle",
+      "priority": "p0_interactive",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 13"
+    },
+    {
+      "job": 14,
+      "kind": "model_write",
+      "priority": "p1_incremental",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 14"
+    },
+    {
+      "job": 15,
+      "kind": "analysis",
+      "priority": "p1_incremental",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 15"
+    },
+    {
+      "job": 16,
+      "kind": "query",
+      "priority": "p0_interactive",
+      "root": "/src/mono/app",
+      "session": 3,
+      "started_ms": null,
+      "title": "job 16"
+    }
+  ]
+}

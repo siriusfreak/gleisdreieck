@@ -1,0 +1,12 @@
+{
+  "d": 500,
+  "m": "analysis.hint",
+  "p": {
+    "files": [
+      "a.py"
+    ],
+    "reason": "focused",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

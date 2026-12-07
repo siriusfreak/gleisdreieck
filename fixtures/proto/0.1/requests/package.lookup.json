@@ -1,0 +1,12 @@
+{
+  "d": 5,
+  "m": "package.lookup",
+  "p": {
+    "dirs": [
+      "app",
+      "app/src",
+      "nope"
+    ]
+  },
+  "x": 0
+}

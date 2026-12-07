@@ -1,0 +1,23 @@
+[package]
+name = "fake-bazel"
+description = "gleisdreieck: scripted `bazel` test double driven by FAKE_BAZEL_SCENARIO (docs/DESIGN-v3-daemon.md §12.1 WP27b, E-16)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only; a test tool like gd-cli, so it does not inherit the workspace clippy panic lints. Skeleton by WP19;
+# everything else belongs to WP27b ([dependencies] are final).
+[lints.cargo]
+missing_lints_inheritance = "allow"
+unused_dependencies = "allow"
+
+[[bin]]
+name = "bazel"
+path = "src/main.rs"
+
+[dependencies]
+gd-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

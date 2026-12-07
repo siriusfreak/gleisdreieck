@@ -515,8 +515,10 @@ pub fn empty_builtins() -> &'static Builtins {
     EMPTY.get_or_init(|| Builtins::from_functions("", Vec::new()))
 }
 
-/// What the engine knows about the document's project (all optional).
-#[derive(Default, Clone, Copy)]
+/// What the engine knows about the document's project (all optional). In daemon mode (docs/DESIGN-v3-daemon.md
+/// §6.4) the local engine has no project for the root and [`Facts::remote`] routes index questions to the daemon's
+/// editor caches instead.
+#[derive(Default, Clone)]
 pub struct Facts<'a> {
     /// `bazel info workspace` (else the project root is assumed).
     pub workspace_root: Option<&'a str>,
@@ -530,20 +532,97 @@ pub struct Facts<'a> {
     pub release: Option<&'a BazelVersion>,
     /// `incompatible_disallow_empty_glob` of `bazel info starlark-semantics` (`None` = not reported).
     pub disallow_empty_glob: Option<bool>,
+    /// Daemon mode: the root's daemon client (v3, WP25).
+    pub remote: Option<crate::daemon::Route>,
 }
 
 impl<'a> Facts<'a> {
-    /// The facts of the engine's project `root` (empty when the engine does not know it).
+    /// The facts of the engine's project `root` (empty when the engine does not know it), plus the daemon route of a
+    /// daemon-mode root.
     pub fn of(engine: &'a gd_engine::Engine, root: Option<&str>) -> Self {
-        let Some(s) = root.and_then(|r| engine.project(r)) else { return Facts::default() };
+        let remote = root.and_then(crate::daemon::route_for);
+        let Some(s) = root.and_then(|r| engine.project(r)) else { return Facts { remote, ..Facts::default() } };
         Facts {
             workspace_root: s.workspace_root.as_deref(),
-            index: Some(&s.index),
+            index: if remote.is_some() { None } else { Some(&s.index) },
             mapping: Some(&s.repo_mapping),
             output_base: s.info.as_ref().map(|i| i.output_base.as_str()).filter(|o| !o.is_empty()),
             release: s.info.as_ref().and_then(|i| i.release.as_ref()),
             disallow_empty_glob: s.info.as_ref().and_then(|i| i.semantics.disallow_empty_glob),
+            remote,
         }
+    }
+}
+
+/// The daemon side of one editor call's world (§6.4): the root's client and the call's [`EditorCall`] (8 ms IPC
+/// budget, one blocking RPC). Every answer comes from the editor caches; a miss is *unknown*.
+///
+/// [`EditorCall`]: crate::daemon::cache::EditorCall
+pub struct RemoteWorld {
+    route: crate::daemon::Route,
+    call: RefCell<crate::daemon::cache::EditorCall>,
+}
+
+impl RemoteWorld {
+    /// The world's view of `route` for one provider call.
+    pub fn new(route: crate::daemon::Route) -> Self {
+        RemoteWorld { route, call: RefCell::new(crate::daemon::cache::EditorCall::new()) }
+    }
+
+    /// IPC wait spent by this call (µs) and its blocking RPCs.
+    pub fn spent(&self) -> (u64, u32) {
+        let c = self.call.borrow();
+        (c.budget.spent_us(), c.blocking)
+    }
+
+    fn lookup<T>(
+        &self,
+        key: crate::daemon::cache::FillKey,
+        get: impl Fn(&mut crate::daemon::cache::Caches) -> Option<T>,
+    ) -> Option<T> {
+        let mut call = self.call.borrow_mut();
+        let mut core = self.route.client.0.try_borrow_mut().ok()?;
+        crate::daemon::cache::lookup(&mut core, &mut call, key, get).ready()
+    }
+
+    /// Directory state of a workspace-relative directory (`None` = unknown).
+    pub fn dir_state(&self, rel: &str) -> Option<gd_index::DirState> {
+        let rel = rel.to_string();
+        self.lookup(crate::daemon::cache::FillKey::Dirs(vec![rel.clone()]), |c| c.dirs.get(&rel).cloned())
+            .filter(|d| !matches!(d, gd_index::DirState::Unknown))
+    }
+
+    /// What `label` written in package `from_pkg` names (`None` = unknown).
+    pub fn resolution(&self, from_pkg: &str, label: &str) -> Option<gd_index::Resolution> {
+        let key = crate::daemon::cache::res_key(from_pkg, label);
+        let fill =
+            crate::daemon::cache::FillKey::Resolve { from_pkg: from_pkg.to_string(), labels: vec![label.to_string()] };
+        self.lookup(fill, |c| c.resolutions.get(&key).cloned()).filter(|r| !matches!(r, gd_index::Resolution::Unknown))
+    }
+
+    /// Label completions of `prefix` typed in `from_pkg`.
+    pub fn completions(&self, prefix: &str, from_pkg: &str) -> Option<gd_index::Completions> {
+        let key = crate::daemon::cache::CompleteKey {
+            prefix: prefix.to_string(),
+            from_pkg: from_pkg.to_string(),
+            mode: crate::daemon::cache::mode_tag(gd_index::CompleteMode::Labels),
+        };
+        self.lookup(crate::daemon::cache::FillKey::Complete(key.clone()), |c| c.completions.get(&key).cloned())
+    }
+
+    /// Fire-and-forget `buildfile.prefetch` of a BUILD/.bzl file (workspace-relative), once while its facts are
+    /// cached (§6.4 prefetch trigger "document open of a BUILD file").
+    pub fn prefetch(&self, rel: &str) {
+        let Ok(mut core) = self.route.client.0.try_borrow_mut() else { return };
+        if core.caches.facts.contains(&rel.to_string()) {
+            return;
+        }
+        let mut call = self.call.borrow_mut();
+        crate::daemon::cache::prefetch(
+            &mut core,
+            crate::daemon::cache::FillKey::Prefetch(rel.to_string()),
+            &mut call.budget,
+        );
     }
 }
 
@@ -555,6 +634,7 @@ pub struct SdkWorld<'a> {
     ws_root: Option<String>,
     builtins: &'a Builtins,
     facts: Facts<'a>,
+    remote: Option<RemoteWorld>,
     mapping: Cow<'a, RepoMapping>,
     docs: &'a DocCache,
     build_index: &'a BuildIndex,
@@ -589,7 +669,18 @@ impl<'a> SdkWorld<'a> {
         let path = paths::normalize(path);
         let root = fs.root().map(paths::normalize);
         shared.cache.sync_generation(root.as_deref().unwrap_or(""), fs.generation());
-        let ws_root = facts.workspace_root.map(paths::normalize).or_else(|| root.clone());
+        let ws_root = facts
+            .workspace_root
+            .map(paths::normalize)
+            .or_else(|| facts.remote.as_ref().map(|r| paths::normalize(&r.ws_root)))
+            .or_else(|| root.clone());
+        let remote = facts.remote.clone().map(RemoteWorld::new);
+        if let (Some(r), Some(ws)) = (&remote, &ws_root)
+            && let Some(rel) = paths::strip_root(ws, &path)
+            && (BUILD_FILES.contains(&paths::file_name(rel)) || rel.ends_with(".bzl"))
+        {
+            r.prefetch(rel);
+        }
         let mapping = match (facts.mapping, &ws_root) {
             (Some(m), _) if m.canonical_to_path.contains_key("") => Cow::Borrowed(m),
             (Some(m), Some(ws)) => {
@@ -614,6 +705,7 @@ impl<'a> SdkWorld<'a> {
             ws_root,
             builtins: shared.builtins,
             facts,
+            remote,
             mapping,
             docs: shared.docs,
             build_index: shared.build_index,
@@ -696,8 +788,14 @@ impl<'a> SdkWorld<'a> {
         paths::strip_root(self.ws_root.as_deref()?, abs)
     }
 
-    /// Definite knowledge whether `abs` is a regular file, without host calls.
+    /// Definite knowledge whether `abs` is a regular file, without host calls (daemon mode: also the daemon's
+    /// editor caches).
     fn known_file(&self, abs: &str) -> Option<bool> {
+        self.known_file_local(abs).or_else(|| self.remote_file(abs))
+    }
+
+    /// [`SdkWorld::known_file`] from local knowledge only.
+    fn known_file_local(&self, abs: &str) -> Option<bool> {
         if abs == self.path || self.docs.latest(abs).is_some() {
             return Some(true);
         }
@@ -722,6 +820,57 @@ impl<'a> SdkWorld<'a> {
             return Some(true);
         }
         None
+    }
+
+    /// Daemon mode: what the directory-state cache says about a file — the BUILD file of a package exists, nothing
+    /// exists in a missing directory (§6.4; misses are unknown).
+    fn remote_file(&self, abs: &str) -> Option<bool> {
+        let r = self.remote.as_ref()?;
+        let rel = self.ws_rel(abs)?;
+        let (dir, name) = match rel.rsplit_once('/') {
+            Some((d, n)) => (d, n),
+            None => ("", rel),
+        };
+        // The daemon's directory states say nothing about repository markers.
+        if WORKSPACE_FILES.contains(&name) || name == gd_label::REPO_MARKER {
+            return None;
+        }
+        match r.dir_state(dir)? {
+            gd_index::DirState::Package { build_file } if build_file == rel || build_file == name => Some(true),
+            // Bazel reads BUILD.bazel when both exist: a package whose BUILD file is `BUILD` has no BUILD.bazel.
+            gd_index::DirState::Package { build_file }
+                if name == "BUILD.bazel" && paths::file_name(&build_file) == "BUILD" =>
+            {
+                Some(false)
+            }
+            gd_index::DirState::Missing => Some(false),
+            gd_index::DirState::Package { .. } if !BUILD_FILES.contains(&name) => {
+                // A name in an indexed package: the daemon knows whether it is a source file (Bazel forbids a rule and
+                // a file of the same name, so a target means "no file").
+                match r.resolution(dir, &format!(":{name}"))? {
+                    gd_index::Resolution::File => Some(true),
+                    gd_index::Resolution::Target { .. } | gd_index::Resolution::Missing => Some(false),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Daemon mode: the directory-state cache (`package.lookup`, §6.4).
+    fn remote_dir(&self, abs: &str) -> Option<bool> {
+        let r = self.remote.as_ref()?;
+        let rel = self.ws_rel(abs)?;
+        match r.dir_state(rel)? {
+            gd_index::DirState::Package { .. } | gd_index::DirState::Dir { .. } => Some(true),
+            gd_index::DirState::Missing => Some(false),
+            gd_index::DirState::Unknown => None,
+        }
+    }
+
+    /// The daemon's view of the editor call (tests: IPC wait and blocking RPCs of this call).
+    pub fn remote(&self) -> Option<&RemoteWorld> {
+        self.remote.as_ref()
     }
 
     /// Markers above the project root, when the project root is below the workspace root (`bazel info workspace`):
@@ -766,10 +915,10 @@ impl<'a> SdkWorld<'a> {
         if let Some(p) = self.cache.borrow().probes.get(abs) {
             return Some(matches!(p, Some(true)));
         }
-        if self.known_file(abs) == Some(true) {
+        if self.known_file_local(abs) == Some(true) {
             return Some(false);
         }
-        None
+        self.remote_dir(abs)
     }
 
     /// A `stat` probe within the budget (cached until the generation changes).
@@ -878,6 +1027,65 @@ impl<'a> SdkWorld<'a> {
         Some(pkg.to_string())
     }
 
+    /// Daemon mode, when the file-system view left a label unknown: the daemon's resolution (`label.resolve`, §6.4).
+    /// `Missing` is a definite "does not resolve"; a file of the main repository resolves to its path; anything else
+    /// stays unknown (never a diagnostic).
+    fn remote_resolve(&self, label: &str, only_files: bool) -> Option<Resolved> {
+        let r = self.remote.as_ref()?;
+        let from_pkg = self.own_package().unwrap_or_default();
+        match r.resolution(&from_pkg, label)? {
+            gd_index::Resolution::Missing => {
+                Some(Resolved::Unresolved(format!("{label} is not in the daemon's index")))
+            }
+            gd_index::Resolution::File => {
+                let pkg = crate::daemon::cache::label_package(&from_pkg, label);
+                let name =
+                    label.rsplit_once(':').map_or_else(|| if label.starts_with("//") { "" } else { label }, |(_, n)| n);
+                if pkg.starts_with('@') || name.is_empty() {
+                    return None;
+                }
+                Some(Resolved::File(paths::join(&paths::join(self.ws_root.as_deref()?, &pkg), name)))
+            }
+            gd_index::Resolution::Target { .. } if !only_files => {
+                let pkg = crate::daemon::cache::label_package(&from_pkg, label);
+                let name = label
+                    .rsplit_once(':')
+                    .map(|(_, n)| n.to_string())
+                    .or_else(|| (!label.starts_with("//")).then(|| label.to_string()))
+                    .or_else(|| pkg.rsplit('/').next().map(str::to_string))?;
+                let gd_index::DirState::Package { build_file } = r.dir_state(&pkg)? else { return None };
+                let ws = self.ws_root.as_deref()?;
+                let build_file = if build_file.contains('/') || pkg.is_empty() {
+                    paths::join(ws, &build_file)
+                } else {
+                    paths::join(&paths::join(ws, &pkg), &build_file)
+                };
+                Some(Resolved::Target { build_file, name })
+            }
+            _ => None,
+        }
+    }
+
+    /// Daemon mode: label completion from the completion cache (`label.complete`, §6.4).
+    fn remote_target_labels(&self, r: &RemoteWorld, prefix: &str, limit: usize) -> Vec<TargetHint> {
+        let from_pkg = self.own_package().unwrap_or_default();
+        let Some(c) = r.completions(prefix, &from_pkg) else { return Vec::new() };
+        c.items
+            .into_iter()
+            .filter(|i| i.kind == gd_index::CompletionKind::Target)
+            .take(limit)
+            .map(|i| {
+                let kind = i.detail.unwrap_or_default();
+                TargetHint {
+                    is_test: kind.ends_with("_test") || kind == "test_suite",
+                    is_executable: kind.ends_with("_binary"),
+                    kind,
+                    label: i.text,
+                }
+            })
+            .collect()
+    }
+
     fn hint(t: &gd_index::TargetSummary, label: String) -> TargetHint {
         TargetHint { label, kind: t.kind.clone(), is_test: t.is_test, is_executable: t.is_executable }
     }
@@ -978,13 +1186,20 @@ impl World for SdkWorld<'_> {
         self.facts.disallow_empty_glob
     }
     fn resolve_label(&self, label: &str, only_files: bool) -> Resolved {
-        Resolver { vfs: self, mapping: &self.mapping, output_base: self.facts.output_base }
-            .resolve(label, &self.path, only_files)
+        let r = Resolver { vfs: self, mapping: &self.mapping, output_base: self.facts.output_base }
+            .resolve(label, &self.path, only_files);
+        match r {
+            Resolved::Unknown => self.remote_resolve(label, only_files).unwrap_or(Resolved::Unknown),
+            r => r,
+        }
     }
     fn read_parsed(&self, abs_path: &str) -> Option<Rc<(String, Parse)>> {
         self.parsed(abs_path)
     }
     fn target_labels(&self, prefix: &str, limit: usize) -> Vec<TargetHint> {
+        if let Some(r) = self.remote.as_ref() {
+            return self.remote_target_labels(r, prefix, limit);
+        }
         let Some(index) = self.facts.index else { return Vec::new() };
         let mut out = Vec::new();
         if prefix.is_empty() || prefix.starts_with(':') {

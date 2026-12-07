@@ -1,0 +1,10 @@
+{
+  "d": 120,
+  "m": "runconfigs.for_target",
+  "p": {
+    "debug_port": 5005,
+    "label": "//app:server",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

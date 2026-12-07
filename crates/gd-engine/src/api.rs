@@ -209,6 +209,14 @@ pub struct ProjectState {
     /// Directory of the BEP JSON files of this root's jobs (the plugin data dir, `""` until the first job with a BEP
     /// file ran); the `bep_dir` of `gd_runtest::configs::Prefs`.
     pub last_bep_dir: String,
+    /// The last sync stopped at an in-IDE guard (outcome `TooLarge`, docs/DESIGN-v3-daemon.md §7.1); persisted in the
+    /// root's meta and cleared by the next sync that passes the guards. While set: status
+    /// [`crate::TooLarge::STATUS`], targets-view row [`crate::TooLarge::ROW`], no automatic sync on open.
+    pub too_large: Option<crate::TooLarge>,
+    /// The root is *large*: the plugin reported at least `Limits::large_build_files` BUILD files
+    /// (`Engine::note_build_files`; the value is that count, persisted in the meta). Shown in the status tooltip; no
+    /// automatic full sync (a quick sync on first open still runs and is guarded).
+    pub large_build_files: Option<u32>,
 }
 
 impl ProjectState {
@@ -229,7 +237,14 @@ impl ProjectState {
             status: SyncStatus::NeverSynced,
             active_job: None,
             last_bep_dir: String::new(),
+            too_large: None,
+            large_build_files: None,
         }
+    }
+
+    /// The root is large or its last sync ended `TooLarge` (§7.4 "Large repo" condition).
+    pub fn is_large(&self) -> bool {
+        self.too_large.is_some() || self.large_build_files.is_some()
     }
 }
 

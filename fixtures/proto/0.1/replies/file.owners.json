@@ -1,0 +1,30 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": [
+    {
+      "analysed": false,
+      "direct": [
+        {
+          "build_file": "app/BUILD.bazel",
+          "flags": 64,
+          "kind": "java_library",
+          "label": "//app:lib",
+          "line": 12
+        }
+      ],
+      "executables": [
+        {
+          "build_file": "app/BUILD.bazel",
+          "flags": 66,
+          "kind": "java_binary",
+          "label": "//app:server",
+          "line": 12
+        }
+      ],
+      "in_scope": true,
+      "path": "app/src/Main.java"
+    }
+  ]
+}

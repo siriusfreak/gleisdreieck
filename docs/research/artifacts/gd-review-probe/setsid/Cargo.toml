@@ -1,0 +1,6 @@
+[package]
+name = "setsid_probe"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+libc = "0.2"

@@ -1,9 +1,11 @@
 //! `.bazelproject` editor features (docs/DESIGN.md §4.9; 13a-2): glue between the SDK and `gd_projectview`.
 //!
 //! - highlights / outline: `gd_projectview::{highlights, outline}` (UTF-8 offsets, no host calls).
-//! - completion: section names and values (`gd_projectview::completions`); targets come from the engine's target index,
-//!   directories from the BUILD index's package directories plus the index's packages (hirschgarten offers the
-//!   project's directories); after `import`/`try_import` the project's `*.bazelproject` files (hirschgarten
+//! - completion: section names and values (`gd_projectview::completions`); targets come from the target index
+//!   through the `IndexQuery` seam (fallback: ranked search; daemon mode: the editor's completion cache,
+//!   `label.complete`, docs/DESIGN-v3-daemon.md §6.4), directories from the BUILD index's package directories plus
+//!   the index's directories (`IndexQuery::complete` in `Directories` mode; hirschgarten offers the project's
+//!   directories); after `import`/`try_import` the project's `*.bazelproject` files (hirschgarten
 //!   `ImportCompletionProvider`, one `find_files`).
 //! - hover, code actions: `gd_projectview::{hover, code_actions}`.
 //! - diagnostics: `gd_projectview::diagnostics`, with path existence answered by at most [`common::MAX_PROBES`]
@@ -20,10 +22,13 @@ pub(crate) mod common;
 pub(crate) mod tests;
 
 use crate::convert::{self, Text};
+use crate::daemon::backend::with_index;
 use crate::state::Gleisdreieck;
 use common::{HostCtx, file_location, label_location};
 use gd_core::{LineIndex, TextRange, paths};
+use gd_index::{CompleteMode, CompletionKind as IdxKind, PageReq, SearchFilter};
 use gd_projectview::{PvContext, SectionDef, ValueType};
+use gd_proto::CallClass;
 use openidea_plugin::hover::Hover;
 use openidea_plugin::language_features::DocumentLink;
 use openidea_plugin::providers::{CodeAction, CompletionItem, CompletionKind, Document};
@@ -91,25 +96,48 @@ fn section_at(text: &str, offset: usize) -> Option<&'static SectionDef> {
 }
 
 /// Synced, non-external target labels for a typed prefix (`//a` → labels starting with it; other text → labels
-/// containing it; the host filters further).
+/// containing it; the host filters further). Fallback: the ranked search of the in-IDE index; daemon mode: label
+/// completion from the editor cache (`//a/b` → its packages as `//a/b/...` patterns, `//a/b:` → its targets).
 fn index_labels(p: &Gleisdreieck, ctx: &HostCtx, typed: &str) -> Vec<String> {
-    let Some(state) = ctx.root.as_deref().and_then(|r| p.engine.project(r)) else { return Vec::new() };
+    let Some(root) = ctx.root.as_deref() else { return Vec::new() };
     let anchored = typed.starts_with('/') || typed.starts_with('@');
-    state
-        .index
-        .targets
-        .iter()
-        .filter(|t| !t.external)
-        .map(|t| t.label.as_str())
+    if crate::daemon::is_daemon(p, root) {
+        if typed.starts_with('@') {
+            return Vec::new(); // external labels are never offered (as in v2.1)
+        }
+        let prefix =
+            if typed.starts_with("//") { typed.to_string() } else { format!("//{}", typed.trim_start_matches('/')) };
+        let items = with_index(p, root, CallClass::Editor, |q| {
+            q.complete(&prefix, "", CompleteMode::Labels, MAX_LABELS).ready().map(|c| c.items).unwrap_or_default()
+        });
+        return items
+            .into_iter()
+            .map(|c| match c.kind {
+                IdxKind::Package | IdxKind::Directory => format!("{}/...", c.text.trim_end_matches('/')),
+                _ => c.text,
+            })
+            .collect();
+    }
+    let f = SearchFilter { repo: Some(String::new()), ..SearchFilter::default() };
+    let limit = u32::try_from(MAX_LABELS).unwrap_or(u32::MAX);
+    let hits = with_index(p, root, CallClass::Editor, |q| {
+        q.search(typed, &f, &PageReq::first(limit)).ready().map(|pg| pg.items).unwrap_or_default()
+    });
+    let mut labels: Vec<String> = hits
+        .into_iter()
+        .map(|h| h.target.label)
         .filter(|l| if anchored { l.starts_with(typed) } else { l.contains(typed) })
         .take(MAX_LABELS)
-        .map(str::to_string)
-        .collect()
+        .collect();
+    // v2.1 listed them in index (label) order.
+    labels.sort();
+    labels
 }
 
 /// Package directories (project-relative) as `//<dir>:__pkg__` labels for directory completion
 /// (`gd_projectview::completions` turns their packages and parents into directory candidates): the BUILD index's
-/// packages and the target index's packages, filtered by the typed `//<prefix>`.
+/// packages and the target index's directories (`IndexQuery::complete`, `Directories` mode), filtered by the typed
+/// `//<prefix>`.
 fn package_labels(p: &Gleisdreieck, ctx: &HostCtx, typed: &str) -> Vec<String> {
     let Some(root) = ctx.root.as_deref() else { return Vec::new() };
     let prefix = typed.strip_prefix("//").unwrap_or(typed);
@@ -127,9 +155,21 @@ fn package_labels(p: &Gleisdreieck, ctx: &HostCtx, typed: &str) -> Vec<String> {
             }
         }
     }
-    if let (Some(state), Some(ws)) = (p.engine.project(root), ctx.ws_root.as_deref()) {
+    if let Some(ws) = ctx.ws_root.as_deref() {
         let ws_rel = paths::strip_root(root, ws);
-        for pkg in state.index.packages() {
+        // Directories are workspace-relative: the project's own prefix inside the workspace leads the query.
+        let ws_prefix = match ws_rel {
+            Some(_) => prefix.to_string(),
+            None => paths::strip_root(ws, root).map_or_else(|| prefix.to_string(), |r| paths::join(r, prefix)),
+        };
+        let found = with_index(p, root, CallClass::Editor, |q| {
+            q.complete(&format!("//{ws_prefix}"), "", CompleteMode::Directories, MAX_LABELS)
+                .ready()
+                .map(|c| c.items)
+                .unwrap_or_default()
+        });
+        for c in found {
+            let pkg = c.text.trim_start_matches("//");
             match ws_rel {
                 // The common case (workspace = project root or below it) without allocating per package.
                 Some("") => add(pkg),
@@ -191,6 +231,7 @@ pub fn completion(p: &mut Gleisdreieck, doc: &Document, at: Position, _trigger: 
     let li = LineIndex::new(&doc.text);
     let t = Text::new(&doc.text, &li);
     let off = t.offset(at) as usize;
+    let _m = crate::daemon::conn::meter::enter("pv_editor");
     let ctx = HostCtx::of(p, &doc.path);
     if let Some(items) = import_completion(&ctx, doc, &t, off) {
         return items;
@@ -226,6 +267,7 @@ pub fn definition(p: &mut Gleisdreieck, doc: &Document, at: Position) -> Vec<Loc
     let li = LineIndex::new(&doc.text);
     let t = Text::new(&doc.text, &li);
     let off = t.offset(at);
+    let _m = crate::daemon::conn::meter::enter("pv_editor");
     let ctx = HostCtx::of(p, &doc.path);
     for (r, rel) in gd_projectview::document_links(&doc.text) {
         if touches(r, off) {
@@ -238,7 +280,10 @@ pub fn definition(p: &mut Gleisdreieck, doc: &Document, at: Position) -> Vec<Loc
             continue;
         }
         if let Some((item, _)) = s.items.iter().find(|(_, r)| touches(*r, off)) {
-            return label_location(p, &ctx, item, true).into_iter().collect();
+            let root = ctx.root.clone().unwrap_or_default();
+            return with_index(p, &root, CallClass::Editor, |q| label_location(p, &ctx, q, item, true))
+                .into_iter()
+                .collect();
         }
     }
     Vec::new()
@@ -268,30 +313,37 @@ pub fn diagnostics(p: &mut Gleisdreieck, doc: &Document) -> Vec<Diagnostic> {
 pub fn document_links(p: &mut Gleisdreieck, doc: &Document) -> Vec<DocumentLink> {
     let li = LineIndex::new(&doc.text);
     let t = Text::new(&doc.text, &li);
+    let _m = crate::daemon::conn::meter::enter("pv_editor");
     let ctx = HostCtx::of(p, &doc.path);
     let mut out: Vec<DocumentLink> = gd_projectview::document_links(&doc.text)
         .into_iter()
         .filter_map(|(r, rel)| ctx.abs(&rel).map(|target| DocumentLink { range: t.range(r), target }))
         .collect();
-    let mut n = 0usize;
-    for s in gd_projectview::parse(&doc.text).sections {
-        let Some(def) = gd_projectview::sections().iter().find(|d| d.name == s.name) else { continue };
-        if !matches!(def.ty, ValueType::Label | ValueType::ExcludableLabel) {
-            continue;
-        }
-        for (item, r) in &s.items {
-            if n >= MAX_LABEL_LINKS {
-                break;
+    let root = ctx.root.clone().unwrap_or_default();
+    let links = with_index(p, &root, CallClass::Editor, |q| {
+        let mut links = Vec::new();
+        let mut n = 0usize;
+        for s in gd_projectview::parse(&doc.text).sections {
+            let Some(def) = gd_projectview::sections().iter().find(|d| d.name == s.name) else { continue };
+            if !matches!(def.ty, ValueType::Label | ValueType::ExcludableLabel) {
+                continue;
             }
-            n += 1;
-            if let Some(loc) = label_location(p, &ctx, item, false) {
-                // The label without a leading `-` and trailing whitespace.
-                let lead = to32(item.len() - item.trim_start_matches('-').trim_start().len());
-                let range = TextRange::new((r.start + lead).min(r.end), r.end);
-                out.push(DocumentLink { range: t.range(range), target: loc.path });
+            for (item, r) in &s.items {
+                if n >= MAX_LABEL_LINKS {
+                    break;
+                }
+                n += 1;
+                if let Some(loc) = label_location(p, &ctx, q, item, false) {
+                    // The label without a leading `-` and trailing whitespace.
+                    let lead = to32(item.len() - item.trim_start_matches('-').trim_start().len());
+                    let range = TextRange::new((r.start + lead).min(r.end), r.end);
+                    links.push(DocumentLink { range: t.range(range), target: loc.path });
+                }
             }
         }
-    }
+        links
+    });
+    out.extend(links);
     out.sort_by_key(|l| (l.range.start.line, l.range.start.character));
     out
 }

@@ -1,0 +1,15 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "args": [
+      "run",
+      "//app:server"
+    ],
+    "id": "bz-1a2b3c",
+    "name": "run //app:server",
+    "plugin_tests": false,
+    "test": false
+  }
+}

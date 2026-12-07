@@ -1,0 +1,8 @@
+{
+  "d": 800,
+  "m": "status",
+  "p": {
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

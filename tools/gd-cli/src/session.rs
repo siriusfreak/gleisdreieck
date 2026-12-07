@@ -3,10 +3,10 @@
 
 use crate::args::Args;
 use crate::driver::{self, Drive, Driven};
-use crate::hostio::StdHostIo;
 use crate::normalise::{self, Normaliser};
 use gd_engine::persist::{self, Meta};
 use gd_engine::{Effect, Engine, Request, Settings};
+use gd_hostio_std::{StdHostIo, StdLimits};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -116,7 +116,7 @@ impl Session {
         let state = a.value("state").map(PathBuf::from).unwrap_or_else(|| default_state.to_path_buf());
         std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
         let state = std::fs::canonicalize(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-        let mut io = StdHostIo::new(&state)?;
+        let mut io = StdHostIo::with_limits(&state, StdLimits::host())?;
         let bazel = a.value("bazel-bin").map(str::to_string).unwrap_or_else(default_bazel);
         io.set_program("bazel", &bazel);
         io.set_program("bazelisk", &bazel);

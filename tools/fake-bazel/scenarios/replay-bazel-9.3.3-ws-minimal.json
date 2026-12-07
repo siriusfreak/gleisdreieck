@@ -1,0 +1,39 @@
+{
+  "description": "Bazel 9.3.3 on fixtures/ws-minimal, replayed from the recordings (stage 1); every placeholder becomes the fake's real path; aspect info files and BEP are written where the BEP names them; action stderr files of failed builds are derived from the console. Matching: best match on argv (see README).",
+  "serves": [
+    "WP24b: daemon T2 replaying fixtures/recorded/bazel-9.3.3 produces the v2.1 gd-cli e2e ProjectModel, model files and diagnostics"
+  ],
+  "version": "9.3.3",
+  "time_scale": 0,
+  "replay": {
+    "dirs": [
+      "../../../fixtures/recorded/bazel-9.3.3/ws-minimal/transcripts"
+    ],
+    "select": "best-match",
+    "derive_action_stderr": true
+  },
+  "selftest": [
+    {
+      "workspace": "fixture:ws-minimal",
+      "name": "info",
+      "argv": [
+        "info",
+        "release",
+        "execution_root",
+        "output_base",
+        "workspace",
+        "bazel-bin",
+        "bazel-testlogs",
+        "output_path",
+        "starlark-semantics"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "release 9.3.3",
+          "/execroot/_main"
+        ]
+      }
+    }
+  ]
+}

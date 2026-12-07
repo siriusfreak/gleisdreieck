@@ -25,12 +25,12 @@
 
 use crate::args::{Args, Spec};
 use crate::driver::Driven;
-use crate::hostio::{EnvMode, ExternalRead, RecordedRun};
 use crate::normalise::Normaliser;
 use crate::session::{self, Session, write_out};
 use gd_engine::gd_bep::{BepModel, BepReader};
 use gd_engine::persist::names;
 use gd_engine::{Exit, Request};
+use gd_hostio_std::{EnvMode, ExternalRead, RecordedRun};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -63,7 +63,7 @@ pub struct RecChunk {
 /// Moves the longest valid UTF-8 prefix of `carry` into a string; an incomplete trailing sequence stays in `carry`
 /// (unless `last`), invalid bytes become U+FFFD.
 fn utf8_take(carry: &mut Vec<u8>, last: bool) -> String {
-    let cut = if last { carry.len() } else { carry.len() - crate::hostio::incomplete_tail(carry) };
+    let cut = if last { carry.len() } else { carry.len() - gd_hostio_std::incomplete_tail(carry) };
     let text = String::from_utf8_lossy(carry.get(..cut).unwrap_or_default()).into_owned();
     carry.drain(..cut);
     text
@@ -86,7 +86,7 @@ fn split_text(s: &str, max: usize) -> Vec<String> {
 
 /// Groups output events into [`BUCKET_MS`] windows (§6.7 chunks) and appends the final empty chunk carrying the
 /// delay until the exit (`duration_ms`).
-pub fn chunks_of(events: &[crate::hostio::OutputEvent], duration_ms: u64) -> Vec<RecChunk> {
+pub fn chunks_of(events: &[gd_hostio_std::OutputEvent], duration_ms: u64) -> Vec<RecChunk> {
     let mut out = Vec::new();
     let (mut carry_out, mut carry_err) = (Vec::new(), Vec::new());
     let mut prev_at = 0u64;

@@ -1,0 +1,19 @@
+{
+  "d": 800,
+  "m": "tree.children",
+  "p": {
+    "filter": {
+      "kind": {
+        "t": "Any"
+      },
+      "scope_only": true
+    },
+    "node": "p:app",
+    "page": {
+      "cursor": "c:42:abc",
+      "limit": 50
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

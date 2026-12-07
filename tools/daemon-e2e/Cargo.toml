@@ -1,0 +1,20 @@
+[package]
+name = "daemon-e2e"
+description = "gleisdreieck: daemon end-to-end harness and benchmark driver (docs/DESIGN-v3-daemon.md §12.1 WP27/WP31)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only; a test tool like gd-cli, so it does not inherit the workspace clippy panic lints. Skeleton by WP19;
+# `src/bench.rs` belongs to WP27, everything else to WP31 ([dependencies] are final).
+[lints.cargo]
+missing_lints_inheritance = "allow"
+unused_dependencies = "allow"
+
+[dependencies]
+gd-core = { workspace = true }
+gd-proto = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

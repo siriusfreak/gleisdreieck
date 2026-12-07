@@ -1,0 +1,14 @@
+{
+  "ev": {
+    "job": 14,
+    "kind": "analysis",
+    "ok": false,
+    "outcome": {
+      "msg": "exit 1",
+      "t": "Failed"
+    },
+    "t": "JobFinished"
+  },
+  "root": null,
+  "seq": 117
+}

@@ -1,0 +1,11 @@
+{
+  "d": 500,
+  "m": "build.start",
+  "p": {
+    "patterns": [],
+    "root": "/src/mono/app",
+    "stage_id": 5,
+    "title": "Build 4 000 targets"
+  },
+  "x": 0
+}

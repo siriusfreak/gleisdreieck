@@ -1,0 +1,13 @@
+{
+  "ev": {
+    "job": 13,
+    "kind": "index",
+    "ok": false,
+    "outcome": {
+      "t": "Cancelled"
+    },
+    "t": "JobFinished"
+  },
+  "root": null,
+  "seq": 116
+}

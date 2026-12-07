@@ -1,0 +1,107 @@
+{
+  "description": "Another client (a terminal `bazel build`, tool tag `terminal`) holds the main server lock for 2.5 s: --noblock_for_lock clients exit 9 at once (\"Another command (pid=N) is running. Exiting immediately.\"), blocking clients print \"Another command (pid=N) is running. Waiting for it to complete on the server (server_pid=S)...\" and wait; the qob lane is not blocked.",
+  "serves": [
+    "WP22b: exit 9 on main reroutes P1 to qob or parks it; P1/P2 use --noblock_for_lock; only P0 waits (BUSY_LOCK_MARKERS)",
+    "WP23: a P1 delta completes in qob while a terminal build holds the main lock"
+  ],
+  "rules": [
+    {
+      "name": "terminal-build",
+      "when": {
+        "command": [
+          "build"
+        ],
+        "args_contain": [
+          "--tool_tag=terminal"
+        ]
+      },
+      "then": {
+        "hold_ms": 2500
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "terminal build",
+      "argv": [
+        "build",
+        "--tool_tag=terminal",
+        "//p0/sub:t0"
+      ],
+      "background": true,
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "name": "P1 on main",
+      "after_ms": 600,
+      "argv": [
+        "--noblock_for_lock",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 9,
+        "stderr": [
+          "Another command (pid=",
+          "is running. Exiting immediately."
+        ],
+        "max_ms": 1500
+      }
+    },
+    {
+      "name": "P1 rerouted to qob",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "--noblock_for_lock",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          10,
+          10
+        ]
+      }
+    },
+    {
+      "name": "P0 waits",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "//p1/sub:t1"
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": [
+          "Waiting for it to complete on the server (server_pid="
+        ],
+        "min_ms": 800
+      }
+    }
+  ]
+}

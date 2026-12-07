@@ -1,0 +1,23 @@
+# WP19 day-1 host spike (docs/DESIGN-v3-daemon.md §12.1 WP19, E-19): a minimal plugin that exercises the host `ipc`
+# interface and `process.start` of a detaching launcher on the real OpenIDEA nightly. Not part of the workspace.
+[package]
+name = "gd-spike-ipc"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+openidea-plugin = { path = "../../../../../vendor/openidea-plugin" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

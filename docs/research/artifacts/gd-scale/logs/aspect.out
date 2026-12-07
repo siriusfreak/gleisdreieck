@@ -1,0 +1,7 @@
+Starting local Bazel server (8.2.0) and connecting to it...
+INFO: Analyzed 100000 targets (10008 packages loaded, 200019 targets configured).
+INFO: Found 100000 targets...
+INFO: Elapsed time: 25.732s, Critical Path: 0.12s
+INFO: 65043 processes: 34958 action cache hit, 65043 internal.
+INFO: Build completed successfully, 65043 total actions
+INFO: Build Event Protocol files produced successfully.

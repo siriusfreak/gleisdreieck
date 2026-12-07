@@ -1,0 +1,12 @@
+{
+  "d": 400,
+  "m": "runconfigs.list",
+  "p": {
+    "page": {
+      "cursor": "c:42:abc",
+      "limit": 50
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

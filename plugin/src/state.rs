@@ -1,5 +1,7 @@
 //! Plugin state (docs/DESIGN.md §3.3). The `Gleisdreieck` and `ProjectUi` structs are FROZEN (WP0; changes through
 //! the integrator); each field's type is owned by its module's package. `CapSet` and `Warmup` belong to 13c.
+//! v3 (WP19, docs/DESIGN-v3-daemon.md §6.2): `Mode`, `FallbackReason`, `UpdateSide`, `ProjectUi::{mode, daemon}`,
+//! `Gleisdreieck::daemons`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -34,6 +36,9 @@ pub struct Gleisdreieck {
     pub(crate) exported: crate::run::configs::Exported,
     /// (root, DiagSet) → paths we published (to clear).
     pub(crate) published: BTreeMap<(String, u8), Vec<String>>,
+    /// v3: one daemon client per workspace daemon, key = `w12` (≤ 4; docs/DESIGN-v3-daemon.md §3.8, §6.2). WP25.
+    #[allow(dead_code)] // WP19 stub: read by WP25
+    pub(crate) daemons: BTreeMap<String, crate::daemon::Client>,
 }
 
 #[derive(Default)]
@@ -47,6 +52,96 @@ pub struct ProjectUi {
     pub(crate) tick_armed: bool,
     /// Last Status effect not yet shown (applied at the next window-bound call).
     pub(crate) status: Option<(String, String)>,
+    /// v3: engine mode of this root (§7.2). `Daemon` routes index reads, jobs and file changes to the daemon.
+    pub(crate) mode: Mode,
+    /// v3: this root's link to its daemon client (`Gleisdreieck::daemons`), in `Daemon`/`Reconnecting`. WP25.
+    #[allow(dead_code)] // WP19 stub: read by WP25
+    pub(crate) daemon: Option<crate::daemon::RootLink>,
+}
+
+/// Engine mode of a root (docs/DESIGN-v3-daemon.md §6.2, §7.2). Until WP25 drives the transitions every root stays
+/// in `Probing`, which the routers treat like `Fallback` (the v2.1 local engine).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Not decided yet (local engine meanwhile).
+    #[default]
+    Probing,
+    /// `gleisdreieck-daemon ensure` started with `process.start`, polled from ticks.
+    Ensuring {
+        /// When it started (ms since the epoch).
+        since_ms: u64,
+    },
+    /// Connected: index reads, jobs and file changes go to the daemon.
+    Daemon,
+    /// Connection lost; reconnect with backoff 1, 2, 4 … 60 s (`ensure` after the 2nd failure).
+    Reconnecting {
+        /// Attempt number.
+        attempt: u32,
+        /// Next attempt (ms since the epoch).
+        next_ms: u64,
+    },
+    /// The v2.1 in-WASM engine, with the reason (§7.4 texts).
+    Fallback(FallbackReason),
+}
+
+/// Why a root uses the in-WASM engine (§6.2, §7.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FallbackReason {
+    /// Setting `engine = inIde`.
+    Forced,
+    /// No `ipc:` grant.
+    NoIpcGrant,
+    /// `gleisdreieck-daemon` is not installed.
+    NotInstalled,
+    /// No `process:gleisdreieck-daemon` grant (and no running daemon).
+    NoProcessGrant,
+    /// The host refuses the launcher: "changed since it was approved".
+    PinChanged,
+    /// The `process:` grant has no pin: the launcher was not on PATH when the permission was allowed (F-M5, E-10).
+    /// Detected from the host's `failed` text "was not found on PATH when this permission was allowed"
+    /// (`_ref/openidea/crates/ide-host/src/plugins/api.rs:1532-1540`).
+    Unpinned,
+    /// The workspace's daemon runs on another host sharing this home directory (F-M8, E-24).
+    OtherHost {
+        /// That host's id.
+        host: String,
+    },
+    /// A daemon with a different state directory holds the workspace lock (F-M7, E-5).
+    AlreadyRunning {
+        /// Its state directory.
+        state_dir: String,
+    },
+    /// `$HOME` too long for a socket path.
+    PathTooLong {
+        /// Computed limit (characters of `$HOME`).
+        limit: u32,
+    },
+    /// `~/.cache/gleisdreieck/run` is not private.
+    UnsafeDir,
+    /// Three abnormal exits within 10 min.
+    CrashLoop,
+    /// Protocol majors too far apart.
+    Incompatible {
+        /// Daemon version.
+        daemon: String,
+        /// Which side must be updated.
+        side: UpdateSide,
+    },
+    /// No workspace marker above the root.
+    NoWorkspace,
+    /// Windows host (until WP30).
+    Windows,
+    /// Anything else (text).
+    Other(String),
+}
+
+/// Which side an `Incompatible` fallback asks the user to update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateSide {
+    /// Install a newer daemon.
+    Daemon,
+    /// Update the plugin.
+    Plugin,
 }
 
 /// Granted capabilities (13c): `Context::capabilities` at activate, exactly as the host lists them (value

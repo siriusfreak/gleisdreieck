@@ -1,0 +1,11 @@
+{
+  "d": 500,
+  "m": "files.changed",
+  "p": {
+    "changes": [],
+    "more": false,
+    "reconcile": true,
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

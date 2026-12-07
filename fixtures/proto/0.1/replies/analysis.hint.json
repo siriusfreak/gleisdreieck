@@ -1,0 +1,16 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "analysed": [
+      "b.java"
+    ],
+    "in_scope": [
+      "a.java"
+    ],
+    "queued": [
+      "c.java"
+    ]
+  }
+}

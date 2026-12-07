@@ -1,0 +1,17 @@
+[package]
+name = "gd-hostio-std"
+description = "gleisdreieck: native std HostIo (StdHostIo) shared by gd-cli and the daemon, with host-emulating or native limits"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only (docs/DESIGN-v3-daemon.md §10.1). Inherits the workspace clippy panic lints: it runs inside the daemon.
+[lints]
+workspace = true
+
+[dependencies]
+gd-engine = { workspace = true }
+gd-core = { workspace = true }
+serde_json = { workspace = true }   # the storage file (`<state>/storage.json`), as in the gd-cli shim it replaces

@@ -1,0 +1,324 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "events": [
+      {
+        "ev": {
+          "busy": false,
+          "phase": {
+            "t": "Ready"
+          },
+          "t": "Status",
+          "text": "Bazel: ready",
+          "tooltip": "1 000 000 targets"
+        },
+        "root": null,
+        "seq": 101
+      },
+      {
+        "ev": {
+          "actions": [
+            {
+              "arg": "/src/mono/app",
+              "command": "sync",
+              "label": "Resume"
+            }
+          ],
+          "body": "The last Bazel sync was interrupted",
+          "key": "interrupted",
+          "level": "warning",
+          "t": "Notify",
+          "title": "Bazel"
+        },
+        "root": "/src/mono/app",
+        "seq": 102
+      },
+      {
+        "ev": {
+          "channel": "bazel",
+          "job": 9,
+          "t": "Output",
+          "text": "INFO: Build completed\n",
+          "truncated": true
+        },
+        "root": "/src/mono/app",
+        "seq": 103
+      },
+      {
+        "ev": {
+          "files": [
+            {
+              "diags": [
+                {
+                  "column": 7,
+                  "label": "//app:server",
+                  "line": 3,
+                  "message": "cannot find symbol",
+                  "path": "/src/mono/app/src/Main.java",
+                  "severity": "error"
+                }
+              ],
+              "path": "/src/mono/app/src/Main.java"
+            }
+          ],
+          "part": 1,
+          "parts": 2,
+          "replace": true,
+          "set": "sync",
+          "t": "Diagnostics"
+        },
+        "root": "/src/mono/app",
+        "seq": 104
+      },
+      {
+        "ev": {
+          "gen": 43,
+          "scope": {
+            "packages": [
+              "app",
+              "lib"
+            ],
+            "t": "Packages"
+          },
+          "t": "IndexChanged"
+        },
+        "root": null,
+        "seq": 105
+      },
+      {
+        "ev": {
+          "gen": 44,
+          "scope": {
+            "t": "All"
+          },
+          "t": "IndexChanged"
+        },
+        "root": null,
+        "seq": 106
+      },
+      {
+        "ev": {
+          "gen": 44,
+          "t": "RunConfigsChanged"
+        },
+        "root": "/src/mono/app",
+        "seq": 107
+      },
+      {
+        "ev": {
+          "t": "FileNotes",
+          "unsynced": [
+            "/src/mono/app/new/X.java"
+          ]
+        },
+        "root": "/src/mono/app",
+        "seq": 108
+      },
+      {
+        "ev": {
+          "job": 9,
+          "kind": "build",
+          "owner_session": 3,
+          "t": "JobStarted",
+          "title": "Build //app:server"
+        },
+        "root": null,
+        "seq": 109
+      },
+      {
+        "ev": {
+          "done": 120,
+          "job": 9,
+          "phase": "analysing",
+          "t": "JobProgress",
+          "total": 400
+        },
+        "root": null,
+        "seq": 110
+      },
+      {
+        "ev": {
+          "done": 1,
+          "job": 10,
+          "phase": "loading",
+          "t": "JobProgress",
+          "total": null
+        },
+        "root": null,
+        "seq": 111
+      },
+      {
+        "ev": {
+          "job": 9,
+          "kind": "build",
+          "ok": true,
+          "outcome": {
+            "t": "Complete"
+          },
+          "t": "JobFinished"
+        },
+        "root": null,
+        "seq": 112
+      },
+      {
+        "ev": {
+          "job": 10,
+          "kind": "sync",
+          "ok": false,
+          "outcome": {
+            "errors": 3,
+            "t": "Partial"
+          },
+          "t": "JobFinished"
+        },
+        "root": null,
+        "seq": 113
+      },
+      {
+        "ev": {
+          "job": 11,
+          "kind": "quick_sync",
+          "ok": true,
+          "outcome": {
+            "t": "QueryOnly"
+          },
+          "t": "JobFinished"
+        },
+        "root": null,
+        "seq": 114
+      },
+      {
+        "ev": {
+          "job": 12,
+          "kind": "sync",
+          "ok": false,
+          "outcome": {
+            "t": "TooLarge"
+          },
+          "t": "JobFinished"
+        },
+        "root": null,
+        "seq": 115
+      },
+      {
+        "ev": {
+          "job": 13,
+          "kind": "index",
+          "ok": false,
+          "outcome": {
+            "t": "Cancelled"
+          },
+          "t": "JobFinished"
+        },
+        "root": null,
+        "seq": 116
+      },
+      {
+        "ev": {
+          "job": 14,
+          "kind": "analysis",
+          "ok": false,
+          "outcome": {
+            "msg": "exit 1",
+            "t": "Failed"
+          },
+          "t": "JobFinished"
+        },
+        "root": null,
+        "seq": 117
+      },
+      {
+        "ev": {
+          "aspect_gen": 8,
+          "files": [
+            "app/src/Main.java"
+          ],
+          "t": "AnalysisReady"
+        },
+        "root": "/src/mono/app",
+        "seq": 118
+      },
+      {
+        "ev": {
+          "files": [
+            {
+              "hash": 1311768467463790320,
+              "path": ".classpath"
+            }
+          ],
+          "t": "ModelWritten"
+        },
+        "root": "/src/mono/app",
+        "seq": 119
+      },
+      {
+        "ev": {
+          "reason": "upgrade",
+          "t": "Restarting"
+        },
+        "root": null,
+        "seq": 120
+      },
+      {
+        "ev": {
+          "dropped": 17,
+          "t": "Overflow"
+        },
+        "root": "/src/mono/app",
+        "seq": 121
+      },
+      {
+        "ev": {
+          "actions": [],
+          "body": "Index failed",
+          "key": null,
+          "level": "error",
+          "t": "Notify",
+          "title": "Bazel"
+        },
+        "root": null,
+        "seq": 122
+      },
+      {
+        "ev": {
+          "actions": [],
+          "body": "ok",
+          "key": null,
+          "level": "info",
+          "t": "Notify",
+          "title": "Bazel"
+        },
+        "root": null,
+        "seq": 123
+      },
+      {
+        "ev": {
+          "channel": "bazel_build",
+          "job": null,
+          "t": "Output",
+          "text": "x",
+          "truncated": false
+        },
+        "root": null,
+        "seq": 124
+      },
+      {
+        "ev": {
+          "files": [],
+          "part": 1,
+          "parts": 1,
+          "replace": false,
+          "set": "build",
+          "t": "Diagnostics"
+        },
+        "root": null,
+        "seq": 125
+      }
+    ],
+    "more": true,
+    "next": 133,
+    "reset": false
+  }
+}

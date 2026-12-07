@@ -1,0 +1,13 @@
+{
+  "d": 500,
+  "m": "build.start",
+  "p": {
+    "patterns": [
+      "//app:server"
+    ],
+    "root": "/src/mono/app",
+    "stage_id": null,
+    "title": "Build //app:server"
+  },
+  "x": 0
+}

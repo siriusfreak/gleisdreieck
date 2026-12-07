@@ -1,0 +1,9 @@
+{
+  "d": 800,
+  "m": "daemon.log",
+  "p": {
+    "after_offset": 4096,
+    "max_bytes": 65536
+  },
+  "x": 0
+}

@@ -6,8 +6,15 @@
 //! invoking window) or — with `RA_VIA_TIMER = false` — a notification whose "Run" action calls `run-target` with
 //! `{"runAnything": <line>}`. `build|test|run|coverage` lines go through the launch rules of §4.4.3 with the user's
 //! argv verbatim, `sync` through the 13c `sync` command, `query` as a plugin job on channel "Bazel".
+//!
+//! Label suggestions read through the `IndexQuery` seam with the Interactive class (docs/DESIGN-v3-daemon.md §4.5,
+//! §6.6): in daemon mode one `target.search_quick` (≤ 50 hits, ≤ 150 ms of IPC wait per call).
 
+use crate::daemon::backend::with_index;
+use crate::daemon::conn::meter;
 use crate::state::Gleisdreieck;
+use gd_index::{KindFilter, PageReq, SearchFilter, TargetBrief};
+use gd_proto::CallClass;
 use gd_runtest::argv::Mode;
 use openidea_plugin::{
     Error, Invocation, NotificationAction, NotificationLevel, RunAnythingItem, RunConfigurationCompletionItem, host,
@@ -52,20 +59,30 @@ pub fn suggest(p: &mut Gleisdreieck, project: &str, prefix: &str, text: &str) ->
         let keep = if typing_new_word { words.len() } else { words.len().saturating_sub(1) };
         words.iter().take(keep).copied().collect::<Vec<_>>().join(" ")
     };
-    let Some(index) = super::index(p, &root) else { return Vec::new() };
-    let wanted = |t: &gd_index::TargetSummary| match cmd {
-        "test" | "coverage" => t.is_test,
-        "run" => t.is_executable,
-        _ => true,
+    let kind = match cmd {
+        "test" | "coverage" => KindFilter::Test,
+        "run" => KindFilter::Executable,
+        _ => KindFilter::Any,
     };
     let query = token.trim_start_matches("@@").trim_start_matches('@');
-    index
-        .search(query, MAX_SUGGEST * 4)
+    let filter = SearchFilter { kind, repo: None, in_scope_only: false };
+    search(p, &root, query, &filter, MAX_SUGGEST)
         .into_iter()
-        .filter(|t| wanted(t))
         .take(MAX_SUGGEST)
-        .map(|t| item(format!("{prefix} {head} {}", t.label), Some(t.kind.clone())))
+        .map(|t| item(format!("{prefix} {head} {}", t.label), Some(t.kind)))
         .collect()
+}
+
+/// Ranked targets for a popup (Interactive class: the daemon answers ≤ 50 per call within 150 ms).
+fn search(p: &Gleisdreieck, root: &str, query: &str, filter: &SearchFilter, limit: usize) -> Vec<TargetBrief> {
+    let _m = meter::enter("suggest");
+    let limit = u32::try_from(limit).unwrap_or(u32::MAX);
+    with_index(p, root, CallClass::Interactive, |q| {
+        q.search(query, filter, &PageReq::first(limit)).ready().map(|pg| pg.items).unwrap_or_default()
+    })
+    .into_iter()
+    .map(|h| h.target)
+    .collect()
 }
 
 fn command_detail(c: &str) -> &'static str {
@@ -200,13 +217,11 @@ pub fn complete(
         return out;
     }
     if typed.starts_with("//") || typed.starts_with(':') || typed.starts_with('@') {
-        let Some(index) = super::index(p, &root) else { return Vec::new() };
         let q = typed.trim_start_matches('@').trim_start_matches('@');
-        return index
-            .search(q, MAX_COMPLETE)
+        return search(p, &root, q, &SearchFilter::default(), MAX_COMPLETE)
             .into_iter()
-            .filter(|t| !t.external || typed.starts_with('@'))
-            .map(|t| span(t.label.clone(), Some(t.kind.clone())))
+            .filter(|t| !t.flags.has(gd_index::TargetFlags::EXTERNAL) || typed.starts_with('@'))
+            .map(|t| span(t.label, Some(t.kind)))
             .collect();
     }
     if preceding.trim().is_empty() {

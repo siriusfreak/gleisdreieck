@@ -1,0 +1,24 @@
+{
+  "d": 500,
+  "m": "files.changed",
+  "p": {
+    "changes": [
+      {
+        "kind": "modified",
+        "path": "app/BUILD.bazel"
+      },
+      {
+        "kind": "created",
+        "path": "app/New.java"
+      },
+      {
+        "kind": "deleted",
+        "path": "app/Old.java"
+      }
+    ],
+    "more": true,
+    "reconcile": false,
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

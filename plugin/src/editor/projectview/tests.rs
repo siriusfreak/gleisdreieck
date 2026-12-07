@@ -542,3 +542,72 @@ fn language_definitions_match_the_verified_snippets() {
         assert!(id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)));
     }
 }
+
+mod daemon {
+    use super::*;
+    use crate::run::launch::remote::testkit::{DaemonPlugin, daemon_plugin, mirror_peer};
+    use gd_proto::methods::{self as m, Method};
+
+    fn index() -> gd_index::TargetIndex {
+        let mut index = gd_index::TargetIndex::default();
+        for (label, kind, build_file, line) in INDEX {
+            let mut t = gd_index::TargetSummary::new(label, kind, gd_index::IndexSource::Query);
+            t.build_file = Some((*build_file).to_string());
+            t.build_line = *line;
+            index.targets.push(t);
+        }
+        index.finish();
+        index
+    }
+
+    #[test]
+    fn completion_and_locations_come_from_the_editor_caches() {
+        let mut d = daemon_plugin(mirror_peer(index()), 4);
+        d.host.add_file("java/BUILD", "");
+        // Packages of `//ja` as patterns, then the targets of `//java:`.
+        let text = "targets:\n  //ja";
+        let items = completion(&mut d.p, &doc(text), Position::new(1, 6), None);
+        assert_eq!(labels(&items), ["//java/..."]);
+        let text = "targets:\n  //java:";
+        let items = completion(&mut d.p, &doc(text), Position::new(1, 9), None);
+        assert_eq!(labels(&items), ["//java:library", "//java:test"]);
+        assert_eq!(d.sent(m::LabelComplete::NAME), 2);
+        // Directories from `label.complete` in Directories mode.
+        let text = "directories:\n  py";
+        let items = completion(&mut d.p, &doc(text), Position::new(1, 4), None);
+        let got = labels(&items);
+        assert!(got.contains(&"python") && got.contains(&"python/libs/my_lib"), "{got:?}");
+        assert!(DaemonPlugin::waited_us("pv_editor") <= 8_000);
+        // Definition: the target's BUILD line from the briefs cache.
+        let text = "targets:\n  //java:test";
+        let locs = definition(&mut d.p, &doc(text), Position::new(1, 6));
+        assert_eq!(locs.len(), 1);
+        assert_eq!((locs[0].path.as_str(), locs[0].range.start.line), ("/project/java/BUILD", 8));
+        assert_eq!(d.sent(m::TargetBrief::NAME), 1);
+        // Document links: every label of the view, one blocking RPC at most per call.
+        let text = "targets:\n  //java:library\n  //python/libs/my_lib\n";
+        document_links(&mut d.p, &doc(text));
+        assert!(d.sent(m::TargetBrief::NAME) <= 3);
+        assert!(DaemonPlugin::waited_us("pv_editor") <= 8_000);
+    }
+
+    #[test]
+    fn a_silent_daemon_costs_at_most_the_editor_budget() {
+        let peer = crate::run::launch::remote::testkit::peer();
+        peer.fallback(|r| {
+            if r.method == m::HelloM::NAME {
+                gd_proto::testkit::Script::Default
+            } else {
+                gd_proto::testkit::Script::Silence
+            }
+        });
+        let mut d = daemon_plugin(peer, 4);
+        let text = "targets:\n  //ja";
+        assert!(completion(&mut d.p, &doc(text), Position::new(1, 6), None).is_empty());
+        let text = "targets:\n  //java:test\n  //java:library\n";
+        definition(&mut d.p, &doc(text), Position::new(1, 6));
+        document_links(&mut d.p, &doc(text));
+        let waited = DaemonPlugin::waited_us("pv_editor");
+        assert!(waited <= 8_000, "{waited}");
+    }
+}

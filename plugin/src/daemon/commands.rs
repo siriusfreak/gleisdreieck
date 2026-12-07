@@ -1,0 +1,358 @@
+//! Daemon commands (docs/DESIGN-v3-daemon.md §9.4): `daemon-status`, `daemon-connect`, `daemon-restart`,
+//! `daemon-stop`, `daemon-log`, `enable-analysis`, `index-rebuild`, `suggest-scope`, plus the §7.4 action commands
+//! `daemon-install-help` and `daemon-keep-in-ide`. User commands may wait ≤ 1 s for IPC (§6.0 rule 1).
+
+use super::bootstrap::{self, link, mode};
+use super::client::Purpose;
+use super::conn::{Dead, IpcBudget, meter};
+use super::messages::{self, cmd};
+use super::{is_daemon, pump, want_tick};
+use crate::state::{Gleisdreieck, Mode};
+use gd_proto::methods as m;
+use openidea_plugin::{Error, Invocation, host};
+
+/// The Bazel output channel.
+const CHANNEL: &str = "Bazel";
+/// Bytes of `daemon.log` per `daemon-log` (paging continues with the next invocation, §4.5).
+pub const LOG_PAGE: u32 = 64 * 1024;
+
+/// Whether `id` is a daemon command (routed here by `commands::core`), including `sync-cancel` of a daemon root.
+pub fn handles(p: &Gleisdreieck, root: Option<&str>, id: &str) -> bool {
+    matches!(
+        id,
+        cmd::STATUS
+            | cmd::CONNECT
+            | cmd::RESTART
+            | cmd::STOP
+            | cmd::LOG
+            | cmd::ENABLE_ANALYSIS
+            | cmd::INDEX_REBUILD
+            | cmd::SUGGEST_SCOPE
+            | cmd::INSTALL_HELP
+            | cmd::KEEP_IN_IDE
+    ) || (id == "sync-cancel" && root.is_some_and(|r| is_daemon(p, r)))
+}
+
+fn root_of(ctx: &Invocation) -> Result<String, Error> {
+    crate::effects::window_root(ctx).ok_or_else(|| Error::Invalid("no Bazel project in this window".into()))
+}
+
+fn out(text: &str) {
+    let _ = host::output_append(CHANNEL, text);
+    let _ = host::output_reveal(CHANNEL);
+}
+
+/// Workspace-relative paths of the command's files (argument, selection or active editor).
+fn ws_paths(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, arg: Option<&str>) -> Vec<String> {
+    let prefix =
+        link(p, root).state.as_ref().map(|s| s.workspace_rel.trim_matches('/').to_string()).unwrap_or_default();
+    crate::commands::arg_paths(ctx, arg)
+        .iter()
+        .filter_map(|abs| gd_core::paths::strip_root(root, abs).map(str::to_string))
+        .map(|r| {
+            if prefix.is_empty() {
+                r
+            } else if r.is_empty() {
+                prefix.clone()
+            } else {
+                format!("{prefix}/{r}")
+            }
+        })
+        .collect()
+}
+
+/// Runs daemon command `id` for the invoking window's root.
+pub fn run(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
+    let _m = meter::enter("command");
+    match id {
+        cmd::INSTALL_HELP => return host::open_url(messages::INSTALL_URL).map(|()| None),
+        cmd::KEEP_IN_IDE => {
+            let root = root_of(ctx)?;
+            let mut io = crate::hostio::SdkHostIo::new(&p.caps);
+            let mut meta =
+                gd_engine::persist::Meta::load(&mut io, &root).unwrap_or_else(|| gd_engine::persist::Meta::new(&root));
+            meta.onboarding.insert("daemon.keep_in_ide".into(), true);
+            let _ = meta.save(&mut io);
+            return Ok(None);
+        }
+        _ => {}
+    }
+    let root = root_of(ctx)?;
+    let mut budget = IpcBudget::command();
+    match id {
+        cmd::CONNECT => connect(p, &root, ctx, &mut budget),
+        cmd::RESTART => restart(p, &root, ctx, &mut budget),
+        cmd::STOP => stop(p, &root, ctx, &mut budget),
+        cmd::STATUS => status(p, &root, &mut budget),
+        cmd::LOG => log(p, &root, &mut budget),
+        cmd::ENABLE_ANALYSIS => {
+            let files = ws_paths(p, &root, ctx, arg);
+            if files.is_empty() {
+                return Err(Error::Invalid("no file to analyse".into()));
+            }
+            job::<m::AnalysisEnable>(
+                p,
+                &root,
+                ctx,
+                &m::AnalysisEnableParams {
+                    root: root.clone(),
+                    files: files.into_iter().take(256).collect(),
+                    labels: Vec::new(),
+                    deps: gd_proto::DepsMode::External,
+                },
+                &mut budget,
+            )
+        }
+        cmd::INDEX_REBUILD => job::<m::SyncStart>(
+            p,
+            &root,
+            ctx,
+            &m::SyncStartParams {
+                root: root.clone(),
+                mode: gd_proto::SyncMode::Reindex { scope: gd_proto::ReindexScope::All },
+                interactive: true,
+            },
+            &mut budget,
+        ),
+        cmd::SUGGEST_SCOPE => suggest_scope(p, &root, ctx, arg, &mut budget),
+        "sync-cancel" => cancel(p, &root, &mut budget),
+        _ => Err(Error::NotFound(format!("command {id}"))),
+    }
+}
+
+fn client_of(p: &mut Gleisdreieck, root: &str) -> Result<super::Client, Error> {
+    link(p, root)
+        .client
+        .clone()
+        .filter(|c| c.with(|c| c.ready()))
+        .ok_or_else(|| Error::Failed(super::client::CallError::Disconnected.to_string()))
+}
+
+/// Submits a job-class request and waits ≤ 1 s for its id.
+fn job<M: gd_proto::Method<Reply = gd_proto::JobId>>(
+    p: &mut Gleisdreieck,
+    root: &str,
+    ctx: &Invocation,
+    params: &M::Params,
+    budget: &mut IpcBudget,
+) -> Result<Option<String>, Error> {
+    let client = client_of(p, root)?;
+    let r = client.with(|c| c.call::<M>(params, budget));
+    want_tick(p, root, ctx, super::TICK_FAST_MS);
+    match r {
+        Ok(job) => Ok(Some(job.to_string())),
+        Err(e) => Err(Error::Failed(e.to_string())),
+    }
+}
+
+fn connect(
+    p: &mut Gleisdreieck,
+    root: &str,
+    ctx: &Invocation,
+    budget: &mut IpcBudget,
+) -> Result<Option<String>, Error> {
+    {
+        let l = link(p, root);
+        l.stopped = false;
+        l.noticed = None;
+        l.attempt = 0;
+        l.deaths.clear();
+    }
+    if mode(p, root) == Mode::Daemon && link(p, root).client.as_ref().is_some_and(|c| c.with(|c| c.ready())) {
+        return Ok(Some("connected".into()));
+    }
+    bootstrap::drop_connection(p, root);
+    p.roots.entry(root.to_string()).or_default().mode = Mode::Probing;
+    bootstrap::select(p, root, ctx, budget);
+    // A command may wait for the handshake (≤ 1 s): the user sees the result at once.
+    let mut rounds = 0;
+    while rounds < 20 && !budget.exhausted() && !matches!(mode(p, root), Mode::Daemon | Mode::Fallback(_)) {
+        if link(p, root).client.is_none() {
+            break;
+        }
+        pump(p, root, ctx, budget, 50);
+        rounds += 1;
+    }
+    want_tick(p, root, ctx, super::TICK_FAST_MS);
+    Ok(Some(format!("{:?}", mode(p, root))))
+}
+
+fn restart(
+    p: &mut Gleisdreieck,
+    root: &str,
+    ctx: &Invocation,
+    budget: &mut IpcBudget,
+) -> Result<Option<String>, Error> {
+    if let Some(client) = link(p, root).client.clone() {
+        client.with(|c| {
+            let _ = c.send::<m::DaemonShutdown>(
+                &m::ShutdownParams { reason: gd_proto::ShutdownReason::User, force: false },
+                Purpose::Discard,
+                budget,
+            );
+            c.flush(budget);
+        });
+    }
+    bootstrap::drop_connection(p, root);
+    if !p.caps.has(bootstrap::PROCESS_GRANT) {
+        return connect(p, root, ctx, budget);
+    }
+    let now = super::sys::now_ms();
+    {
+        let l = link(p, root);
+        l.stopped = false;
+        l.force_ensure = true;
+        l.attempt = 0;
+        l.deaths.clear();
+        l.next_ms = now;
+    }
+    p.roots.entry(root.to_string()).or_default().mode = Mode::Ensuring { since_ms: now };
+    if let Err(reason) = bootstrap::start_ensure(p, root) {
+        bootstrap::to_fallback(p, root, reason, ctx);
+    }
+    crate::effects::show_status(p, root, messages::CONNECTING, "Restarting gleisdreieck-daemon");
+    want_tick(p, root, ctx, super::TICK_FAST_MS);
+    Ok(None)
+}
+
+fn stop(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut IpcBudget) -> Result<Option<String>, Error> {
+    let client = link(p, root).client.clone();
+    link(p, root).stopped = true;
+    if let Some(client) = client {
+        client.with(|c| {
+            let _ = c.send::<m::DaemonShutdown>(
+                &m::ShutdownParams { reason: gd_proto::ShutdownReason::User, force: false },
+                Purpose::Discard,
+                budget,
+            );
+            c.flush(budget);
+            c.disconnect(Dead::Closed);
+        });
+    }
+    bootstrap::to_fallback(p, root, crate::state::FallbackReason::Other("gleisdreieck-daemon was stopped".into()), ctx);
+    Ok(None)
+}
+
+/// Status details: versions, pid, index, Bazel heap (§9.4).
+pub fn format_status(st: &gd_proto::WorkspaceStatus, hello: Option<&gd_proto::HelloReply>) -> String {
+    let mut s = String::from("[gleisdreieck] daemon status\n");
+    if let Some(h) = hello {
+        s.push_str(&format!(
+            "  daemon {} (build {}, pid {}, proto {}.{}), workspace {}\n  state {}\n",
+            h.daemon.version,
+            h.daemon.build_id,
+            h.daemon.pid,
+            h.proto.major,
+            h.proto.minor,
+            h.daemon.workspace,
+            h.daemon.state_dir
+        ));
+    }
+    s.push_str(&format!("  {} — {}\n", st.text, st.tooltip.replace('\n', " · ")));
+    let i = &st.index;
+    s.push_str(&format!(
+        "  index gen {} (aspect gen {}): {} targets, {} packages, {} files; {} stale, {} failed packages; T1 complete: {}\n",
+        i.generation,
+        i.aspect_gen,
+        messages::thousands(i.targets),
+        messages::thousands(i.packages),
+        messages::thousands(i.files),
+        i.stale_packages,
+        i.failed_packages,
+        i.t1_complete
+    ));
+    let b = &st.bazel;
+    s.push_str(&format!(
+        "  Bazel {}: server pid {}, heap {}/{} MB{}\n",
+        b.release.as_deref().unwrap_or("?"),
+        b.server_pid.map_or("-".into(), |p| p.to_string()),
+        b.heap_used_mb.map_or("?".into(), |v| v.to_string()),
+        b.heap_max_mb.map_or("?".into(), |v| v.to_string()),
+        b.qob.as_ref().map_or(String::new(), |q| format!(
+            "; query server pid {}, heap {}/{} MB",
+            q.server_pid.map_or("-".into(), |p| p.to_string()),
+            q.heap_used_mb.map_or("?".into(), |v| v.to_string()),
+            q.heap_max_mb.map_or("?".into(), |v| v.to_string())
+        ))
+    ));
+    if let Some(j) = &st.running {
+        s.push_str(&format!("  running: {} (job {})\n", j.title, j.job));
+    }
+    for j in &st.queued {
+        s.push_str(&format!("  queued: {} (job {})\n", j.title, j.job));
+    }
+    s.push_str(&format!(
+        "  daemon: {} MB RSS, up {} s, {} sessions\n",
+        st.daemon.rss_mb, st.daemon.uptime_s, st.daemon.sessions
+    ));
+    s
+}
+
+fn status(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Option<String>, Error> {
+    let text = match link(p, root).client.clone().filter(|c| c.with(|c| c.ready())) {
+        Some(client) => {
+            let r = client.with(|c| c.call::<m::Status>(&m::RootRef { root: root.to_string() }, budget));
+            match r {
+                Ok(st) => client.with(|c| format_status(&st, c.hello.as_ref())),
+                Err(e) => format!("[gleisdreieck] daemon status: {e}\n"),
+            }
+        }
+        None => format!("[gleisdreieck] {}\n", super::engine_tooltip(p, root)),
+    };
+    out(&text);
+    Ok(Some(text))
+}
+
+fn log(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Option<String>, Error> {
+    let client = client_of(p, root)?;
+    let after = link(p, root).log_offset;
+    let page = client
+        .with(|c| c.call::<m::DaemonLog>(&m::LogParams { after_offset: after, max_bytes: LOG_PAGE }, budget))
+        .map_err(|e| Error::Failed(e.to_string()))?;
+    link(p, root).log_offset = page.next;
+    out(&page.text);
+    if !page.eof {
+        out("[gleisdreieck] more of the daemon log: run \"Bazel: Show Daemon Log\" again\n");
+    }
+    Ok(None)
+}
+
+fn suggest_scope(
+    p: &mut Gleisdreieck,
+    root: &str,
+    ctx: &Invocation,
+    arg: Option<&str>,
+    budget: &mut IpcBudget,
+) -> Result<Option<String>, Error> {
+    let client = client_of(p, root)?;
+    let files = ws_paths(p, root, ctx, arg);
+    let from =
+        if files.is_empty() { gd_proto::ScopeFrom::WorkingSet } else { gd_proto::ScopeFrom::OpenFiles { files } };
+    let s = client
+        .with(|c| c.call::<m::ScopeSuggest>(&m::ScopeSuggestParams { root: root.to_string(), from }, budget))
+        .map_err(|e| Error::Failed(e.to_string()))?;
+    out(&format!(
+        "[gleisdreieck] suggested project view (≈ {} targets, analysis closure ≈ {}):\n{}\n",
+        messages::thousands(s.targets_estimate),
+        messages::thousands(s.closure_estimate),
+        s.view_text
+    ));
+    Ok(Some(s.view_text))
+}
+
+fn cancel(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Option<String>, Error> {
+    let client = client_of(p, root)?;
+    let jobs = client
+        .with(|c| c.call::<m::JobList>(&m::JobListParams { root: Some(root.to_string()) }, budget))
+        .map_err(|e| Error::Failed(e.to_string()))?;
+    let Some(job) = jobs.iter().find(|j| j.started_ms.is_some()).or(jobs.first()).map(|j| j.job) else {
+        return Ok(None);
+    };
+    client.with(|c| {
+        let _ = c.send::<m::JobCancel>(&m::JobRef { job }, Purpose::Other(root.to_string(), "job"), budget);
+    });
+    Ok(Some(job.to_string()))
+}
+
+#[cfg(test)]
+mod tests;

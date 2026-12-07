@@ -1,0 +1,148 @@
+{
+  "description": "The second T1 shard in qob runs out of memory after 3 records: exit 33 (\"FATAL: bazel ran out of memory and crashed\"), the qob server is gone; the next command starts a new server. Heap probes report the model's heap.",
+  "serves": [
+    "WP23 (§3.7): T1 shard in qob exit 33/37 → `bazel --output_base=qob shutdown`, retry the same shard once, then mark failed",
+    "WP22b: qob heap probe after every T1 shard"
+  ],
+  "heap": {
+    "base_mb": 40
+  },
+  "rules": [
+    {
+      "name": "qob-oom",
+      "when": {
+        "command": [
+          "query"
+        ],
+        "lane": "qob",
+        "nth": 2
+      },
+      "then": {
+        "exit": 33,
+        "stop_after": 3
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "shard 1",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, set(//p0/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          5,
+          5
+        ]
+      }
+    },
+    {
+      "name": "shard 2 OOM",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 33,
+        "stdout_lines": [
+          3,
+          3
+        ],
+        "stderr": [
+          "FATAL: bazel ran out of memory and crashed"
+        ]
+      }
+    },
+    {
+      "name": "shutdown",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "shutdown"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "name": "retry",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "query",
+        "--query_file=${QUERY}",
+        "--keep_going",
+        "--order_output=no",
+        "--consistent_labels",
+        "--relative_locations",
+        "--output=streamed_jsonproto",
+        "--proto:output_rule_attrs=name,srcs,deps,runtime_deps,exports,tags,testonly,main_class,test_class,main,imports,importpath,embed,generator_name,generator_function,data,outs,out",
+        "--proto:default_values=false",
+        "--noproto:rule_inputs_and_outputs",
+        "--notrack_incremental_state",
+        "--nokeep_state_after_build"
+      ],
+      "query": "kind(rule, set(//p0/sub:all //p1/sub:all))",
+      "expect": {
+        "exit": 0,
+        "stdout_lines": [
+          10,
+          10
+        ],
+        "stderr": [
+          "Starting local Bazel server"
+        ]
+      }
+    },
+    {
+      "name": "heap probe",
+      "argv": [
+        "--output_base=${QOB}",
+        "--max_idle_secs=600",
+        "--host_jvm_args=-Xmx1g",
+        "info",
+        "used-heap-size-after-gc",
+        "max-heap-size"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "used-heap-size-after-gc: 40MB",
+          "max-heap-size: 1024MB"
+        ]
+      }
+    }
+  ]
+}

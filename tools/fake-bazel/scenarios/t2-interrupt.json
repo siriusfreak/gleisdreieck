@@ -1,0 +1,50 @@
+{
+  "description": "A slow T2 shard (one target per 500 ms after 300 ms of analysis): SIGINT → exit 8 after 200 ms, BEP closed with INTERRUPTED.",
+  "serves": [
+    "WP22b: P0 interrupts a T2 shard after 5 s and the shard is requeued at the head",
+    "WP24b: preemptible shards; an interrupted and requeued shard"
+  ],
+  "pacing": {
+    "build_start_ms": 300,
+    "build_chunk_targets": 1,
+    "build_chunk_ms": 500
+  },
+  "sigint": {
+    "delay_ms": 200
+  },
+  "selftest": [
+    {
+      "name": "interrupted",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "interrupt_after_ms": 600,
+      "expect": {
+        "exit": 8,
+        "stderr": [
+          "ERROR: build interrupted"
+        ],
+        "bep": [
+          "\"name\":\"INTERRUPTED\"",
+          "\"lastMessage\":true"
+        ],
+        "max_ms": 3000
+      }
+    }
+  ]
+}

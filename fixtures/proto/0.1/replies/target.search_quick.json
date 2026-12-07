@@ -1,0 +1,46 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "gen": 42,
+    "items": [
+      {
+        "matched": [
+          [
+            6,
+            10
+          ]
+        ],
+        "score": 1,
+        "target": {
+          "build_file": "app/BUILD.bazel",
+          "flags": 66,
+          "kind": "java_binary",
+          "label": "//app:server",
+          "line": 12
+        }
+      },
+      {
+        "matched": [
+          [
+            6,
+            10
+          ]
+        ],
+        "score": 2,
+        "target": {
+          "build_file": "app/BUILD.bazel",
+          "flags": 17,
+          "kind": "java_test",
+          "label": "//app:server_test",
+          "line": 12
+        }
+      }
+    ],
+    "next": null,
+    "restarted": true,
+    "total": null,
+    "truncated": false
+  }
+}

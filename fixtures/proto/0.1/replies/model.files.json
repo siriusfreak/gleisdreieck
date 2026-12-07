@@ -1,0 +1,17 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": [
+    {
+      "hash": 1311768467463790320,
+      "owned": true,
+      "path": ".classpath"
+    },
+    {
+      "hash": 0,
+      "owned": false,
+      "path": ".project"
+    }
+  ]
+}

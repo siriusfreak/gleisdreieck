@@ -1,0 +1,3 @@
+load("//tools:defs.bzl", "gen")
+gen(100000)
+

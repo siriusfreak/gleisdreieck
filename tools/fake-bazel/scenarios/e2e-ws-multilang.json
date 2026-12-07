@@ -1,0 +1,59 @@
+{
+  "description": "v2.1 gd-cli e2e (scripts/e2e.sh) of fixtures/ws-multilang against fake-bazel: the engine's own recorded session (stage 2, Bazel 8.2.0) for quick + full sync, the recorded build of the broken targets (stage 1) for the `build` scenario. Action stderr files of the failed build are derived from the recorded console (`replay.derive_action_stderr`). Run by tools/fake-bazel/e2e.sh.",
+  "serves": [
+    "WP27b acceptance: the v2.1 gd-cli e2e scenarios pass against fake-bazel where they do not need real compilation"
+  ],
+  "time_scale": 0.1,
+  "replay": {
+    "dirs": [
+      "../../../fixtures/recorded/bazel-8.2.0/ws-multilang/stage2/transcripts"
+    ],
+    "transcripts": [
+      {
+        "from": "../../../fixtures/recorded/bazel-8.2.0/ws-multilang/transcripts/12-build.json",
+        "argv_prefix": [
+          "build",
+          "--tool_tag=",
+          "--keep_going",
+          "--curses=no",
+          "--color=no",
+          "--noprogress_in_terminal_title",
+          "--build_event_json_file=",
+          "--build_event_json_file_upload_mode=wait_for_upload_complete",
+          "--target_pattern_file="
+        ],
+        "patterns": [
+          "//broken:java",
+          "//broken:kotlin",
+          "//broken:cpp",
+          "//broken:go"
+        ]
+      }
+    ],
+    "select": "best-match",
+    "derive_action_stderr": true
+  },
+  "selftest": [
+    {
+      "workspace": "fixture:ws-multilang",
+      "name": "replayed info",
+      "argv": [
+        "info",
+        "release",
+        "execution_root",
+        "output_base",
+        "workspace",
+        "bazel-bin",
+        "bazel-testlogs",
+        "output_path",
+        "starlark-semantics"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": [
+          "release 8.2.0"
+        ]
+      }
+    }
+  ]
+}

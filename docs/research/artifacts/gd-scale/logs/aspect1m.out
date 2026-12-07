@@ -1,0 +1,5 @@
+INFO: Found 1000000 targets...
+INFO: Elapsed time: 218.909s, Critical Path: 0.51s
+INFO: 1000001 processes: 1000001 internal.
+INFO: Build completed successfully, 1000001 total actions
+INFO: Build Event Protocol files produced successfully.

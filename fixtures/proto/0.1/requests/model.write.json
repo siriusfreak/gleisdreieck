@@ -1,0 +1,13 @@
+{
+  "d": 500,
+  "m": "model.write",
+  "p": {
+    "files": [
+      "eclipse",
+      "pyright"
+    ],
+    "force": false,
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

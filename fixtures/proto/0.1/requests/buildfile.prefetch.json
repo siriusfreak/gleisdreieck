@@ -1,0 +1,8 @@
+{
+  "d": 120,
+  "m": "buildfile.prefetch",
+  "p": {
+    "path": "app/BUILD.bazel"
+  },
+  "x": 0
+}

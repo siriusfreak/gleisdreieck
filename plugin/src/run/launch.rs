@@ -15,17 +15,30 @@
 //! Run events carry only the config id, which is the same in every window for one label (`bz-t-<hash(label)>`), so
 //! a run's project root is the window the event comes from (never "the first root exporting that id"), and the test
 //! state is keyed by root and id ([`super::tests::run_key`]).
+//!
+//! Daemon mode (docs/DESIGN-v3-daemon.md §6.6; WP26): runs write their BEP to `<runs_dir>/<root hash>-…json` (the
+//! daemon's run directory from `hello`), and the root's tick polls it with `run.bep_poll` (Poll class, fire and
+//! collect: no plugin call waits for it) — test.xml contents arrive parsed, so neither an `fs.read` grant nor the
+//! 16 MiB cap is needed; compiler diagnostics of failed actions arrive with the final page. Runs whose BEP the daemon
+//! cannot see (daemon gone) fall back to the v2.1 path. The daemon-mode helpers shared by `ui/**` and `run/**` live in
+//! [`remote`].
+
+pub mod remote;
 
 use std::collections::BTreeMap;
 
+use crate::daemon::backend::with_index;
+use crate::daemon::conn::{IpcBudget, meter};
 use crate::state::Gleisdreieck;
 use gd_bep::diagnostics::{BuildDiag, StreamParser};
 use gd_bep::{BepModel, BepReader};
 use gd_engine::persist::{self, names};
+use gd_proto::methods as m;
 use gd_runtest::argv::{self, Mode, Request};
 use gd_runtest::filter::FilterArgs;
 use gd_runtest::ids::{self, ConfigKind};
 use openidea_plugin::{Error, Invocation, host};
+use remote::{Inflight, Polled};
 
 /// Most runs kept (the host allows 32 active operations per plugin).
 const MAX_PENDING: usize = 32;
@@ -39,6 +52,29 @@ const MAX_STREAMS: usize = 32;
 const SELECTION_TTL_MS: u64 = 60_000;
 /// Output channel of plugin builds (fallback runs).
 pub const BUILD_CHANNEL: &str = "Bazel Build";
+/// Minimum interval between two `run.bep_poll` requests of a live daemon-mode run.
+const REMOTE_POLL_INTERVAL_MS: u64 = 500;
+/// How long after `run-exited` a daemon-mode run's BEP is still polled for its final page.
+const REMOTE_AFTER_EXIT_MS: u64 = 30_000;
+
+/// `run.bep_poll` state of a daemon-mode run.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteBep {
+    /// Byte offset of the next poll.
+    pub next: u64,
+    /// The poll in flight.
+    pub inflight: Option<Inflight>,
+    /// The daemon saw the end of the BEP stream.
+    pub finished: bool,
+    /// When `run-exited` arrived (ms since the epoch).
+    pub exited_ms: Option<u64>,
+    /// When the last poll was sent.
+    pub last_ms: u64,
+    /// Compiler diagnostics reported so far (published at `run-exited`).
+    pub diags: Vec<gd_proto::FileDiags>,
+    /// The diagnostics were published.
+    pub published: bool,
+}
 
 /// One run started by (or for) the plugin.
 #[derive(Debug, Clone, Default)]
@@ -59,6 +95,8 @@ pub struct PendingRun {
     pub args: Vec<String>,
     /// Between `run-started` (or the launch) and `run-exited`.
     pub live: bool,
+    /// Daemon mode: the BEP lies in the daemon's run directory and is read with `run.bep_poll`.
+    pub remote: Option<RemoteBep>,
     reader: BepReader,
     model: BepModel,
     last_read_ms: u64,
@@ -154,6 +192,21 @@ impl Pending {
     fn insert(&mut self, op: &str, mut run: PendingRun) {
         self.seq += 1;
         run.seq = self.seq;
+        // Daemon mode: an earlier run of the same BEP file (a rerun within the after-exit window) stops polling, so
+        // it never reads the new run's file from its old offset into the same test tree (a poll still in flight is
+        // claimed and dropped).
+        if run.remote.is_some()
+            && let Some(bep) = run.bep.as_deref()
+        {
+            for r in self.runs.values_mut() {
+                if r.root == run.root
+                    && r.bep.as_deref() == Some(bep)
+                    && let Some(rb) = r.remote.as_mut()
+                {
+                    rb.finished = true;
+                }
+            }
+        }
         self.runs.insert(op.to_string(), run);
         while self.runs.len() > MAX_PENDING {
             let oldest = self.runs.iter().min_by_key(|(_, r)| r.seq).map(|(k, _)| k.clone());
@@ -237,6 +290,7 @@ pub fn launch(p: &mut Gleisdreieck, ctx: &Invocation, l: Launch) -> Result<Launc
     let root = l.root.clone();
     super::program_for(p, &root).map_err(Error::Failed)?;
     let labels: Vec<String> = l.labels.iter().map(|x| super::norm_label(x)).collect();
+    prefetch_briefs(p, &root, &labels);
     // Step 2: a listed per-target configuration.
     if l.raw.is_none()
         && l.bazel_flags.is_empty()
@@ -254,7 +308,7 @@ pub fn launch(p: &mut Gleisdreieck, ctx: &Invocation, l: Launch) -> Result<Launc
             let args = [cfg_args, extra.as_slice()].concat();
             let bep = bep_of_args(&args);
             super::tests::new_run(p, &id, &root);
-            clear_stale_bep(p, bep.as_deref());
+            clear_stale_bep(p, &root, bep.as_deref());
             match host::start_run(&id, &extra, false) {
                 Ok(op) => {
                     record(p, ctx, &op, &root, &id, &labels, l.mode, bep, args);
@@ -268,10 +322,10 @@ pub fn launch(p: &mut Gleisdreieck, ctx: &Invocation, l: Launch) -> Result<Launc
     // Step 3: the ad-hoc configuration with the full argv.
     let adhoc = adhoc_id(l.mode);
     let slot = p.pending.next_adhoc_slot();
-    let bep = super::data_dir().map(|d| persist::data_path(&d, &names::bep_run_adhoc(slot)));
+    let bep = adhoc_bep(p, &root, slot);
     let args = adhoc_args(p, &l, &labels, bep.as_deref(), true);
     super::tests::new_run(p, adhoc, &root);
-    clear_stale_bep(p, bep.as_deref());
+    clear_stale_bep(p, &root, bep.as_deref());
     match host::start_run(adhoc, &args, false) {
         Ok(op) => {
             record(p, ctx, &op, &root, adhoc, &labels, l.mode, bep, args);
@@ -300,10 +354,67 @@ pub fn adhoc_id(mode: Mode) -> &'static str {
     }
 }
 
+/// The BEP file of an ad-hoc run in `slot`: `<runs_dir>/<root hash>-adhoc-<slot>.json` in daemon mode (the daemon
+/// reads it for `run.bep_poll`, §6.6), else the v2.1 name in the plugin data dir.
+fn adhoc_bep(p: &Gleisdreieck, root: &str, slot: u8) -> Option<String> {
+    if let Some(dir) = remote::runs_dir(p, root) {
+        return Some(format!("{dir}/{}-adhoc-{slot}.json", persist::root_hash(root)));
+    }
+    super::data_dir().map(|d| persist::data_path(&d, &names::bep_run_adhoc(slot)))
+}
+
+/// The BEP file of a per-target configuration in daemon mode: `<runs_dir>/<root hash>-<hex16 of id>.json`.
+pub fn remote_config_bep(runs_dir: &str, root: &str, id: &str) -> String {
+    format!("{runs_dir}/{}-{}.json", persist::root_hash(root), gd_core::hex16(gd_core::fnv1a64(id.as_bytes())))
+}
+
+/// Whether `bep` lies in the daemon's run directory of `root` (read with `run.bep_poll`).
+fn is_remote_bep(p: &Gleisdreieck, root: &str, bep: Option<&str>) -> bool {
+    match (bep, remote::runs_dir(p, root)) {
+        (Some(b), Some(dir)) => gd_core::paths::is_within(&dir, b),
+        _ => false,
+    }
+}
+
+/// The summary of `label` in `root`'s index (§6.3 seam; daemon mode: one RPC within the class's budget).
+pub fn summary(
+    p: &Gleisdreieck,
+    root: &str,
+    label: &str,
+    class: gd_proto::CallClass,
+) -> Option<gd_index::TargetSummary> {
+    with_index(p, root, class, |q| q.get(&super::norm_label(label)).ready().flatten())
+}
+
+/// The execution root of the fallback engine's last `bazel info` (empty in daemon mode: test results arrive parsed).
+pub(crate) fn exec_root(p: &Gleisdreieck, root: &str) -> String {
+    if remote::is_daemon(p, root) {
+        return String::new();
+    }
+    p.engine.project(root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default()
+}
+
+/// Daemon mode: `target.brief` of the launched labels into the editor caches, so the test tree's lookups
+/// (`test-results.parse`, Editor class) hit (§6.4 table, last row). Fire and forget.
+fn prefetch_briefs(p: &Gleisdreieck, root: &str, labels: &[String]) {
+    let Some(c) = remote::client(p, root) else { return };
+    let labels: Vec<String> =
+        labels.iter().filter(|l| l.starts_with("//") || l.starts_with('@')).take(64).cloned().collect();
+    if labels.is_empty() {
+        return;
+    }
+    let mut b = IpcBudget::none();
+    c.with(|core| crate::daemon::cache::prefetch(core, crate::daemon::cache::FillKey::Briefs(labels), &mut b));
+}
+
 /// Empties a BEP file before a launch writes it again, so a run whose Bazel fails before writing its own BEP never
 /// reads the previous run's results; a file another live run is writing is left alone.
-fn clear_stale_bep(p: &Gleisdreieck, bep: Option<&str>) {
+fn clear_stale_bep(p: &Gleisdreieck, root: &str, bep: Option<&str>) {
     let Some(bep) = bep else { return };
+    // The daemon's run directory is not the plugin's to touch (no grant); Bazel truncates the file at its start.
+    if is_remote_bep(p, root, Some(bep)) {
+        return;
+    }
     if p.pending.runs.values().any(|r| r.live && r.bep.as_deref() == Some(bep)) {
         return;
     }
@@ -316,7 +427,7 @@ fn clear_stale_bep(p: &Gleisdreieck, bep: Option<&str>) {
 /// selected tests that have no run to start from.
 pub(crate) fn fresh_adhoc_args(p: &mut Gleisdreieck, root: &str, mode: Mode, labels: Vec<String>) -> Vec<String> {
     let slot = p.pending.next_adhoc_slot();
-    let bep = super::data_dir().map(|d| persist::data_path(&d, &names::bep_run_adhoc(slot)));
+    let bep = adhoc_bep(p, root, slot);
     let l = Launch::new(root, mode, labels);
     adhoc_args(p, &l, &l.labels, bep.as_deref(), true)
 }
@@ -339,7 +450,8 @@ fn adhoc_args(p: &Gleisdreieck, l: &Launch, labels: &[String], bep: Option<&str>
     if req.filter.test_env.is_empty()
         && matches!(l.mode, Mode::Test | Mode::Coverage)
         && let [label] = labels
-        && let Some(lang) = super::target(p, &l.root, label).and_then(|t| t.langs.first().copied())
+        && let Some(lang) =
+            summary(p, &l.root, label, gd_proto::CallClass::Editor).and_then(|t| t.langs.first().copied())
     {
         req.filter.test_env = gd_runtest::filter::lang_env(lang);
     }
@@ -364,6 +476,7 @@ fn record(
     args: Vec<String>,
 ) {
     p.test_xml.set_token(&super::tests::run_key(Some(root), config), op);
+    let remote = is_remote_bep(p, root, bep.as_deref()).then(RemoteBep::default);
     let run = PendingRun {
         root: root.to_string(),
         config: config.to_string(),
@@ -372,6 +485,7 @@ fn record(
         bep,
         args,
         live: true,
+        remote,
         ..PendingRun::default()
     };
     p.pending.insert(op, run);
@@ -409,11 +523,16 @@ pub fn recent(root: &str) -> Vec<String> {
 
 /// Moves runnable labels to the front of the MRU list and lets the engine re-export (§3.5, WP11c).
 pub fn push_recent(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, labels: &[String]) {
-    let runnable: Vec<String> = labels
-        .iter()
-        .filter(|l| super::target(p, root, l).is_some_and(gd_index::TargetSummary::is_runnable))
-        .cloned()
-        .collect();
+    // Editor class: the launched labels' briefs were just prefetched (one blocking RPC at most, ≤ 8 ms).
+    let runnable: Vec<String> = with_index(p, root, gd_proto::CallClass::Editor, |q| {
+        labels
+            .iter()
+            .filter(|l| {
+                q.get(&super::norm_label(l)).ready().flatten().is_some_and(|t| gd_index::TargetSummary::is_runnable(&t))
+            })
+            .cloned()
+            .collect()
+    });
     if runnable.is_empty() {
         return;
     }
@@ -429,6 +548,19 @@ pub fn push_recent(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, labels: &
     }
     let key = persist::keys::recent(&persist::root_hash(root));
     if host::storage::set(&key, &serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())).is_err() {
+        return;
+    }
+    if remote::is_daemon(p, root) {
+        // The daemon orders its run configurations by the MRU it gets with `root.update` (§3.8); the export's cache
+        // file is refreshed by the next tick (`runconfigs.list`).
+        if let Some(c) = remote::client(p, root) {
+            let params = crate::daemon::bootstrap::root_open_params(p, root);
+            let mut b = IpcBudget::none();
+            let purpose = crate::daemon::client::Purpose::RootOpen(root.to_string());
+            let _ = c.with(|core| core.send::<m::RootUpdate>(&params, purpose, &mut b));
+        }
+        super::configs::invalidate(p, root);
+        crate::daemon::want_tick(p, root, ctx, crate::daemon::TICK_FAST_MS);
         return;
     }
     let s = super::settings(p, root);
@@ -511,9 +643,10 @@ fn run_started(p: &mut Gleisdreieck, ctx: &Invocation, op: &str, config: &str) {
         let bep = bep_of_args(&args);
         let labels = super::prepare::labels_of_args(&args);
         let mode = args.first().and_then(|c| Mode::parse(c));
+        let remote = is_remote_bep(p, &root, bep.as_deref()).then(RemoteBep::default);
         p.pending.insert(
             op,
-            PendingRun { root, config: short, labels, mode, bep, args, live: true, ..PendingRun::default() },
+            PendingRun { root, config: short, labels, mode, bep, args, live: true, remote, ..PendingRun::default() },
         );
     }
 }
@@ -544,6 +677,11 @@ fn run_exited(p: &mut Gleisdreieck, ctx: &Invocation, op: &str, config: &str) {
         })
     };
     let Some(key) = key else { return };
+    let remote_root = p.pending.runs.get(&key).filter(|r| r.remote.is_some()).map(|r| r.root.clone());
+    if remote_root.is_some_and(|r| remote::client(p, &r).is_some()) {
+        remote_exited(p, ctx, &key);
+        return;
+    }
     read_bep(p, &key, true);
     // The finished run stays recorded (not live, BEP state dropped): `select_tests` reruns failed tests of an ad-hoc
     // run after it ended and needs its argv; `MAX_PENDING` bounds the list.
@@ -567,8 +705,8 @@ fn run_output(p: &mut Gleisdreieck, ctx: &Invocation, e: &openidea_plugin::RunOu
         .or_else(|| super::ctx_root(ctx))
         .or_else(|| exported_root(p, &short));
     let Some(root) = root else { return };
-    let ws = super::workspace_root(p, &root);
-    let exec_root = p.engine.project(&root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone());
+    let ws = remote::ws_root(p, &root);
+    let exec_root = Some(exec_root(p, &root)).filter(|e| !e.is_empty());
     if !p.pending.streams.contains_key(&e.run_id) {
         while p.pending.streams.len() >= MAX_STREAMS {
             let oldest = p.pending.streams.iter().min_by_key(|(_, s)| s.seq).map(|(k, _)| k.clone());
@@ -596,29 +734,207 @@ fn run_output(p: &mut Gleisdreieck, ctx: &Invocation, e: &openidea_plugin::RunOu
     poll_live(p, &root);
 }
 
-/// Re-reads the BEP files of live runs of `root` (at most every 2 s each). Returns whether a run of `root` is
-/// still live (13c keeps the root's tick armed while it is, §3.6 `RunStarted`/`RunExited`).
+/// Root tick work of the run and UI modules (called from the root's tick, §3.6): re-reads the BEP files of live
+/// fallback runs of `root` (at most every 2 s each), polls daemon-mode runs with `run.bep_poll`, collects targets-view
+/// pages and refreshes the export's cache file (daemon mode). Returns whether anything of `root` is still in progress
+/// (13c keeps the root's tick armed while it is, §3.6 `RunStarted`/`RunExited`).
 pub fn poll_live(p: &mut Gleisdreieck, root: &str) -> bool {
+    let view = crate::ui::targets::on_tick(p, root);
+    let configs = super::configs::on_tick(p, root);
+    let remote_runs = poll_remote(p, root);
     let now = super::now_ms();
+    // Daemon-mode runs are read by the daemon; their file is read here only when the daemon is gone (v2.1 path).
+    let connected = remote::client(p, root).is_some();
     let due: Vec<String> = p
         .pending
         .runs
         .iter()
-        .filter(|(_, r)| r.root == root && r.live && now.saturating_sub(r.last_read_ms) >= BEP_READ_INTERVAL_MS)
+        .filter(|(_, r)| {
+            r.root == root
+                && r.live
+                && !(r.remote.is_some() && connected)
+                && now.saturating_sub(r.last_read_ms) >= BEP_READ_INTERVAL_MS
+        })
         .map(|(k, _)| k.clone())
         .collect();
     for k in due {
         read_bep(p, &k, false);
     }
-    p.pending.runs.values().any(|r| r.root == root && r.live)
+    let live = p.pending.runs.values().any(|r| r.root == root && r.live);
+    live || view || configs || remote_runs
+}
+
+/// Whether a daemon-mode run still needs `run.bep_poll`.
+fn remote_active(r: &PendingRun, now: u64) -> bool {
+    r.remote.as_ref().is_some_and(|rb| {
+        !rb.finished && (r.live || rb.exited_ms.is_some_and(|t| now.saturating_sub(t) < REMOTE_AFTER_EXIT_MS))
+    })
+}
+
+/// Whether a daemon-mode run has a `run.bep_poll` in flight: its reply must still be claimed (or the request given
+/// up) after the run stopped polling, else the reply would stay in the client's stash for good (it is bounded, and a
+/// full stash stops all reading).
+fn remote_inflight(r: &PendingRun) -> bool {
+    r.remote.as_ref().is_some_and(|rb| rb.inflight.is_some())
+}
+
+/// One `run.bep_poll` step of a daemon-mode run: claims the reply in flight, sends the next poll when due (or when
+/// `wait` is given: at once, then waits for it within that budget). Returns the new test results.
+fn remote_step(
+    core: &mut crate::daemon::client::Core,
+    run: &mut PendingRun,
+    now: u64,
+    wait: Option<&mut IpcBudget>,
+) -> Vec<gd_proto::TestResultWire> {
+    let Some(path) = run.bep.clone() else { return Vec::new() };
+    let root = run.root.clone();
+    let active = remote_active(run, now);
+    let Some(rb) = run.remote.as_mut() else { return Vec::new() };
+    let mut out = Vec::new();
+    let claim = |rb: &mut RemoteBep, core: &mut crate::daemon::client::Core, out: &mut Vec<_>| {
+        let Some(inf) = rb.inflight.clone() else { return };
+        match inf.poll::<m::RunBepPoll>(core) {
+            Polled::Waiting => {}
+            Polled::Gone => rb.inflight = None,
+            // Superseded by a newer run of the same BEP file (or already complete): the page is dropped.
+            Polled::Done(_) if rb.finished => rb.inflight = None,
+            Polled::Done(Ok(page)) => {
+                rb.inflight = None;
+                rb.next = rb.next.max(page.next);
+                rb.finished |= page.finished;
+                rb.diags.extend(page.diags);
+                out.extend(page.results);
+            }
+            Polled::Done(Err(e)) => {
+                rb.inflight = None;
+                if !crate::daemon::client::is_transient(&e) {
+                    // The daemon cannot read this BEP (outside its run directory, unknown root): stop polling.
+                    rb.finished = true;
+                }
+            }
+        }
+    };
+    claim(rb, core, &mut out);
+    let due = active
+        && rb.inflight.is_none()
+        && !rb.finished
+        && (wait.is_some() || now.saturating_sub(rb.last_ms) >= REMOTE_POLL_INTERVAL_MS);
+    if due {
+        let params = m::BepPollParams { root, path, after: rb.next };
+        let mut b = IpcBudget::none();
+        if let Ok(inf) = Inflight::send::<m::RunBepPoll>(core, &params, &mut b) {
+            rb.inflight = Some(inf);
+            rb.last_ms = now;
+        }
+    }
+    if let Some(budget) = wait
+        && let Some(id) = rb.inflight.as_ref().map(|i| i.id)
+    {
+        core.collect(budget, Some(id));
+        claim(rb, core, &mut out);
+    }
+    out
+}
+
+/// Records daemon-reported test results of a run in the test.xml map (parsed suites, §6.6).
+pub(crate) fn record_results(p: &mut Gleisdreieck, root: &str, config: &str, results: Vec<gd_proto::TestResultWire>) {
+    let key = super::tests::run_key(Some(root), config);
+    for r in results {
+        if let Some(xml) = r.xml {
+            p.test_xml.insert_inline(&key, &super::norm_label(&r.label), r.shard, r.run, r.attempt, xml);
+        }
+    }
+}
+
+/// Ticks: one `run.bep_poll` step for every active daemon-mode run of `root` (no waiting: replies are collected by
+/// the next tick). Returns whether a run still needs polling.
+fn poll_remote(p: &mut Gleisdreieck, root: &str) -> bool {
+    let now = super::now_ms();
+    let ops: Vec<String> = p
+        .pending
+        .runs
+        .iter()
+        .filter(|(_, r)| r.root == root && (remote_active(r, now) || remote_inflight(r)))
+        .map(|(k, _)| k.clone())
+        .collect();
+    if ops.is_empty() {
+        return false;
+    }
+    let Some(c) = remote::client(p, root) else { return false };
+    let _m = meter::enter("bep_poll");
+    c.with(remote::collect_now);
+    for op in ops {
+        let Some(run) = p.pending.runs.get_mut(&op) else { continue };
+        let results = c.with(|core| remote_step(core, run, now, None));
+        let config = run.config.clone();
+        record_results(p, root, &config, results);
+    }
+    p.pending.runs.values().any(|r| r.root == root && (remote_active(r, now) || remote_inflight(r)))
+}
+
+/// Synchronous `run.bep_poll` of one daemon-mode run within `budget` (the test tree's lookup when a summary needs a
+/// test.xml that has not arrived yet; `run-exited`). Returns the new results.
+pub(crate) fn poll_remote_now(
+    c: &crate::daemon::Client,
+    run: &mut PendingRun,
+    budget: &mut IpcBudget,
+) -> Vec<gd_proto::TestResultWire> {
+    c.with(|core| poll_remote_step(core, run, budget))
+}
+
+/// [`poll_remote_now`] on a borrowed client core.
+pub(crate) fn poll_remote_step(
+    core: &mut crate::daemon::client::Core,
+    run: &mut PendingRun,
+    budget: &mut IpcBudget,
+) -> Vec<gd_proto::TestResultWire> {
+    let now = super::now_ms();
+    if !remote_active(run, now) && !run.remote.as_ref().is_some_and(|rb| rb.inflight.is_some()) {
+        return Vec::new();
+    }
+    remote_step(core, run, now, Some(budget))
+}
+
+/// `run-exited` of a daemon-mode run: one last poll within the event's budget (≤ 10 ms, §6.0), then the compiler
+/// diagnostics the daemon reported for its failed actions (`DiagSet::Build`); later pages still bring test results
+/// (the tick polls for up to 30 s more).
+fn remote_exited(p: &mut Gleisdreieck, ctx: &Invocation, op: &str) {
+    let _m = meter::enter("run_exited");
+    let Some(run) = p.pending.runs.get_mut(op) else { return };
+    run.live = false;
+    let root = run.root.clone();
+    let config = run.config.clone();
+    if let Some(rb) = run.remote.as_mut() {
+        rb.exited_ms = Some(super::now_ms());
+    }
+    let Some(c) = remote::client(p, &root) else { return };
+    let mut budget = IpcBudget::tick();
+    let Some(run) = p.pending.runs.get_mut(op) else { return };
+    let results = poll_remote_now(&c, run, &mut budget);
+    let diags = run.remote.as_mut().and_then(|rb| {
+        let ready = rb.finished || !rb.diags.is_empty();
+        (ready && !rb.published).then(|| {
+            rb.published = true;
+            std::mem::take(&mut rb.diags)
+        })
+    });
+    record_results(p, &root, &config, results);
+    if let Some(files) = diags
+        && !files.is_empty()
+    {
+        let effects = crate::daemon::events::to_effects(
+            &root,
+            &gd_proto::Event::Diagnostics { set: gd_proto::DiagSet::Build, files, replace: true, part: 0, parts: 1 },
+        );
+        crate::effects::apply(p, &root, effects, ctx);
+    }
 }
 
 /// Reads one run's BEP file (whole text; the reader skips what it consumed) and records its test.xml locations.
 fn read_bep(p: &mut Gleisdreieck, op: &str, last: bool) {
     let Some(run) = p.pending.runs.get(op) else { return };
     let root = run.root.clone();
-    let exec_root =
-        p.engine.project(&root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
+    let exec_root = exec_root(p, &root);
     let Some(run) = p.pending.runs.get_mut(op) else { return };
     if last {
         run.live = false;
@@ -651,9 +967,8 @@ fn publish_bep_diagnostics(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, m
     if model.exit().is_none() {
         return;
     }
-    let ws = super::workspace_root(p, root);
-    let exec_root =
-        p.engine.project(root).and_then(|s| s.info.as_ref()).map(|i| i.execution_root.clone()).unwrap_or_default();
+    let ws = remote::ws_root(p, root);
+    let exec_root = exec_root(p, root);
     let er = exec_root.clone();
     let read = move |f: &gd_bep::BepFile| -> Option<String> {
         let path = gd_bep::file_path(f, &er)?;

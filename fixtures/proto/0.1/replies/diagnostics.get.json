@@ -1,0 +1,27 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "gen": 42,
+    "items": [
+      {
+        "diags": [
+          {
+            "column": 7,
+            "label": "//app:server",
+            "line": 3,
+            "message": "cannot find symbol",
+            "path": "/src/mono/app/src/Main.java",
+            "severity": "error"
+          }
+        ],
+        "path": "/src/mono/app/src/Main.java"
+      }
+    ],
+    "next": "c:42:def",
+    "restarted": false,
+    "total": 1234,
+    "truncated": false
+  }
+}

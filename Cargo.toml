@@ -1,7 +1,16 @@
-# Cargo.toml — workspace manifest (docs/DESIGN.md §2.2, owned by WP0/the integrator)
+# Cargo.toml — workspace manifest (docs/DESIGN.md §2.2, docs/DESIGN-v3-daemon.md §10; owned by WP0/WP19, the integrator)
 [workspace]
 resolver = "3"
-members = ["crates/*", "plugin", "tools/gd-cli", "tools/xtask"]
+members = [
+    "crates/*",
+    "plugin",
+    "tools/gd-cli",
+    "tools/xtask",
+    # v3 (docs/DESIGN-v3-daemon.md §10.1): native only, excluded from the wasm clippy run in scripts/check.sh
+    "tools/gd-launcher",
+    "tools/fake-bazel",
+    "tools/daemon-e2e",
+]
 exclude = ["vendor", "tools/manifest-check", "_ref"]   # vendor has its own [workspace]
 
 [workspace.lints.clippy]                  # every crate linked into the wasm: `[lints] workspace = true`
@@ -46,6 +55,12 @@ gd-sync = { path = "crates/gd-sync" }
 gd-model-writers = { path = "crates/gd-model-writers" }
 gd-runtest = { path = "crates/gd-runtest" }
 gd-engine = { path = "crates/gd-engine" }
+# v3 (docs/DESIGN-v3-daemon.md §10)
+gd-proto = { path = "crates/gd-proto" }
+gd-store = { path = "crates/gd-store" }
+gd-hostio-std = { path = "crates/gd-hostio-std" }
+libc = "0.2"                # native crates only (gd-daemon, gd-launcher), cfg(unix); §10.4
+memchr = "2"                # gd-store name scan (already in Cargo.lock); §10.4
 
 [profile.release]
 opt-level = "s"
@@ -53,3 +68,11 @@ lto = true
 strip = true
 codegen-units = 1
 panic = "abort"
+
+# The daemon (`cargo build --profile daemon -p gd-daemon`, `cargo install --profile daemon`; §10.1, E-29): the release
+# profile stays size-optimised with `panic = "abort"` for the wasm plugin; the daemon is speed-optimised and unwinds,
+# so a panic in a request handler or job becomes an `Internal` error (catch_unwind), never an abort of every session.
+[profile.daemon]
+inherits = "release"
+opt-level = 3
+panic = "unwind"

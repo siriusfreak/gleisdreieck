@@ -190,6 +190,7 @@ impl Env {
             output_base: None,
             release: self.release.as_ref(),
             disallow_empty_glob: None,
+            remote: None,
         };
         let shared =
             Shared { docs: &self.docs, build_index: &self.bi, cache: &mut self.cache, builtins: empty_builtins() };
@@ -740,4 +741,203 @@ fn a_listing_missing_known_files_is_unknown() {
     env.fs.walk_cap = None;
     let w = env.world(DOC, &text, Budget::PROVIDER);
     assert_eq!(w.glob("/ws/lib", &spec(&["**/*.java"])), Some(vec![]));
+}
+
+// ------------------------------------------------------------------------------------------------ daemon mode (WP25)
+
+mod daemon_mode {
+    use super::*;
+    use crate::daemon::testkit::ready_client;
+    use gd_proto::testkit::ScriptedPeer;
+
+    fn daemon() -> ScriptedPeer {
+        let peer = ScriptedPeer::default();
+        peer.on_typed::<gd_proto::methods::PackageLookup>(|p| {
+            Ok(p.dirs
+                .iter()
+                .map(|d| match d.as_str() {
+                    "a/b" => gd_proto::DirStateWire::Package { build_file: "a/b/BUILD".into() },
+                    "a" => gd_proto::DirStateWire::Dir { has_packages_below: true },
+                    "gone" => gd_proto::DirStateWire::Missing,
+                    _ => gd_proto::DirStateWire::Unknown,
+                })
+                .collect())
+        });
+        peer.on_typed::<gd_proto::methods::LabelComplete>(|p| {
+            Ok(gd_proto::CompletionsWire {
+                items: vec![
+                    gd_proto::CompletionWire {
+                        text: format!("{}lib", p.prefix),
+                        kind: gd_proto::CompletionKindWire::Target,
+                        detail: Some("java_library".into()),
+                    },
+                    gd_proto::CompletionWire {
+                        text: format!("{}t_test", p.prefix),
+                        kind: gd_proto::CompletionKindWire::Target,
+                        detail: Some("java_test".into()),
+                    },
+                    gd_proto::CompletionWire {
+                        text: "//a/b/c".into(),
+                        kind: gd_proto::CompletionKindWire::Package,
+                        detail: None,
+                    },
+                ],
+                complete: true,
+            })
+        });
+        peer.on_typed::<gd_proto::methods::LabelResolve>(|p| {
+            Ok(p.labels
+                .iter()
+                .map(|l| {
+                    if l.contains("missing") {
+                        gd_proto::ResolutionWire::Missing
+                    } else if l.starts_with(':') {
+                        gd_proto::ResolutionWire::Target { kind: "java_library".into(), flags: 0 }
+                    } else {
+                        gd_proto::ResolutionWire::Unknown
+                    }
+                })
+                .collect())
+        });
+        peer
+    }
+
+    /// A huge repository: the BUILD-file glob of the warm-up is truncated at the host cap, so the BUILD index cannot
+    /// answer for BUILD files (markers and `.bazel` files are still known).
+    fn huge() -> Env {
+        let mut files: Vec<String> = (0..crate::buildindex::FIND_CAP).map(|i| format!("many/p{i}/BUILD")).collect();
+        files.push("MODULE.bazel".into());
+        let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+        Env::new(MemFs::new("/ws", &refs)).warm()
+    }
+
+    fn route(peer: ScriptedPeer) -> crate::daemon::Route {
+        crate::daemon::Route { client: ready_client(peer), root: "/ws".into(), ws_root: "/ws".into() }
+    }
+
+    fn world<'a>(env: &'a mut Env, path: &str, text: &'a str, route: &crate::daemon::Route) -> SdkWorld<'a> {
+        let facts = Facts { remote: Some(route.clone()), ..Facts::default() };
+        let shared =
+            Shared { docs: &env.docs, build_index: &env.bi, cache: &mut env.cache, builtins: empty_builtins() };
+        SdkWorld::new(path, text, facts, shared, &env.fs, Budget::NONE)
+    }
+
+    #[test]
+    fn directories_and_build_files_come_from_the_daemon_with_one_blocking_rpc() {
+        let peer = daemon();
+        let r = route(peer.clone());
+        // A huge repository (truncated BUILD glob); probes have no budget.
+        let mut env = huge();
+        let text = String::new();
+        {
+            let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+            assert_eq!(w.is_dir("/ws/a/b"), Some(true), "filled by the one blocking RPC");
+            assert_eq!(w.is_dir("/ws/gone"), None, "a second miss in the same call stays unknown");
+            let (spent, blocking) = w.remote().unwrap().spent();
+            assert_eq!(blocking, 1);
+            assert!(spent <= 8_000);
+        }
+        {
+            let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+            assert_eq!(w.is_dir("/ws/gone"), Some(false));
+            assert_eq!(w.is_file("/ws/a/b/BUILD"), Some(true), "the package's BUILD file (cache hit)");
+            assert_eq!(w.is_file("/ws/gone/x.txt"), Some(false), "nothing exists in a missing directory");
+        }
+        {
+            // Label resolution goes through the daemon's directory states and resolutions: `//a/b:x` is a target of
+            // a/b (the one RPC of this call asks whether `x` is a file of the package).
+            let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+            match w.resolve_label("//a/b:x", false) {
+                Resolved::Target { build_file, name } => {
+                    assert_eq!(build_file, "/ws/a/b/BUILD");
+                    assert_eq!(name, "x");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(env.fs.calls(), 0, "no host file-system calls in daemon mode for indexed questions");
+        let asked: Vec<String> = peer
+            .requests()
+            .into_iter()
+            .filter(|q| q.method == "package.lookup")
+            .map(|q| q.params["dirs"][0].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(asked, ["a/b", "gone"]);
+        assert_eq!(peer.methods().iter().filter(|m| *m == "label.resolve").count(), 1);
+    }
+
+    #[test]
+    fn completion_and_missing_labels() {
+        let peer = daemon();
+        let r = route(peer.clone());
+        let mut env = huge();
+        let text = String::new();
+        let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+        let hints = w.target_labels("//a:", 10);
+        assert_eq!(hints.len(), 2, "targets only");
+        assert_eq!(hints[0].label, "//a:lib");
+        assert!(!hints[0].is_test && hints[1].is_test);
+        drop(w);
+        // One blocking RPC per call: the first call learns that the daemon does not know `zzz` as a directory, the
+        // next one asks for the label itself.
+        let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+        assert_eq!(w.resolve_label("//zzz:missing", false), Resolved::Unknown);
+        drop(w);
+        let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+        let got = w.resolve_label("//zzz:missing", false);
+        assert!(matches!(got, Resolved::Unresolved(_)), "{got:?} {:?}", peer.requests());
+        assert_eq!(w.remote().unwrap().spent().1, 1);
+        drop(w);
+        for _ in 0..3 {
+            let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+            assert_eq!(
+                w.resolve_label("//yyy:other", false),
+                Resolved::Unknown,
+                "the daemon's unknown is never an error"
+            );
+        }
+    }
+
+    #[test]
+    fn a_silent_daemon_answers_unknown_within_8_ms() {
+        let peer = daemon();
+        let r = route(peer.clone());
+        peer.silence();
+        let mut env = Env::new(MemFs::new("/ws", &["MODULE.bazel"]));
+        let text = String::new();
+        let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+        assert_eq!(w.is_dir("/ws/a/b"), None);
+        assert_eq!(w.is_dir("/ws/a"), None);
+        assert!(w.target_labels("//a:", 10).is_empty());
+        assert_eq!(w.resolve_label("//a/b:x", false), Resolved::Unknown);
+        let (spent, blocking) = w.remote().unwrap().spent();
+        assert!(spent <= 8_000, "{spent}");
+        assert!(blocking <= 1);
+    }
+
+    #[test]
+    fn opening_a_build_file_prefetches_it() {
+        let peer = daemon();
+        let r = route(peer.clone());
+        let mut env = Env::new(MemFs::new("/ws", &["MODULE.bazel"]));
+        let text = String::new();
+        drop(world(&mut env, "/ws/app/BUILD.bazel", &text, &r));
+        drop(world(&mut env, "/ws/app/BUILD.bazel", &text, &r));
+        drop(world(&mut env, "/ws/app/Main.java", &text, &r));
+        let prefetches: Vec<_> = peer.requests().into_iter().filter(|q| q.method == "buildfile.prefetch").collect();
+        assert_eq!(prefetches.len(), 1, "once while pending/cached");
+        assert_eq!(prefetches[0].params["path"], "app/BUILD.bazel");
+    }
+
+    #[test]
+    fn facts_of_a_daemon_root_carry_the_route() {
+        let engine = gd_engine::Engine::default();
+        let peer = daemon();
+        let r = route(peer);
+        crate::daemon::register_route("/ws-facts", &r.client);
+        let f = Facts::of(&engine, Some("/ws-facts"));
+        assert!(f.remote.is_some() && f.index.is_none());
+        crate::daemon::unregister_route("/ws-facts");
+        assert!(Facts::of(&engine, Some("/ws-facts")).remote.is_none());
+    }
 }

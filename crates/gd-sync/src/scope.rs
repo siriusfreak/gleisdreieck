@@ -9,6 +9,9 @@
 use gd_core::paths;
 use gd_label::patterns::TargetPattern;
 
+mod batch;
+pub use batch::{LabelBatcher, batch_labels, label_repo_and_package};
+
 /// What a sync covers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SyncScope {

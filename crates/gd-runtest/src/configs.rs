@@ -115,42 +115,137 @@ pub fn adhoc() -> Vec<ConfigSpec> {
 /// sharing); ad-hoc configs first, then recent, then tests/binaries by label; ≤ prefs.max; all ids valid (§4.4.1).
 ///
 /// Only main-repository targets are listed; recent entries that are no longer in the index are skipped.
+/// Since v3 a wrapper of [`export_from`] over `index.targets` with `limit = prefs.max` (same result).
 pub fn export(index: &gd_index::TargetIndex, common: &gd_bazel_cli::Common, prefs: &Prefs) -> Vec<ConfigSpec> {
+    export_from(index.targets.iter(), common, prefs, prefs.max)
+}
+
+/// [`export`] over a stream of summaries with a bounded top-k (docs/DESIGN-v3-daemon.md §5.10, S-16): the result
+/// equals the first `3 + min(limit, prefs.max)` entries of [`export`] over the same targets in the same order, while
+/// holding only that many configurations (the daemon feeds `Snapshot::iter_runnable`; 300 k runnable targets at 1 M).
+///
+/// `targets` may yield owned summaries or references; non-runnable and external ones are ignored. The iteration
+/// order only matters for ties (the same label twice) and for which target answers a recent entry first, exactly as
+/// in [`export`].
+pub fn export_from<I>(targets: I, common: &gd_bazel_cli::Common, prefs: &Prefs, limit: usize) -> Vec<ConfigSpec>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<gd_index::TargetSummary>,
+{
+    export_from_tiered(targets, common, prefs, limit, &|_| 0)
+}
+
+/// [`export_from`] with a tier per target, ranked after the recent entries and before the test/binary split: lower
+/// tiers first (the daemon passes 0 for targets in the root's project scope and 1 otherwise, "scope first", §5.10).
+/// A constant tier gives [`export_from`].
+pub fn export_from_tiered<I>(
+    targets: I,
+    common: &gd_bazel_cli::Common,
+    prefs: &Prefs,
+    limit: usize,
+    tier: &dyn Fn(&gd_index::TargetSummary) -> u32,
+) -> Vec<ConfigSpec>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<gd_index::TargetSummary>,
+{
+    use std::borrow::Borrow;
+    use std::collections::{BTreeMap, HashMap};
+
     let mut out: Vec<ConfigSpec> = adhoc().into_iter().filter(is_valid).collect();
-    let max = prefs.max.min(MAX_ENTRIES.saturating_sub(out.len()));
-    let mut seen: std::collections::BTreeSet<String> = out.iter().map(|c| c.id.clone()).collect();
-    let runnable: Vec<&gd_index::TargetSummary> =
-        index.targets.iter().filter(|t| !t.external && t.is_runnable()).collect();
-    let mut ordered: Vec<&gd_index::TargetSummary> = Vec::new();
-    for r in &prefs.recent {
-        let found = if ids::kind_of(r).is_some() {
-            runnable.iter().find(|t| {
-                let kind = if t.is_test { ids::ConfigKind::Test } else { ids::ConfigKind::Run };
-                ids::config_id(kind, &t.label) == *r
-            })
+    let k = prefs.max.min(limit).min(MAX_ENTRIES.saturating_sub(out.len()));
+    if k == 0 {
+        return out;
+    }
+    // Recent entries by key → lowest position; the first target matching a key takes it (`find` in `export`).
+    let mut recent_ids: HashMap<&str, u64> = HashMap::new();
+    let mut recent_labels: HashMap<String, u64> = HashMap::new();
+    for (i, r) in prefs.recent.iter().enumerate() {
+        if ids::kind_of(r).is_some() {
+            recent_ids.entry(r.as_str()).or_insert(i as u64);
         } else {
-            let label = gd_index::display_label(r);
-            runnable.iter().find(|t| t.label == label)
-        };
-        if let Some(t) = found {
-            ordered.push(t);
+            recent_labels.entry(gd_index::display_label(r)).or_insert(i as u64);
         }
     }
-    let mut by_label = runnable.clone();
-    by_label.sort_by(|a, b| a.label.cmp(&b.label));
-    ordered.extend(by_label.iter().filter(|t| t.is_test));
-    ordered.extend(by_label.iter().filter(|t| !t.is_test));
-    let mut count = 0usize;
-    for t in ordered {
-        if count >= max {
-            break;
-        }
-        let Some(c) = for_target(t, common, prefs) else { continue };
-        if !is_valid(&c) || !seen.insert(c.id.clone()) {
+
+    let mut best: BTreeMap<RankKey, ConfigSpec> = BTreeMap::new();
+    let mut by_id: HashMap<String, RankKey> = HashMap::new();
+    let mut seq = 0u64;
+    for item in targets {
+        let t: &gd_index::TargetSummary = item.borrow();
+        if t.external || !t.is_runnable() {
             continue;
         }
-        out.push(c);
-        count += 1;
+        seq += 1;
+        let kind = if t.is_test { ids::ConfigKind::Test } else { ids::ConfigKind::Run };
+        let mut recent: Option<u64> = None;
+        if !recent_ids.is_empty() {
+            let id = ids::config_id(kind, &t.label);
+            if let Some(i) = recent_ids.remove(id.as_str()) {
+                recent = Some(i);
+            }
+        }
+        if let Some(i) = recent_labels.remove(t.label.as_str()) {
+            recent = Some(recent.map_or(i, |r| r.min(i)));
+        }
+        let (class, pos, tier) = match recent {
+            Some(i) => (0u8, i, 0u32),
+            None => (if t.is_test { 1 } else { 2 }, 0, tier(t)),
+        };
+        if best.len() >= k
+            && let Some((max, _)) = best.last_key_value()
+            && max.cmp_parts(class != 0, pos, tier, class, &t.label, seq) != std::cmp::Ordering::Greater
+        {
+            continue;
+        }
+        let Some(c) = for_target(t, common, prefs) else { continue };
+        if !is_valid(&c) {
+            continue;
+        }
+        let key = RankKey { not_recent: class != 0, pos, tier, class, label: t.label.clone(), seq };
+        if let Some(old) = by_id.get(&c.id) {
+            if *old < key {
+                continue;
+            }
+            best.remove(old);
+        }
+        by_id.insert(c.id.clone(), key.clone());
+        best.insert(key, c);
+        if best.len() > k
+            && let Some((_, evicted)) = best.pop_last()
+        {
+            by_id.remove(&evicted.id);
+        }
     }
+    out.extend(best.into_values());
     out
+}
+
+/// Sort key of a per-target entry: recent entries first (by recent position), then by tier, tests before binaries,
+/// label, and iteration order (the stable sort in v2.1 `export`). Field order = comparison order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct RankKey {
+    /// `false` for a recent entry (sorts first).
+    not_recent: bool,
+    /// Position in `prefs.recent` (recent entries), else 0.
+    pos: u64,
+    /// Caller's tier (non-recent entries), else 0.
+    tier: u32,
+    /// 0 recent, 1 test, 2 binary.
+    class: u8,
+    label: String,
+    seq: u64,
+}
+
+impl RankKey {
+    /// `self` compared with the key the parts would form, without allocating the label.
+    fn cmp_parts(&self, not_recent: bool, pos: u64, tier: u32, class: u8, label: &str, seq: u64) -> std::cmp::Ordering {
+        self.not_recent
+            .cmp(&not_recent)
+            .then(self.pos.cmp(&pos))
+            .then(self.tier.cmp(&tier))
+            .then(self.class.cmp(&class))
+            .then_with(|| self.label.as_str().cmp(label))
+            .then(self.seq.cmp(&seq))
+    }
 }

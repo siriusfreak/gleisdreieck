@@ -1,8 +1,8 @@
 //! The engine loop of `gd-cli`: calls `Engine::tick(root)` with real sleeps of `Tick::next_tick_ms` (the plugin's
 //! per-root timer, §3.4) until the root is idle, collecting every effect.
 
-use crate::hostio::StdHostIo;
 use gd_engine::{Effect, Engine, JobId, JobKind, Request, Settings, Tick};
+use gd_hostio_std::StdHostIo;
 use std::time::{Duration, Instant};
 
 /// Sleep when the engine asks for no timer but is still busy (should not happen; defensive).

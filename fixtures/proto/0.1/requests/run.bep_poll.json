@@ -1,0 +1,10 @@
+{
+  "d": 0,
+  "m": "run.bep_poll",
+  "p": {
+    "after": 8192,
+    "path": "/state/runs/bz-1a2b3c.json",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

@@ -2,14 +2,22 @@
 //! (docs/DESIGN.md §4.5; 13b).
 //!
 //! Gutter providers run under the 50 ms soft / 500 ms hard editor budget with no window: answers come from the
-//! in-memory index, the shared document parse (`DocCache`, 13a) and cached scans; nothing is spawned or read.
+//! index (through the `IndexQuery` seam), the shared document parse (`DocCache`, 13a) and cached scans; nothing is
+//! spawned or read. Daemon mode (docs/DESIGN-v3-daemon.md §6.4; WP26): the owners of a source file come from the
+//! owners cache (one `file.owners{executables}` fill answers both lists); a BUILD file's targets are resolved in one
+//! `label.resolve` batch (≤ 2 KiB request, the provider's one blocking RPC within 8 ms); misses fall back to the rule
+//! class guess, as for targets the fallback index does not know.
 //! A click runs the `gutter` command in the editor's window with the action's JSON argument:
 //! - BUILD files (§4.5.1): `{"root","label","kind","file","line"}` → a pick of target actions;
 //! - source files (§4.5.2): `{"root","labels","mode","filter","name"}` → a pick of targets when several, then the
 //!   launch (§4.4.3).
 
+use crate::daemon::backend::with_index;
+use crate::daemon::conn::{IpcBudget, meter};
+use crate::run::launch::remote;
 use crate::state::Gleisdreieck;
-use gd_index::Lang;
+use gd_index::{Lang, Resolution, TargetFlags, TargetSummary};
+use gd_proto::CallClass;
 use gd_runtest::argv::Mode;
 use gd_runtest::detect::{self, EntryKind};
 use gd_runtest::filter::{self, FilterArgs};
@@ -17,6 +25,7 @@ use openidea_plugin::language_features::GutterAction;
 use openidea_plugin::providers::Document;
 use openidea_plugin::{Error, Invocation, NotificationLevel, PickItem, host};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// The command every gutter action runs.
 pub const COMMAND: &str = "gutter";
@@ -41,6 +50,83 @@ pub fn is_build_file(path: &str) -> bool {
     matches!(gd_core::paths::file_name(path), "BUILD" | "BUILD.bazel")
 }
 
+/// (rule class, test, executable) per target name.
+type Kinds = BTreeMap<String, (String, bool, bool)>;
+
+/// Largest `label.resolve` request of a gutter call (editor requests are ≤ 2 KiB, §4.6).
+const MAX_RESOLVE_BYTES: usize = 1800;
+
+/// (rule class, test, executable) of the cached resolutions of `names` in package `pkg`; the labels not cached yet.
+fn cached_kinds(core: &mut crate::daemon::client::Core, pkg: &str, names: &[String]) -> (Kinds, Vec<String>) {
+    let mut found = BTreeMap::new();
+    let mut missing = Vec::new();
+    for n in names {
+        let label = format!(":{n}");
+        match core.caches.resolutions.get(&crate::daemon::cache::res_key(pkg, &label)) {
+            Some(Resolution::Target { kind, flags }) => {
+                let v = (kind.clone(), flags.has(TargetFlags::TEST), flags.has(TargetFlags::EXECUTABLE));
+                found.insert(n.clone(), v);
+            }
+            Some(_) => {}
+            None => missing.push(label),
+        }
+    }
+    (found, missing)
+}
+
+/// (rule class, test, executable) of the targets named `names` in package `pkg`, as far as the index knows them.
+/// Daemon mode: the resolution cache, filled by one `label.resolve` batch per call (the provider's one blocking RPC).
+fn target_kinds(p: &Gleisdreieck, root: &str, pkg: &str, names: &[String]) -> Kinds {
+    if let Some(c) = remote::client(p, root) {
+        let Ok(mut core) = c.0.try_borrow_mut() else { return BTreeMap::new() };
+        let mut budget = IpcBudget::editor();
+        core.collect(&mut IpcBudget::none(), None);
+        let (found, missing) = cached_kinds(&mut core, pkg, names);
+        let mut size = 0usize;
+        let batch: Vec<String> = missing
+            .into_iter()
+            .take_while(|l| {
+                size += l.len() + 3;
+                size <= MAX_RESOLVE_BYTES
+            })
+            .collect();
+        if batch.is_empty() {
+            return found;
+        }
+        let key = crate::daemon::cache::FillKey::Resolve { from_pkg: pkg.to_string(), labels: batch };
+        if !crate::daemon::cache::prefetch(&mut core, key.clone(), &mut budget) {
+            return found;
+        }
+        // Reads that return at once without data (EOF, a cancelled read, a full stash) spend no budget: stop after a
+        // few of them instead of spinning into the host deadline (§6.0: an overrun traps the instance).
+        let mut stalls = 0u32;
+        while core.pending_fill(&key) && !budget.exhausted() && core.connected() {
+            let left = budget.left_ms();
+            let before = budget.spent_us();
+            core.collect_with(&mut budget, None, left);
+            if budget.spent_us().saturating_sub(before) < 100 {
+                stalls += 1;
+                if stalls >= 3 {
+                    break;
+                }
+            } else {
+                stalls = 0;
+            }
+        }
+        return cached_kinds(&mut core, pkg, names).0;
+    }
+    with_index(p, root, CallClass::Editor, |q| {
+        let mut out = BTreeMap::new();
+        for n in names {
+            let label = if pkg.is_empty() { format!("//:{n}") } else { format!("//{pkg}:{n}") };
+            if let Some(Some(t)) = q.get(&label).ready() {
+                out.insert(n.clone(), (t.kind, t.is_test, t.is_executable));
+            }
+        }
+        out
+    })
+}
+
 /// §4.5.1: one action per rule target of a BUILD file.
 fn build_file_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction> {
     if !is_build_file(&doc.path) {
@@ -48,20 +134,28 @@ fn build_file_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction>
     }
     let Some(root) = super::root_for_path(p, &doc.path) else { return Vec::new() };
     let Some(dir) = gd_core::paths::parent(&doc.path) else { return Vec::new() };
-    let Some(pkg) = super::ws_rel(p, &root, dir) else { return Vec::new() };
-    let entry = p.docs.get(&doc.path, doc.version, &doc.text);
-    let targets = gd_starlark_syntax::query::build_targets(entry.parse(), entry.text());
-    let index = super::index(p, &root);
+    let Some(pkg) = remote::ws_rel(p, &root, dir) else { return Vec::new() };
+    let _m = meter::enter("gutter");
+    let rules = {
+        let entry = p.docs.get(&doc.path, doc.version, &doc.text);
+        gd_starlark_syntax::query::build_targets(entry.parse(), entry.text())
+    };
+    let names: Vec<String> = rules.iter().map(|b| b.name.clone()).collect();
+    let kinds = target_kinds(p, &root, &pkg, &names);
     let lines = u32::try_from(doc.text.lines().count()).unwrap_or(u32::MAX).max(1);
     let mut out = Vec::new();
-    for bt in targets {
+    for bt in rules {
         if bt.line >= lines {
             continue;
         }
         let label = format!("//{pkg}:{}", bt.name);
-        let t = index.and_then(|i| i.get(&label));
-        let kind = t.map_or_else(|| bt.kind.clone(), |t| t.kind.clone());
-        let (test, exec) = t.map_or_else(|| gd_index::guess_kind(&bt.kind), |t| (t.is_test, t.is_executable));
+        let (kind, test, exec) = match kinds.get(&bt.name) {
+            Some((k, t, e)) => (k.clone(), *t, *e),
+            None => {
+                let (t, e) = gd_index::guess_kind(&bt.kind);
+                (bt.kind.clone(), t, e)
+            }
+        };
         let (icon, verb) = if test {
             ("run", "Test")
         } else if exec {
@@ -81,6 +175,54 @@ fn build_file_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction>
     out
 }
 
+/// The owners of a workspace-relative file (direct, executables) as summaries: the fallback index's full summaries,
+/// daemon briefs otherwise (`None` = the file has no owner or the owners are not known yet).
+fn owners(p: &Gleisdreieck, root: &str, rel: &str) -> Option<(Vec<TargetSummary>, Vec<TargetSummary>)> {
+    let daemon = remote::is_daemon(p, root);
+    with_index(p, root, CallClass::Editor, |q| {
+        let direct = q.targets_for_file(rel).ready().unwrap_or_default();
+        let execs = q.executables_for_file(rel).ready().unwrap_or_default();
+        if direct.is_empty() && execs.is_empty() {
+            return None;
+        }
+        let mut full = |b: &gd_index::TargetBrief| {
+            if daemon {
+                return remote::summary_of_brief(b);
+            }
+            q.get(&b.label).ready().flatten().unwrap_or_else(|| remote::summary_of_brief(b))
+        };
+        let direct: Vec<TargetSummary> = direct.iter().map(&mut full).collect();
+        let execs: Vec<TargetSummary> = execs.iter().map(&mut full).collect();
+        Some((direct, execs))
+    })
+}
+
+/// The §4.5.2 candidates of one entry (`gd_runtest::detect::candidates` over the seam's owner lists): test entries →
+/// owning test targets (else the test targets among the executables); `Main` → owning binaries (else the
+/// executables' binaries); then `detect::filter_candidates`. Sorted by label, external targets excluded.
+fn candidates<'a>(
+    direct: &'a [TargetSummary],
+    execs: &'a [TargetSummary],
+    entry: &EntryKind,
+    rel: &str,
+) -> Vec<&'a TargetSummary> {
+    let want = |t: &&TargetSummary| {
+        !t.external
+            && if entry.is_test() {
+                t.is_test
+            } else {
+                t.is_executable || (detect::lang_for_path(rel) == Lang::Python && t.is_test)
+            }
+    };
+    let mut c: Vec<&TargetSummary> = direct.iter().filter(want).collect();
+    if c.is_empty() {
+        c = execs.iter().filter(want).collect();
+    }
+    c.sort_by(|a, b| a.label.cmp(&b.label));
+    c.dedup_by(|a, b| a.label == b.label);
+    detect::filter_candidates(c, entry, rel)
+}
+
 /// §4.5.2: one action per test/main entry line of a source file owned by a synced target.
 fn source_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction> {
     let lang = detect::lang_for_path(&doc.path);
@@ -88,14 +230,10 @@ fn source_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction> {
         return Vec::new();
     }
     let Some(root) = super::root_for_path(p, &doc.path) else { return Vec::new() };
-    let Some(rel) = super::ws_rel(p, &root, &doc.path) else { return Vec::new() };
-    let owned = super::index(p, &root)
-        .is_some_and(|i| !i.targets_for_file(&rel).is_empty() || !i.executables_for_file(&rel).is_empty());
-    if !owned {
-        return Vec::new();
-    }
+    let Some(rel) = remote::ws_rel(p, &root, &doc.path) else { return Vec::new() };
+    let _m = meter::enter("gutter");
+    let Some((direct, execs)) = owners(p, &root, &rel) else { return Vec::new() };
     let entries = p.test_xml.scans.scan(&doc.path, lang, &doc.text);
-    let Some(index) = super::index(p, &root) else { return Vec::new() };
     let lines = u32::try_from(doc.text.lines().count()).unwrap_or(u32::MAX).max(1);
     let mut out: Vec<GutterAction> = Vec::new();
     let mut memo: std::collections::HashMap<MemoKey<'_>, (Vec<String>, bool)> = std::collections::HashMap::new();
@@ -109,7 +247,7 @@ fn source_actions(p: &mut Gleisdreieck, doc: &Document) -> Vec<GutterAction> {
         let (labels, all_tests) = match memo.get(&key) {
             Some(v) => v.clone(),
             None => {
-                let cands = detect::candidates(index, &e.kind, &rel);
+                let cands = candidates(&direct, &execs, &e.kind, &rel);
                 let v = (cands.iter().map(|t| t.label.clone()).collect::<Vec<_>>(), cands.iter().all(|t| t.is_test));
                 memo.insert(key, v.clone());
                 v
@@ -219,13 +357,11 @@ pub fn command(p: &mut Gleisdreieck, ctx: &Invocation, arg: Option<&str>) -> Res
             [] => return Ok(None),
             [one] => one.clone(),
             many => {
-                let items: Vec<PickItem> = many
-                    .iter()
-                    .map(|l| {
-                        let kind = super::target(p, &root, l).map(|t| t.kind.clone()).unwrap_or_default();
-                        PickItem::new(l, l).description(&kind)
-                    })
-                    .collect();
+                let kinds: Vec<String> = with_index(p, &root, CallClass::Command, |q| {
+                    many.iter().map(|l| q.get(l).ready().flatten().map(|t| t.kind).unwrap_or_default()).collect()
+                });
+                let items: Vec<PickItem> =
+                    many.iter().zip(kinds).map(|(l, kind)| PickItem::new(l, l).description(&kind)).collect();
                 match host::pick(&format!("Bazel: {} {name} with target", mode.command()), &items)? {
                     Some(l) => l,
                     None => return Ok(None),

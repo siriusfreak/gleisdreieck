@@ -1,0 +1,9 @@
+{
+  "d": 800,
+  "m": "daemon.shutdown",
+  "p": {
+    "force": false,
+    "reason": "user"
+  },
+  "x": 0
+}

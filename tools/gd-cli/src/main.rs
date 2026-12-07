@@ -1,7 +1,7 @@
-//! `gd-cli` (WP12b): `StdHostIo` (std::process with reader threads feeding buffers for `poll`, std::fs, a JSON file
-//! for storage, a state dir holding the plugin data dir) + a loop calling `Engine::tick(root)` with real sleeps
-//! (docs/DESIGN.md §2.4.14). Drives real Bazel for the e2e tests (§6.5, `scripts/e2e.sh`) and the stage-2 recordings
-//! (§6.7).
+//! `gd-cli` (WP12b): `gd_hostio_std::StdHostIo` with `StdLimits::host()` (std::process with reader threads feeding
+//! buffers for `poll`, std::fs, a JSON file for storage, a state dir holding the plugin data dir) + a loop calling
+//! `Engine::tick(root)` with real sleeps (docs/DESIGN.md §2.4.14). Drives real Bazel for the e2e tests (§6.5,
+//! `scripts/e2e.sh`) and the stage-2 recordings (§6.7).
 //!
 //! Commands:
 //! - `sync <ws> [--build] [--info-source auto|outputBase|query] --out <dir>`: first open (quick + full sync); writes
@@ -19,7 +19,6 @@ compile_error!("native only");
 mod args;
 mod build;
 mod driver;
-mod hostio;
 mod normalise;
 mod record;
 #[cfg(test)]

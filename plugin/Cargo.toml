@@ -29,9 +29,11 @@ gd-sync = { workspace = true }
 gd-model-writers = { workspace = true }
 gd-runtest = { workspace = true }
 gd-engine = { workspace = true }
+gd-proto = { workspace = true }   # v3 daemon client (plugin/src/daemon/**, WP25)
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 toml = { workspace = true }
+gd-proto = { workspace = true, features = ["testkit"] }   # ScriptedPeer (WP25 tests)
 gd-engine = { workspace = true, features = ["fake"] }

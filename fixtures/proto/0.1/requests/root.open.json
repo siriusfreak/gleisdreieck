@@ -1,0 +1,52 @@
+{
+  "d": 800,
+  "m": "root.open",
+  "p": {
+    "grants": {
+      "bazel": true,
+      "bazelisk": true,
+      "project_write": true,
+      "run_output": true
+    },
+    "pv_override": "tools/ide/app.bazelproject",
+    "root": "/src/mono/app",
+    "settings": {
+      "allow_bazel_shutdown": "ask",
+      "analysis_on_open": "auto",
+      "auto_sync": "notify",
+      "bazel_program": "auto",
+      "build_on_sync": false,
+      "engine": "auto",
+      "extra_flags": [
+        "--config=ci"
+      ],
+      "file_notes": true,
+      "idle_exit_min": 30,
+      "index_external_repos": false,
+      "info_source": "auto",
+      "java_debug_port": 5005,
+      "large_repo_targets": 100000,
+      "max_run_configs": 300,
+      "project_view_file": ".bazelproject",
+      "query_server": "main",
+      "recent": [
+        "//app:server",
+        "bz-1a2b3c"
+      ],
+      "sync_flags": [
+        "--keep_going"
+      ],
+      "sync_on_open": "ifNeeded",
+      "target_shard_size": 1000,
+      "test_output": "errors",
+      "write_eclipse": true,
+      "write_pyright": true
+    },
+    "trusted": true,
+    "written": {
+      ".classpath": 1311768467463790320,
+      "pyrightconfig.json": 42
+    }
+  },
+  "x": 0
+}

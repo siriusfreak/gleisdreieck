@@ -1,0 +1,26 @@
+{
+  "ev": {
+    "files": [
+      {
+        "diags": [
+          {
+            "column": 7,
+            "label": "//app:server",
+            "line": 3,
+            "message": "cannot find symbol",
+            "path": "/src/mono/app/src/Main.java",
+            "severity": "error"
+          }
+        ],
+        "path": "/src/mono/app/src/Main.java"
+      }
+    ],
+    "part": 1,
+    "parts": 2,
+    "replace": true,
+    "set": "sync",
+    "t": "Diagnostics"
+  },
+  "root": "/src/mono/app",
+  "seq": 104
+}

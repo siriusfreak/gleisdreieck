@@ -1,0 +1,12 @@
+{
+  "ev": {
+    "actions": [],
+    "body": "ok",
+    "key": null,
+    "level": "info",
+    "t": "Notify",
+    "title": "Bazel"
+  },
+  "root": null,
+  "seq": 123
+}

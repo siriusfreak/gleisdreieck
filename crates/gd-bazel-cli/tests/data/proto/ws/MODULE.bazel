@@ -1,0 +1,2 @@
+# WP29 fixture workspace: every build.proto attribute type the query decoders see (offline, no bazel_dep).
+module(name = "wp29_proto", version = "0.0.0")

@@ -1,0 +1,13 @@
+{
+  "d": 500,
+  "m": "analysis.enable",
+  "p": {
+    "deps": "external",
+    "files": [
+      "app/src/Main.java"
+    ],
+    "labels": [],
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

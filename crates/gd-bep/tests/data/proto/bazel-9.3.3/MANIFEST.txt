@@ -1,0 +1,8 @@
+build-all.{json,bin}	exit=0	bazel build --keep_going //...
+build-error.{json,bin}	exit=1	bazel build --keep_going //broken:fails //broken:depends_on_failure
+test.{json,bin}	exit=3	bazel test //tests:pass_test //tests:fail_test --test_output=errors --nocache_test_results
+test-cached.{json,bin}	exit=3	bazel test //tests:pass_test //tests:fail_test --test_output=errors
+test-sharded.{json,bin}	exit=0	bazel test //tests:sharded_test --runs_per_test=2 --nocache_test_results
+test-flaky.{json,bin}	exit=0	bazel test //tests:flaky_test --nocache_test_results
+test-timeout.{json,bin}	exit=3	bazel test //tests:timeout_test --test_timeout=2 --nocache_test_results
+sync.{json,bin}	exit=0	bazel build --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --build_tag_filters=-no-ide --target_pattern_file=/tmp/gd-v3-wp29/record/targets.txt

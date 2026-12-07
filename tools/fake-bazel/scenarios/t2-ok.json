@@ -1,0 +1,48 @@
+{
+  "description": "T2 aspect shards over the generator's BEP: per target its event group, the named-set closure children first, the info files copied into the execution root before the set naming them; the BEP grows by one target every 50 ms (tailable); exit 0.",
+  "serves": [
+    "WP24b: daemon-native T2 (shards, BEP tail, info pool, per-shard commit); R100k full-scope sync (CI)",
+    "WP22b: P2 T2 shards"
+  ],
+  "pacing": {
+    "build_start_ms": 100,
+    "build_chunk_targets": 1,
+    "build_chunk_ms": 50
+  },
+  "selftest": [
+    {
+      "name": "shard",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "expect": {
+        "exit": 0,
+        "bep": [
+          "\"namedSet\"",
+          "\"aspect\":\"//.bazelbsp/config:aspect.bzl%intellij_aspect\"",
+          "\"name\":\"SUCCESS\"",
+          "\"lastMessage\":true"
+        ],
+        "stderr": [
+          "INFO: Analyzed 2 targets",
+          "INFO: Build completed successfully"
+        ]
+      }
+    }
+  ]
+}

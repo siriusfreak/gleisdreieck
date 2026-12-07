@@ -1,0 +1,27 @@
+id = "gdspike.ipc"
+name = "gleisdreieck v3 IPC spike"
+version = "0.1.0"
+description = "WP19 day-1 spike: host ipc connect/write/read semantics and a detaching launcher started with process.start (docs/reports/v3-spike.md)."
+authors = ["gleisdreieck contributors"]
+license = "Apache-2.0"
+categories = ["tools"]
+engines.openidea = "^1.21"
+wasm = "dist/plugin.wasm"
+activation = ["on-startup-finished"]
+
+[capabilities]
+required = ["events", "storage", "ipc:~/.cache/gleisdreieck/run/*", "process:gd-spike-launcher"]
+
+[capabilities.reasons]
+"ipc:~/.cache/gleisdreieck/run/*" = "Talks to the spike echo daemon over a Unix socket."
+"process:gd-spike-launcher" = "Starts the spike echo daemon."
+
+[[contributes.commands]]
+id = "ipc"
+title = "Spike: IPC probe"
+[[contributes.commands]]
+id = "launch"
+title = "Spike: start the launcher from a timer"
+[[contributes.commands]]
+id = "status"
+title = "Spike: results"

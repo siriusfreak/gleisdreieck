@@ -155,6 +155,8 @@ pub fn activate(p: &mut Gleisdreieck, ctx: &Context) -> Result<(), Error> {
         warn(&format!("console links: {e}"));
     }
     schedule_warm(p);
+    // v3 (WP19 router hook, §6.5): a rebuilt instance re-arms the ticks of daemon-mode roots.
+    crate::daemon::on_activate(p);
     Ok(())
 }
 
@@ -375,6 +377,8 @@ fn adopt(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
     if !p.warm.done {
         schedule_warm(p);
     }
+    // v3 (WP19 router hook, §7.2): mode selection starts here (no-op until WP25).
+    crate::daemon::on_adopt(p, root, ctx);
 }
 
 // ---------------------------------------------------------------- warm-up
@@ -472,12 +476,23 @@ pub fn on_tick_timer(p: &mut Gleisdreieck, h: &str, ctx: &Invocation) {
         want_tick(&root);
         return;
     }
-    let settings = settings_of(p, &root);
-    let mut io = SdkHostIo::new(&p.caps);
-    let tick = p.engine.tick(&mut io, &root, &settings);
+    // v3 (WP19 router hook, §6.5): the daemon client (bootstrap, reply collection, event drain) runs first; a root in
+    // `Mode::Daemon` has no local engine work.
+    let daemon_next = crate::daemon::on_tick(p, &root, ctx);
+    let tick = if crate::daemon::is_daemon(p, &root) {
+        gd_engine::Tick::default()
+    } else {
+        let settings = settings_of(p, &root);
+        let mut io = SdkHostIo::new(&p.caps);
+        p.engine.tick(&mut io, &root, &settings)
+    };
     effects::apply(p, &root, tick.effects, ctx);
     let live = crate::run::launch::poll_live(p, &root);
-    let next = match (tick.next_tick_ms, live) {
+    let engine_next = match (tick.next_tick_ms, daemon_next) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let next = match (engine_next, live) {
         (Some(ms), true) => Some(ms.min(LIVE_RUN_TICK_MS)),
         (Some(ms), false) => Some(ms),
         (None, true) => Some(LIVE_RUN_TICK_MS),
@@ -493,6 +508,10 @@ pub fn on_tick_timer(p: &mut Gleisdreieck, h: &str, ctx: &Invocation) {
 /// Queues an engine request for `root` from a call bound to its window, applies its effects and arms the root's
 /// tick (processes start there). A missing Bazel grant gives one notification with [Grant access].
 pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) -> Result<Option<JobId>, Error> {
+    // v3 (WP19 router hook): daemon-mode roots submit jobs over RPC (§4.9 `sync.start`, `build.start`, …).
+    if crate::daemon::is_daemon(p, root) {
+        return crate::daemon::submit(p, ctx, root, req);
+    }
     let settings = settings_of(p, root);
     let mut io = SdkHostIo::new(&p.caps);
     match p.engine.submit(&mut io, root, &settings, req) {
@@ -551,6 +570,11 @@ pub fn on_files_changed(p: &mut Gleisdreieck, fc: &FilesChanged, ctx: &Invocatio
     if !p.roots.get(&root).is_some_and(|u| u.adopted) || paths.is_empty() {
         return;
     }
+    // v3 (WP19 router hook, §6.5): daemon-mode roots forward changes as `files.changed` chunks.
+    if crate::daemon::is_daemon(p, &root) {
+        crate::daemon::on_files_changed(p, &root, &paths, ctx);
+        return;
+    }
     let settings = settings_of(p, &root);
     let mut io = SdkHostIo::new(&p.caps);
     let tick = p.engine.files_changed(&mut io, &root, &settings, &paths);
@@ -586,6 +610,8 @@ pub fn on_project_closed(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
         }
     }
     effects::clear_root(p, &root);
+    // v3 (WP19 router hook): `root.close` and the connection bookkeeping of a daemon-mode root.
+    crate::daemon::on_project_closed(p, &root);
     p.roots.remove(&root);
     p.warm.detected.remove(&root);
     p.warm.roots.retain(|r| r != &root);
@@ -612,6 +638,11 @@ pub fn on_settings_changed(p: &mut Gleisdreieck, data: &str, ctx: &Invocation) {
     };
     if let Some(ui) = p.roots.get_mut(&root) {
         ui.settings = fresh.clone();
+    }
+    // v3 (WP19 router hook, §7.2): settings changes re-probe the mode / send `root.update` in daemon mode.
+    crate::daemon::on_settings_changed(p, &root, &keys, ctx);
+    if crate::daemon::is_daemon(p, &root) {
+        return;
     }
     let affects_configs = keys.is_empty()
         || keys.iter().any(|k| {

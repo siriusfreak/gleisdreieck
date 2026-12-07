@@ -14,6 +14,8 @@ pub mod diagnostics;
 pub mod junit;
 pub mod lcov;
 pub mod progress;
+pub mod proto;
+pub mod tail;
 
 /// A `build_event_stream.File`: `uri` (`file://…` locally, `bytestream://…` remotely), the output-root relative
 /// `path_prefix` segments + `name`, or `inline` contents (decoded from proto `bytes`).

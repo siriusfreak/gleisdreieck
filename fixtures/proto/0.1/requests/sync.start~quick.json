@@ -1,0 +1,12 @@
+{
+  "d": 500,
+  "m": "sync.start",
+  "p": {
+    "interactive": false,
+    "mode": {
+      "t": "Quick"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

@@ -1,0 +1,65 @@
+{
+  "description": "Analysis-affecting options that differ between commands on the same server print Bazel's \"WARNING: Build option --define has changed, discarding analysis cache …\" (here: a T3 batch with sync_flags --define=x=1 after a user build without it, and back).",
+  "serves": [
+    "WP22b: stderr scan for \"discarding analysis cache\" → one Notify per root and session naming the flag (§5.3.5)",
+    "WP24b: configuration-affecting sync_flags downgrade analysisOnOpen=auto"
+  ],
+  "selftest": [
+    {
+      "name": "user build",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "//p0/sub:t0"
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr_absent": [
+          "discarding analysis cache"
+        ]
+      }
+    },
+    {
+      "name": "T3 with --define",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}",
+        "--define=x=1"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "expect": {
+        "exit": 0,
+        "stderr": [
+          "WARNING: Build option --define has changed, discarding analysis cache"
+        ]
+      }
+    },
+    {
+      "name": "user build again",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "//p0/sub:t0"
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": [
+          "Build option --define has changed"
+        ]
+      }
+    }
+  ]
+}

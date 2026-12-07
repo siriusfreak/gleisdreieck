@@ -1,0 +1,25 @@
+{
+  "d": 800,
+  "m": "hello",
+  "p": {
+    "client": {
+      "api": "1.21",
+      "build_id": "b-1234",
+      "instance": "i-9f8e",
+      "kind": "plugin",
+      "version": "0.3.0"
+    },
+    "idle_exit_min": 30,
+    "proto": {
+      "major": 0,
+      "minor": 1
+    },
+    "push": false,
+    "resume": {
+      "after": 118,
+      "session": 3,
+      "token": "00112233445566778899aabbccddeeff"
+    }
+  },
+  "x": 0
+}

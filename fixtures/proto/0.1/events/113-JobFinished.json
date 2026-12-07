@@ -1,0 +1,14 @@
+{
+  "ev": {
+    "job": 10,
+    "kind": "sync",
+    "ok": false,
+    "outcome": {
+      "errors": 3,
+      "t": "Partial"
+    },
+    "t": "JobFinished"
+  },
+  "root": null,
+  "seq": 113
+}

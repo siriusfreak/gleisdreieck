@@ -1,0 +1,15 @@
+{
+  "d": 5,
+  "m": "label.complete",
+  "p": {
+    "from_pkg": "app",
+    "kinds": {
+      "kind": "java_binary",
+      "t": "Kind"
+    },
+    "limit": 50,
+    "mode": "labels",
+    "prefix": "//app:se"
+  },
+  "x": 0
+}

@@ -1,0 +1,14 @@
+{
+  "d": 120,
+  "m": "label.complete_ui",
+  "p": {
+    "from_pkg": "",
+    "kinds": {
+      "t": "Test"
+    },
+    "limit": 10,
+    "mode": "directories",
+    "prefix": "a"
+  },
+  "x": 0
+}

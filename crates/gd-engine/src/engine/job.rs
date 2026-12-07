@@ -10,7 +10,7 @@
 //! (`engine.rs`) for your `Request` variants; use [`JobCx`] for every side effect.
 
 use crate::persist::{self, Meta};
-use crate::{Effect, Exit, HostIo, IoError, JobId, JobKind, Level, ProjectState, Settings, UiAction};
+use crate::{Effect, Exit, HostIo, IoError, JobId, JobKind, Level, Limits, ProjectState, Settings, UiAction};
 use gd_bazel_cli::{BazelStatus, Cmd};
 use std::collections::BTreeSet;
 
@@ -176,6 +176,9 @@ pub(crate) struct ProjectUi {
     pub once: BTreeSet<String>,
     /// Next BEP slot (`bep-<h>-<slot>.json`, round-robin).
     pub bep_slot: u8,
+    /// Set by [`JobCx::drop_queued_syncs`]: when the active job ends, queued quick and full syncs of the root are
+    /// dropped.
+    pub drop_queued_syncs: bool,
 }
 
 /// Everything a job may touch while it runs.
@@ -197,6 +200,10 @@ pub(crate) struct JobCx<'a> {
     pub job: JobId,
     /// Parsers of the dependency crates.
     pub hooks: Hooks,
+    /// Host constants and in-IDE guards of the engine.
+    pub limits: Limits,
+    /// Set by [`JobCx::stop_run`] during `on_output`: the runner kills the running process.
+    pub(super) stop: Option<String>,
     pub(super) ui: &'a mut ProjectUi,
     pub(super) data_dir: &'a mut Option<String>,
     pub(super) out: &'a mut Vec<Effect>,
@@ -247,6 +254,18 @@ impl JobCx<'_> {
     pub fn data_path(&mut self, name: &str) -> Result<String, IoError> {
         let dir = data_dir(self.io, self.data_dir)?;
         Ok(persist::data_path(&dir, name))
+    }
+
+    /// From `on_output`: stop the running process now (`why` is logged). The runner kills and releases it without
+    /// reading more output, then calls [`Job::on_exit`] with `Exit::Killed` (an in-IDE guard tripped, §7.1).
+    pub fn stop_run(&mut self, why: &str) {
+        self.stop = Some(why.to_string());
+    }
+
+    /// When this job ends, drop the root's queued quick and full syncs (they would hit the same in-IDE guard; the
+    /// user re-syncs after narrowing the project view). Each dropped job is reported `JobFinished { ok: false }`.
+    pub fn drop_queued_syncs(&mut self) {
+        self.ui.drop_queued_syncs = true;
     }
 
     /// Next round-robin BEP file name of this root (`bep-<h>-<slot>.json`).

@@ -1,0 +1,8 @@
+{
+  "d": 500,
+  "m": "model.apply_ide_settings",
+  "p": {
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

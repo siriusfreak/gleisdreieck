@@ -1,0 +1,74 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "diags": [
+      {
+        "diags": [
+          {
+            "column": 7,
+            "label": "//app:server",
+            "line": 3,
+            "message": "cannot find symbol",
+            "path": "/src/mono/app/src/Main.java",
+            "severity": "error"
+          }
+        ],
+        "path": "/src/mono/app/src/Main.java"
+      }
+    ],
+    "finished": true,
+    "next": 16384,
+    "results": [
+      {
+        "attempt": 1,
+        "label": "//app:server_test",
+        "run": 1,
+        "shard": 0,
+        "status": "FAILED",
+        "xml": [
+          {
+            "cases": [
+              {
+                "class_name": "com.example.MainTest",
+                "failure": null,
+                "file": null,
+                "line": null,
+                "name": "testOk",
+                "skipped": null,
+                "stdout": null,
+                "time_s": 0.25
+              },
+              {
+                "class_name": "com.example.MainTest",
+                "failure": {
+                  "details": "at MainTest.java:9",
+                  "is_error": false,
+                  "kind": "java.lang.AssertionError",
+                  "message": "expected 1"
+                },
+                "file": "app/MainTest.java",
+                "line": 9,
+                "name": "testBad",
+                "skipped": null,
+                "stdout": "log line",
+                "time_s": 0.5
+              }
+            ],
+            "name": "com.example.MainTest",
+            "suites": [
+              {
+                "cases": [],
+                "name": "nested",
+                "suites": [],
+                "time_s": null
+              }
+            ],
+            "time_s": 0.75
+          }
+        ]
+      }
+    ]
+  }
+}

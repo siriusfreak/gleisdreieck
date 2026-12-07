@@ -8,6 +8,9 @@
 //! [`psi`] is a small `PsiBuilder` port shared with `gd-projectview`.
 
 pub mod flags;
+pub mod options;
 pub mod psi;
 pub mod rc;
 pub mod version;
+
+pub use options::Options;

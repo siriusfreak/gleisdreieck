@@ -1,0 +1,10 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "closure_estimate": 18000,
+    "targets_estimate": 1200,
+    "view_text": "directories:\n  app\n\nderive_targets_from_directories: true\n"
+  }
+}

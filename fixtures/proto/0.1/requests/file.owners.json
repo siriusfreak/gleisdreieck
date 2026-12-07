@@ -1,0 +1,12 @@
+{
+  "d": 5,
+  "m": "file.owners",
+  "p": {
+    "executables": true,
+    "paths": [
+      "app/src/Main.java",
+      "lib/util.py"
+    ]
+  },
+  "x": 0
+}

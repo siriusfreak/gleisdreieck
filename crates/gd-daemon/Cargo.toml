@@ -1,0 +1,47 @@
+[package]
+name = "gd-daemon"
+description = "gleisdreieck: the per-workspace daemon `gleisdreieckd` (index, Bazel lanes, sync, RPC server)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Native only (docs/DESIGN-v3-daemon.md §5, §10.1). Inherits the workspace clippy panic lints; `unsafe` only in
+# `src/sys/` (lib.rs: `#![deny(unsafe_code)]` + a module-level allow). Build with `--profile daemon` (panic = unwind).
+# Skeleton and [dependencies] by WP19; module ownership per §5.1 (WP22, WP22b, WP23, WP24b).
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "gleisdreieckd"
+path = "src/main.rs"
+
+[dependencies]
+gd-proto = { workspace = true }
+gd-store = { workspace = true }
+gd-hostio-std = { workspace = true }
+gd-engine = { workspace = true }
+gd-core = { workspace = true }
+gd-label = { workspace = true }
+gd-index = { workspace = true }
+gd-bazel-cli = { workspace = true }
+gd-bazelrc = { workspace = true }
+gd-bep = { workspace = true }
+gd-sync = { workspace = true }
+gd-projectview = { workspace = true }
+gd-runtest = { workspace = true }
+gd-model-writers = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+gd-proto = { workspace = true, features = ["testkit"] }
+gd-store = { workspace = true, features = ["failpoints"] }
+gd-engine = { workspace = true, features = ["fake"] }

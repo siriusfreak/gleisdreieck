@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""WP19 spike launcher (emulates `gleisdreieck-daemon ensure`, docs/DESIGN-v3-daemon.md §3.3, without the lock):
+connect → if a server answers print {"ok":true,"started":false}; else fork, the child does setsid() (no
+process_group), stdin/stdout → /dev/null, stderr → log, closes every fd ≥ 3 and execs spike_server.py; the launcher
+waits (poll-connect every 20 ms within the deadline) and prints one JSON line. GD_SPIKE_SERVER = path of spike_server.py.
+"""
+import json, os, socket, sys, time
+
+def arg(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+def connects(path):
+    try:
+        c = socket.socket(socket.AF_UNIX)
+        c.connect(path)
+        c.close()
+        return True
+    except OSError:
+        return False
+
+t0 = time.monotonic()
+sock = os.path.expanduser(arg("--sock", "~/.cache/gleisdreieck/run/spike-daemon.sock"))
+deadline = t0 + int(arg("--deadline-ms", "3000")) / 1000.0
+server = os.environ.get("GD_SPIKE_SERVER") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "spike_server.py")
+info = {"launcher_pid": os.getpid(), "launcher_pgid": os.getpgid(0), "launcher_sid": os.getsid(0)}
+if connects(sock):
+    print(json.dumps({"ok": True, "started": False, **info}), flush=True)
+    sys.exit(0)
+maxfd = os.sysconf("SC_OPEN_MAX")
+log = os.path.expanduser("~/.cache/gleisdreieck/spike-daemon.log")
+pid = os.fork()
+if pid == 0:
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        os.dup2(null, 0)
+        os.dup2(null, 1)
+        logfd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.dup2(logfd, 2)
+        os.closerange(3, maxfd)
+        os.chdir("/")
+        os.execv(sys.executable, [sys.executable, "-I", server, "--sock", sock])
+    finally:
+        os._exit(70)
+while time.monotonic() < deadline:
+    if connects(sock):
+        print(json.dumps({"ok": True, "started": True, "pid": pid, "ms": round((time.monotonic() - t0) * 1000, 1), **info}), flush=True)
+        sys.exit(0)
+    time.sleep(0.02)
+print(json.dumps({"ok": False, "code": "starting", "retry_ms": 250, "pid": pid, **info}), flush=True)
+sys.exit(3)

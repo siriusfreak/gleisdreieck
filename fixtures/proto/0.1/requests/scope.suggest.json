@@ -1,0 +1,14 @@
+{
+  "d": 800,
+  "m": "scope.suggest",
+  "p": {
+    "from": {
+      "files": [
+        "app/src/Main.java"
+      ],
+      "t": "OpenFiles"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

@@ -1,0 +1,11 @@
+{
+  "d": 800,
+  "m": "scope.suggest",
+  "p": {
+    "from": {
+      "t": "WorkingSet"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

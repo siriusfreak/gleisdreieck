@@ -1,0 +1,12 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "exit": 0,
+    "lines": [
+      "java_library rule //lib:util"
+    ],
+    "truncated": false
+  }
+}

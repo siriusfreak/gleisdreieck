@@ -85,6 +85,64 @@
       "title": "Mark unsynced files",
       "description": "Project-tree note \"not in Bazel sync\" on unsynced source files.",
       "default": true
+    },
+    "engine": {
+      "type": "string",
+      "title": "Engine",
+      "description": "auto: use gleisdreieck-daemon when it is reachable, else the in-IDE engine; daemon: daemon only (editing only while it is unavailable); inIde: never use the daemon.",
+      "enum": ["auto", "daemon", "inIde"],
+      "default": "auto"
+    },
+    "daemonIdleExitMinutes": {
+      "type": "integer",
+      "title": "Daemon idle exit (minutes)",
+      "description": "gleisdreieck-daemon exits after this long without IDE windows and jobs.",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 30
+    },
+    "largeRepoTargets": {
+      "type": "integer",
+      "title": "Large repository threshold (targets)",
+      "description": "Above this estimated analysis closure an aspect sync needs an explicit project-view scope, and the targets view shows the project scope only by default.",
+      "minimum": 1000,
+      "default": 100000
+    },
+    "targetShardSize": {
+      "type": "integer",
+      "title": "Initial sync shard size (targets)",
+      "description": "Targets per aspect-sync shard in daemon mode (adapted towards 5 s per shard).",
+      "minimum": 100,
+      "maximum": 10000,
+      "default": 1000
+    },
+    "analysisOnOpen": {
+      "type": "string",
+      "title": "Analyse files opened outside the project view",
+      "description": "off: never; ask: offer it; auto: analyse automatically (acts as ask while your sync flags change Bazel's configuration).",
+      "enum": ["off", "ask", "auto"],
+      "default": "ask"
+    },
+    "allowBazelShutdown": {
+      "type": "string",
+      "title": "Allow restarting your Bazel server",
+      "description": "Whether gleisdreieck-daemon may shut down your Bazel server when its heap is nearly full (the separate query server is always restarted freely).",
+      "enum": ["never", "ask", "always"],
+      "default": "ask"
+    },
+    "indexExternalRepos": {
+      "type": "string",
+      "title": "Index external repositories",
+      "description": "onDemand: index an external repository when it is first needed; never: main repository only.",
+      "enum": ["onDemand", "never"],
+      "default": "onDemand"
+    },
+    "queryServer": {
+      "type": "string",
+      "title": "Query server for indexing",
+      "description": "main: index with your Bazel server (each later command pays a small extra cost); separate: a second Bazel server with its own output base (more memory and disk, no cost for your builds). auto = main.",
+      "enum": ["auto", "main", "separate"],
+      "default": "auto"
     }
   }
 }

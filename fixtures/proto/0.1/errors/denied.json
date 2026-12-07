@@ -1,0 +1,10 @@
+{
+  "ag": 7,
+  "e": 118,
+  "err": {
+    "code": "denied",
+    "msg": "sample denied",
+    "retry_ms": null
+  },
+  "g": 42
+}

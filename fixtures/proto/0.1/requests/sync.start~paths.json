@@ -1,0 +1,15 @@
+{
+  "d": 500,
+  "m": "sync.start",
+  "p": {
+    "interactive": true,
+    "mode": {
+      "paths": [
+        "app/src"
+      ],
+      "t": "Paths"
+    },
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

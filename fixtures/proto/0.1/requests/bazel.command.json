@@ -1,0 +1,15 @@
+{
+  "d": 500,
+  "m": "bazel.command",
+  "p": {
+    "args": [
+      "build",
+      "//app/..."
+    ],
+    "channel": "bazel_build",
+    "diagnostics": true,
+    "root": "/src/mono/app",
+    "title": "bazel build //app/..."
+  },
+  "x": 0
+}

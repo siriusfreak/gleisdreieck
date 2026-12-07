@@ -1,0 +1,11 @@
+{
+  "ev": {
+    "job": 9,
+    "kind": "build",
+    "owner_session": 3,
+    "t": "JobStarted",
+    "title": "Build //app:server"
+  },
+  "root": null,
+  "seq": 109
+}

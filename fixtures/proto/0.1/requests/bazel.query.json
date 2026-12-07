@@ -1,0 +1,12 @@
+{
+  "d": 900,
+  "m": "bazel.query",
+  "p": {
+    "expression": "rdeps(//..., //lib:util, 1)",
+    "limit": 10000,
+    "output": "label_kind",
+    "root": "/src/mono/app",
+    "timeout_ms": 2800
+  },
+  "x": 0
+}

@@ -1,0 +1,15 @@
+# gleisdreieck-daemon as a systemd user unit (docs/daemon-install.md; written by install.sh --service).
+# Remote dev boxes: `loginctl enable-linger $USER` keeps it running after logout.
+[Unit]
+Description=gleisdreieck-daemon (@SLUG@)
+Documentation=https://github.com/@REPO@/blob/main/docs/daemon-install.md
+
+[Service]
+Type=simple
+ExecStart=@EXEC@
+Environment=@PATHENV@
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -85,6 +85,14 @@ pub trait HostIo {
     fn poll(&mut self, id: ProcId) -> Result<Chunk, IoError>;
     /// SIGKILL to the child's process group (the Bazel server survives and finishes the command, U-6).
     fn kill(&mut self, id: ProcId) -> Result<(), IoError>;
+    /// Asks the process to stop gracefully (user cancel). The default is [`HostIo::kill`] (the plugin host has no
+    /// signals). A native implementation sends SIGINT to the process group so the Bazel client tells the server to
+    /// cancel the command (docs/DESIGN-v3-daemon.md §5.3.4, §5.9). The engine releases the handle right after this
+    /// call without waiting for the exit: an implementation whose interrupt does not end the process at once must
+    /// finish the job itself (escalate to SIGKILL after a grace period, reap the child).
+    fn interrupt(&mut self, id: ProcId) -> Result<(), IoError> {
+        self.kill(id)
+    }
     /// Drop the handle (frees one of 8 slots).
     fn release(&mut self, id: ProcId);
     /// Reads a project file (strict UTF-8, ≤ 16 MiB; unsaved editor text wins).

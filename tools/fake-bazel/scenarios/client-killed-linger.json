@@ -1,0 +1,76 @@
+{
+  "description": "U-6 emulation: after the client of a running build is SIGKILLed (process group), the server keeps the lock for 1.5 s while it cancels the command; the next client waits (\"Waiting for it to complete on the server\"); the server pid is unchanged.",
+  "serves": [
+    "WP22b: P0 waiting behind a lock held by a dying command (BUSY_LOCK_MARKERS)",
+    "WP24b: daemon kill -9 mid-T2 → restart; orphaned Bazel clients"
+  ],
+  "server": {
+    "linger_after_kill_ms": 1500
+  },
+  "rules": [
+    {
+      "name": "long",
+      "when": {
+        "command": [
+          "build"
+        ]
+      },
+      "then": {
+        "hold_ms": 60000
+      }
+    }
+  ],
+  "selftest": [
+    {
+      "name": "server pid",
+      "argv": [
+        "info",
+        "server_pid"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "name": "killed build",
+      "argv": [
+        "build",
+        "--tool_tag=gleisdreieck:0.1.0",
+        "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
+        "--output_groups=intellij-info",
+        "--keep_going",
+        "--norun_validations",
+        "--skip_incompatible_explicit_targets",
+        "--build_tag_filters=-no-ide",
+        "--curses=no",
+        "--color=no",
+        "--noprogress_in_terminal_title",
+        "--remote_download_regex=.*\\.intellij-info\\.txt$",
+        "--build_event_json_file=${BEP}",
+        "--build_event_json_file_upload_mode=wait_for_upload_complete",
+        "--target_pattern_file=${TARGETS}"
+      ],
+      "targets": "//p1/sub:t1\n//p2/sub:t0\n",
+      "kill_group_after_ms": 700,
+      "expect": {
+        "exit": "killed"
+      }
+    },
+    {
+      "name": "next waits",
+      "argv": [
+        "info",
+        "server_pid"
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": [
+          "Waiting for it to complete on the server"
+        ],
+        "min_ms": 900,
+        "max_ms": 5000,
+        "stdout_same_as": "server pid"
+      }
+    }
+  ]
+}
