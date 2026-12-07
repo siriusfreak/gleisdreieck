@@ -275,3 +275,36 @@ fn garbage_never_panics() {
         let _ = d.take_id(rng.below(4) as u64);
     }
 }
+
+/// `FrameDecoder::default()` accepts frames up to [`MAX_FRAME`] (a decoder limit of 0 would reject every payload).
+#[test]
+fn default_decoder_accepts_max_frames() {
+    let payload = vec![b'x'; MAX_PAYLOAD];
+    let mut d = FrameDecoder::default();
+    d.push(&bytes_of(&[frame(FrameKind::Response, 0, 7, &payload)]));
+    let f = d.next_frame().unwrap().unwrap();
+    assert_eq!((f.header.id, f.payload.len()), (7, MAX_PAYLOAD));
+    let mut big = Vec::new();
+    big.extend_from_slice(
+        &Header { kind: FrameKind::Response, flags: 0, len: MAX_PAYLOAD as u32 + 1, id: 8 }.to_bytes(),
+    );
+    d.push(&big);
+    assert!(d.next_frame().is_err());
+}
+
+/// `WireLimits` defaults (also for a `hello` reply that omits them) are the §4.6 values, never 0; the client credit
+/// is clamped to `[ACK_EVERY, MAX_UNACKED]` with 0 meaning the default.
+#[test]
+fn wire_limits_default_and_credit_clamp() {
+    use crate::types::WireLimits;
+    let d = WireLimits::default();
+    assert_eq!(d, WireLimits::PROTOCOL);
+    assert_eq!((d.max_frame, d.max_inflight, d.max_files_changed, d.max_unacked), (1 << 20, 16, 2000, 4096));
+    let omitted: WireLimits = serde_json::from_str(r#"{"max_frame": 1048576}"#).unwrap();
+    assert_eq!(omitted.max_unacked, MAX_UNACKED);
+    let credit = |n| WireLimits { max_unacked: n, ..WireLimits::PROTOCOL }.effective_max_unacked();
+    assert_eq!(credit(0), MAX_UNACKED);
+    assert_eq!(credit(1), ACK_EVERY);
+    assert_eq!(credit(3000), 3000);
+    assert_eq!(credit(1 << 20), MAX_UNACKED);
+}

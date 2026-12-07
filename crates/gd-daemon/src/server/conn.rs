@@ -4,30 +4,100 @@
 //! writer thread that writes whole frames, `Ack`s first, then editor-class replies, then everything else. A client
 //! that does not read for `stall_timeout` (30 s) while the daemon has bytes for it is disconnected; so is one that
 //! exceeds its rx (4 MiB) or tx (8 MiB) bound, or that sends a malformed frame.
+//!
+//! Editor fast path (§4.5, §1.4 "editor-class request p99 ≤ 3 ms", §17.3): every thread hand-off on the request path
+//! costs a wake-up, and while Bazel saturates the cores each one took up to 10–15 ms (R100k/R1M T2: the handlers
+//! themselves stayed ≤ 1.3 ms). So an editor-class request of an attached session is run by the reader itself (no
+//! dispatcher, no pool; its handlers are bounded by the deadline, at most [`FAST_PATH_MAX_DEADLINE_MS`]) unless an
+//! earlier session-changing built-in of the connection (`hello`, `root.*`, `daemon.shutdown`) is still with the
+//! dispatcher. The reader runs at the highest QoS. An editor-class reply is written by the answering thread at once
+//! (non-blocking `send`, together with a pending `Ack`) unless a frame is being written, a partial frame waits or an
+//! earlier editor reply is queued — queued low-priority frames (events, other replies) are overtaken, as the writer
+//! would; whatever the socket does not take goes to the writer thread. The `Ack` of a fast-path request is not handed
+//! to the writer thread: it goes out with the reply (a woken writer writing it alone made the reply wait for the
+//! writer — gate round 2, R1M T2: `write` stages of 1–3 ms). The writer threads run at the readers' QoS too: an editor
+//! reply the socket did not take, and the queue lock the fast path needs, wait for them.
 
 use super::Shared;
-use super::dispatch::Msg;
+use super::dispatch::{Msg, ordered_builtin};
+use super::latency::Stamp;
+use super::pool::{RxHold, Work, execute, reply_error};
+use super::session::SessionShared;
 use gd_proto::frame::{self, Frame, FrameDecoder, FrameKind};
+use gd_proto::methods::MethodInfo;
+use gd_proto::{CallClass, ErrorCode, RpcError};
+use gd_store::CancelToken;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Ack at least every this many bytes of a partial frame (§4.6).
-pub const ACK_EVERY: u64 = 2048;
+pub const ACK_EVERY: u64 = gd_proto::frame::ACK_EVERY as u64;
 /// Read buffer.
 const READ_CHUNK: usize = 64 * 1024;
 /// The reader re-checks `closed` this often while the peer is silent.
 const READ_WAKE: Duration = Duration::from_secs(1);
+/// The editor fast path takes requests whose server deadline is at most this (the class's own is 5 ms): the reader
+/// stops reading while it runs one, so a request that may run longer goes to the pool.
+pub const FAST_PATH_MAX_DEADLINE_MS: u32 = 20;
+
+/// A queued frame and, for replies, the request's path stamps (recorded once it is written).
+type Queued = (Vec<u8>, Option<Stamp>);
+
+/// The rest of a frame the fast path could write only in part: written next, before anything else.
+struct Partial {
+    bytes: Vec<u8>,
+    /// Bytes of it charged to the tx bound (an `Ack` written along is not).
+    counted: usize,
+    stamp: Option<Stamp>,
+}
 
 #[derive(Default)]
 struct TxQueue {
     ack: Option<u64>,
-    hi: VecDeque<Vec<u8>>,
-    lo: VecDeque<Vec<u8>>,
+    hi: VecDeque<Queued>,
+    lo: VecDeque<Queued>,
+    partial: Option<Partial>,
+    /// A thread is writing to the socket (the writer, or a fast-path sender).
+    writing: bool,
+}
+
+impl TxQueue {
+    /// Whether the thread that answered a request may write its reply itself now (taking the pending `Ack` along):
+    /// only editor-class replies, and only when no frame is being written, no partial frame waits and no earlier
+    /// editor reply is queued (replies of the class stay in order). Queued `lo` frames are overtaken — the writer
+    /// would write the editor reply first, too.
+    fn may_write_inline(&self, editor: bool) -> bool {
+        editor && !self.writing && self.partial.is_none() && self.hi.is_empty()
+    }
+
+    /// The writer's next frame: a partial frame's rest, then an `Ack`, then editor replies, then the rest (`counted`:
+    /// bytes charged to the tx bound; `true` = an `Ack`).
+    fn next_for_writer(&mut self) -> Option<(Vec<u8>, usize, Option<Stamp>, bool)> {
+        if let Some(p) = self.partial.take() {
+            return Some((p.bytes, p.counted, p.stamp, false));
+        }
+        if let Some(a) = self.ack.take() {
+            let mut b = Vec::with_capacity(gd_proto::HEADER_LEN);
+            frame::encode_ack(a, &mut b);
+            return Some((b, 0, None, true));
+        }
+        let (b, s) = self.hi.pop_front().or_else(|| self.lo.pop_front())?;
+        let n = b.len();
+        Some((b, n, s, false))
+    }
+}
+
+/// How the reader routes a request frame.
+enum Route {
+    /// Run on the reader (editor fast path).
+    Fast(&'static MethodInfo, Arc<SessionShared>, u32, u32),
+    /// To the dispatcher; `true` = a session-changing built-in later frames must not overtake.
+    Dispatch(bool),
 }
 
 /// A live connection.
@@ -45,6 +115,10 @@ pub struct Conn {
     written: AtomicU64,
     shared: Arc<Shared>,
     reason: Mutex<Option<String>>,
+    /// The attached session (set by the dispatcher on `hello`), for the editor fast path.
+    session: Mutex<Option<Arc<SessionShared>>>,
+    /// Session-changing built-ins of this connection the dispatcher has not handled yet.
+    ordered: AtomicUsize,
 }
 
 impl Conn {
@@ -73,6 +147,8 @@ impl Conn {
             written: AtomicU64::new(0),
             shared: shared.clone(),
             reason: Mutex::new(None),
+            session: Mutex::new(None),
+            ordered: AtomicUsize::new(0),
         });
         shared.budgets.register(id, Arc::downgrade(&conn));
         // The dispatcher must know the connection before its reader can forward a frame or report EOF: the reader's
@@ -84,10 +160,16 @@ impl Conn {
         }
         let started = (|| {
             let c = conn.clone();
-            std::thread::Builder::new().name(format!("gd-conn-w{id}")).spawn(move || c.write_loop(writer))?;
+            std::thread::Builder::new().name(format!("gd-conn-w{id}")).spawn(move || {
+                crate::sys::set_editor_qos();
+                c.write_loop(writer)
+            })?;
             let c = conn.clone();
             let d = dispatch.clone();
-            std::thread::Builder::new().name(format!("gd-conn-r{id}")).spawn(move || c.read_loop(reader, d))?;
+            std::thread::Builder::new().name(format!("gd-conn-r{id}")).spawn(move || {
+                crate::sys::set_editor_qos();
+                c.read_loop(reader, d)
+            })?;
             Ok::<(), std::io::Error>(())
         })();
         if let Err(e) = started {
@@ -138,7 +220,9 @@ impl Conn {
             q.hi.clear();
             q.lo.clear();
             q.ack = None;
+            q.partial = None;
         }
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.release_tx(usize::MAX);
         self.release_rx(usize::MAX);
         self.shared.budgets.unregister(self.id);
@@ -175,6 +259,16 @@ impl Conn {
     /// Queues one encoded frame. `editor` replies jump the queue at the next frame boundary. Returns `false` (and the
     /// frame is dropped) when the connection is closed or this frame breaks its tx bound.
     pub fn send(&self, bytes: Vec<u8>, editor: bool) -> bool {
+        self.send_stamped(bytes, editor, None)
+    }
+
+    /// [`Conn::send`] of a reply: `stamp` (with `queued` set to now) goes to the latency tables once the frame is
+    /// written (§17.3).
+    pub(crate) fn send_reply(&self, bytes: Vec<u8>, editor: bool, stamp: Option<Stamp>) -> bool {
+        self.send_stamped(bytes, editor, stamp.map(|s| Stamp { queued: Instant::now(), ..s }))
+    }
+
+    fn send_stamped(&self, bytes: Vec<u8>, editor: bool, stamp: Option<Stamp>) -> bool {
         if self.is_closed() {
             return false;
         }
@@ -189,7 +283,18 @@ impl Conn {
         self.tx.fetch_add(n, Ordering::AcqRel);
         {
             let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
-            if editor { q.hi.push_back(bytes) } else { q.lo.push_back(bytes) }
+            if q.may_write_inline(editor) && !self.closing.load(Ordering::Acquire) {
+                let ack = q.ack.take();
+                q.writing = true;
+                drop(q);
+                return self.write_now(bytes, ack, stamp);
+            }
+            if editor {
+                q.hi.push_back((bytes, stamp));
+                self.shared.latency.editor_written(false);
+            } else {
+                q.lo.push_back((bytes, stamp));
+            }
         }
         self.cv.notify_one();
         if self.is_closed() {
@@ -200,29 +305,92 @@ impl Conn {
         true
     }
 
+    /// The fast path's write (the caller set `writing`): `frame` (after the pending `ack`, if any) goes out on this
+    /// thread as far as the socket takes it without blocking; the rest is left to the writer thread.
+    fn write_now(&self, frame: Vec<u8>, ack: Option<u64>, stamp: Option<Stamp>) -> bool {
+        let n = frame.len();
+        let buf = match ack {
+            Some(a) => {
+                let mut b = Vec::with_capacity(gd_proto::HEADER_LEN + n);
+                frame::encode_ack(a, &mut b);
+                b.extend_from_slice(&frame);
+                b
+            }
+            None => frame,
+        };
+        let head = buf.len() - n;
+        let r = crate::sys::send_nowait(&self.stream, &buf);
+        let done = match r {
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => 0,
+            Err(e) => {
+                self.q.lock().unwrap_or_else(|p| p.into_inner()).writing = false;
+                self.cv.notify_one();
+                self.close(&format!("write: {e}"));
+                return false;
+            }
+        };
+        let sent = done.saturating_sub(head);
+        self.written.fetch_add(done as u64, Ordering::Relaxed);
+        self.release_tx(sent);
+        {
+            let mut q = self.q.lock().unwrap_or_else(|p| p.into_inner());
+            q.writing = false;
+            if done < buf.len() {
+                let bytes = buf.get(done..).map(<[u8]>::to_vec).unwrap_or_default();
+                q.partial = Some(Partial { bytes, counted: n - sent, stamp });
+            }
+        }
+        self.cv.notify_one();
+        self.shared.latency.editor_written(done == buf.len());
+        if done == buf.len()
+            && let Some(s) = stamp
+        {
+            self.shared.latency.record(&s, Instant::now());
+        }
+        if self.is_closed() {
+            self.release_tx(n);
+            return false;
+        }
+        true
+    }
+
     /// Queues (or updates) the cumulative `Ack`.
     fn send_ack(&self, consumed: u64) {
-        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
-        q.ack = Some(consumed);
-        drop(q);
+        self.stage_ack(consumed);
         self.cv.notify_one();
+    }
+
+    /// Records the cumulative `Ack` without waking the writer: the fast-path reply that follows takes it along.
+    fn stage_ack(&self, consumed: u64) {
+        self.q.lock().unwrap_or_else(|e| e.into_inner()).ack = Some(consumed);
+    }
+
+    /// Wakes the writer for an `Ack` no reply took along (a request answered without a reply frame).
+    fn flush_ack(&self) {
+        if self.q.lock().unwrap_or_else(|e| e.into_inner()).ack.is_some() {
+            self.cv.notify_one();
+        }
     }
 
     fn write_loop(self: Arc<Self>, mut stream: UnixStream) {
         loop {
-            let (bytes, counted) = {
+            let (bytes, counted, stamp) = {
                 let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
                     if self.is_closed() {
                         return;
                     }
-                    if let Some(a) = q.ack.take() {
-                        let mut b = Vec::with_capacity(gd_proto::HEADER_LEN);
-                        frame::encode_ack(a, &mut b);
-                        break (b, false);
+                    if q.writing {
+                        q = self.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                        continue;
                     }
-                    if let Some(b) = q.hi.pop_front().or_else(|| q.lo.pop_front()) {
-                        break (b, true);
+                    if let Some((b, n, s, ack)) = q.next_for_writer() {
+                        q.writing = true;
+                        if ack {
+                            self.shared.latency.writer_ack();
+                        }
+                        break (b, n, s);
                     }
                     if self.closing.load(Ordering::Acquire) {
                         drop(q);
@@ -234,12 +402,14 @@ impl Conn {
                 }
             };
             let r = stream.write_all(&bytes);
-            if counted {
-                self.release_tx(bytes.len());
-            }
+            self.release_tx(counted);
+            self.q.lock().unwrap_or_else(|e| e.into_inner()).writing = false;
             match r {
                 Ok(()) => {
                     self.written.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                    if let Some(s) = stamp {
+                        self.shared.latency.record(&s, Instant::now());
+                    }
                 }
                 Err(e) => {
                     let why = if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
@@ -278,7 +448,7 @@ impl Conn {
                 match dec.next_frame() {
                     Ok(Some(f)) => {
                         completed = true;
-                        if !self.accept(f, &dispatch) {
+                        if !self.accept(f, &dispatch, consumed, &mut acked) {
                             break 'outer;
                         }
                     }
@@ -289,7 +459,7 @@ impl Conn {
                     }
                 }
             }
-            if completed || consumed - acked >= ACK_EVERY {
+            if consumed > acked && (completed || consumed - acked >= ACK_EVERY) {
                 self.send_ack(consumed);
                 acked = consumed;
             }
@@ -298,8 +468,10 @@ impl Conn {
         let _ = dispatch.send(Msg::Closed(self.id));
     }
 
-    /// Charges and forwards one frame; `false` ends the connection.
-    fn accept(&self, f: Frame, dispatch: &Sender<Msg>) -> bool {
+    /// Charges one frame and runs it on the editor fast path or forwards it to the dispatcher; `false` ends the
+    /// connection. `consumed`: bytes read so far (the `Ack` queued before a fast-path request runs).
+    fn accept(self: &Arc<Self>, f: Frame, dispatch: &Sender<Msg>, consumed: u64, acked: &mut u64) -> bool {
+        let read = Instant::now();
         if self.closing.load(Ordering::Acquire) {
             return true;
         }
@@ -320,9 +492,136 @@ impl Conn {
             self.release_rx(n);
             return false;
         }
-        dispatch.send(Msg::Frame(self.id, f)).is_ok()
+        match self.route(&f) {
+            Route::Fast(info, session, d, x) => {
+                // The reply takes the `Ack` along (one write, no writer wake-up); `flush_ack` covers a request
+                // answered without a frame.
+                self.stage_ack(consumed);
+                *acked = consumed;
+                self.run_fast(f, n, read, info, session, d, x);
+                self.flush_ack();
+                true
+            }
+            Route::Dispatch(ordered) => {
+                if ordered {
+                    self.ordered.fetch_add(1, Ordering::AcqRel);
+                }
+                dispatch.send(Msg::Frame(self.id, f, read, ordered)).is_ok()
+            }
+        }
+    }
+
+    /// The dispatcher attached (`Some`) or detached a session.
+    pub(crate) fn set_session(&self, s: Option<Arc<SessionShared>>) {
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = s;
+    }
+
+    /// The dispatcher handled a session-changing built-in of this connection.
+    pub(crate) fn ordered_done(&self) {
+        let _ = self.ordered.try_update(Ordering::AcqRel, Ordering::Acquire, |n| Some(n.saturating_sub(1)));
+    }
+
+    fn route(&self, f: &Frame) -> Route {
+        let Ok(req) = gd_proto::decode_request(&f.payload) else { return Route::Dispatch(false) };
+        let info = gd_proto::compat::method_info(req.m);
+        let Some(info) = info.filter(|i| i.class == CallClass::Editor && self.shared.table.contains(i.name)) else {
+            return Route::Dispatch(ordered_builtin(req.m));
+        };
+        let ms = gd_proto::server_deadline_ms(info.class, req.d);
+        if ms == 0 || ms > FAST_PATH_MAX_DEADLINE_MS || self.ordered.load(Ordering::Acquire) > 0 {
+            return Route::Dispatch(false);
+        }
+        match self.session.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            Some(s) => Route::Fast(info, s, req.d, req.x),
+            None => Route::Dispatch(false),
+        }
+    }
+
+    /// Runs an editor-class request on this (the reader) thread, as the pool would (§4.7 deadline from receipt,
+    /// in-flight bound and cancellation through the session, `catch_unwind`).
+    #[allow(clippy::too_many_arguments)]
+    fn run_fast(
+        self: &Arc<Self>,
+        f: Frame,
+        bytes: usize,
+        read: Instant,
+        info: &'static MethodInfo,
+        session: Arc<SessionShared>,
+        d: u32,
+        x: u32,
+    ) {
+        self.shared.latency.arrived(info.class);
+        let rx = RxHold { conn: self.clone(), bytes };
+        let id = f.header.id;
+        let deadline = read + Duration::from_millis(u64::from(gd_proto::server_deadline_ms(info.class, d)));
+        let token = Arc::new(CancelToken::with_deadline(deadline));
+        if !session.begin(id, token.clone(), self.shared.limits.max_inflight) {
+            let e = RpcError::new(ErrorCode::Busy, "too many requests in flight").retry(20);
+            let stamp = Stamp::dispatcher(info.class, info.name, read, read);
+            reply_error(self, id, info.class, self.shared.meta(&session), &e, Some(stamp));
+            return;
+        }
+        let work = Work {
+            _rx: rx,
+            conn: self.clone(),
+            session,
+            id,
+            method: info,
+            payload: f.payload,
+            token,
+            deadline,
+            reply_limit: gd_proto::reply_limit(info.max_reply, x),
+            read,
+            dispatched: read,
+        };
+        execute(&self.shared, work);
     }
 }
 
 /// Default write stall timeout (§4.6).
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(n: u8) -> Queued {
+        (vec![n], None)
+    }
+
+    /// Gate round 2 (R1M T2, `write` stages of 1–3 ms): an editor reply is written by the answering thread although
+    /// events or other replies are queued for the writer; it waits only for a frame in progress, a partial frame or an
+    /// earlier editor reply.
+    #[test]
+    fn editor_replies_overtake_queued_low_priority_frames_inline() {
+        let mut q = TxQueue::default();
+        assert!(q.may_write_inline(true));
+        assert!(!q.may_write_inline(false), "non-editor replies always go through the writer");
+        q.lo.push_back(frame(1));
+        q.ack = Some(7);
+        assert!(q.may_write_inline(true), "queued events must not make the editor reply wait for the writer");
+        q.writing = true;
+        assert!(!q.may_write_inline(true));
+        q.writing = false;
+        q.partial = Some(Partial { bytes: vec![9], counted: 1, stamp: None });
+        assert!(!q.may_write_inline(true), "a partial frame is finished first");
+        q.partial = None;
+        q.hi.push_back(frame(2));
+        assert!(!q.may_write_inline(true), "editor replies stay in order");
+    }
+
+    /// The writer's order: a partial frame's rest, the `Ack`, editor replies, the rest.
+    #[test]
+    fn writer_order_is_partial_ack_editor_then_rest() {
+        let mut q = TxQueue::default();
+        q.lo.push_back(frame(1));
+        q.hi.push_back(frame(2));
+        q.ack = Some(5);
+        q.partial = Some(Partial { bytes: vec![3], counted: 1, stamp: None });
+        let order: Vec<(Vec<u8>, bool)> =
+            std::iter::from_fn(|| q.next_for_writer()).map(|(b, _, _, ack)| (b, ack)).collect();
+        let mut ack = Vec::new();
+        frame::encode_ack(5, &mut ack);
+        assert_eq!(order, vec![(vec![3], false), (ack, true), (vec![2], false), (vec![1], false)]);
+    }
+}

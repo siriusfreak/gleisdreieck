@@ -1,13 +1,16 @@
-//! gd-store tests: unit-level API tests, the `TargetIndex` oracle (§12.1 WP21 acceptance), failpoint crash tests and
-//! the `perf_*` benchmarks.
+//! gd-store tests: unit-level API tests, the `TargetIndex` oracle (§12.1 WP21 acceptance), failpoint crash tests, the
+//! build peak regressions (`peak`) and the `perf_*` benchmarks.
 
 pub(crate) mod util;
 
 mod api;
 mod crash;
 mod oracle;
+mod peak;
 mod perf;
 mod review;
+mod round1;
+mod round3;
 
 use crate::*;
 use std::time::{Duration, Instant};

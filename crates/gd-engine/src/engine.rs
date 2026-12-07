@@ -822,14 +822,19 @@ pub(crate) fn resting_status(state: &ProjectState, now: u64) -> (String, String)
         SyncStatus::Failed(msg) => msg.clone(),
     };
     // In-IDE guards (§7.1): the `TooLarge` status replaces the resting one; a large root says so in the tooltip.
+    // A later, different failure (say a partial sync, which keeps the marker) is not hidden behind it: the status
+    // says "sync failed" with that message, and the marker's reason follows in the tooltip.
     if let Some(t) = &state.too_large
         && state.status != SyncStatus::Syncing
     {
-        let mut tip = t.reason();
-        if !matches!(state.status, SyncStatus::Failed(_)) {
-            tip = format!("{tip} {tooltip}.");
-        }
-        return (crate::TooLarge::STATUS.to_string(), tip);
+        let reason = t.reason();
+        return match &state.status {
+            SyncStatus::Failed(msg) if *msg != reason => {
+                (state.status.status_text().to_string(), format!("{tooltip}\n{reason}"))
+            }
+            SyncStatus::Failed(_) => (crate::TooLarge::STATUS.to_string(), reason),
+            _ => (crate::TooLarge::STATUS.to_string(), format!("{reason} {tooltip}.")),
+        };
     }
     if let Some(n) = state.large_build_files {
         let tip = format!(

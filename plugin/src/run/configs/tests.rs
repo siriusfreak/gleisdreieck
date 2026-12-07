@@ -209,6 +209,61 @@ mod daemon {
         assert_eq!(execution_configurations(&mut d.p, ROOT).len(), 10);
     }
 
+    /// Ticks until the page in flight is answered; returns the ticks spent.
+    fn settle(d: &mut DaemonPlugin) -> usize {
+        let mut ticks = 0;
+        while on_tick(&mut d.p, ROOT) {
+            ticks += 1;
+            assert!(ticks < 50);
+        }
+        ticks
+    }
+
+    #[test]
+    fn a_failing_list_is_retried_after_the_refresh_interval_not_every_tick() {
+        let peer = peer();
+        let answers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = answers.clone();
+        let specs = sample_specs();
+        peer.on_typed::<m::RunconfigsList>(move |_| {
+            // NotReady (T1 running) twice, then the list.
+            if n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 {
+                return Err(gd_proto::RpcError::new(gd_proto::ErrorCode::NotReady, "index not ready").retry(500));
+            }
+            Ok(gd_proto::Page { items: specs.iter().cloned().map(Into::into).collect(), ..Default::default() })
+        });
+        let mut d = daemon_plugin(peer, 10);
+        let t0 = crate::daemon::sys::now_ms();
+        crate::daemon::sys::set_now_ms(Some(t0));
+        invalidate(&mut d.p, ROOT);
+        assert!(on_tick(&mut d.p, ROOT), "the first refresh is sent at once");
+        settle(&mut d);
+        assert_eq!(d.sent(m::RunconfigsList::NAME), 1);
+        assert!(p_refresh(&d).stale, "still to do");
+        // Further ticks within the interval send nothing (previously: one recomputing request per tick).
+        for _ in 0..10 {
+            assert!(!on_tick(&mut d.p, ROOT));
+        }
+        invalidate(&mut d.p, ROOT);
+        assert!(!on_tick(&mut d.p, ROOT), "an invalidation does not bypass the backoff");
+        assert_eq!(d.sent(m::RunconfigsList::NAME), 1);
+        // After the interval: asked again (fails again), then again after another interval (succeeds).
+        crate::daemon::sys::set_now_ms(Some(t0 + REFRESH_EVERY_MS));
+        assert!(on_tick(&mut d.p, ROOT));
+        settle(&mut d);
+        assert_eq!(d.sent(m::RunconfigsList::NAME), 2);
+        assert!(!on_tick(&mut d.p, ROOT));
+        crate::daemon::sys::set_now_ms(Some(t0 + 2 * REFRESH_EVERY_MS));
+        assert!(on_tick(&mut d.p, ROOT));
+        settle(&mut d);
+        crate::daemon::sys::set_now_ms(None);
+        assert_eq!(d.sent(m::RunconfigsList::NAME), 3);
+        let r = p_refresh(&d);
+        assert!(!r.stale && r.retry_at_ms == 0 && r.fetched_gen == Some(0), "{r:?}");
+        let written: Vec<ConfigSpec> = serde_json::from_str(&cache_text().unwrap()).unwrap();
+        assert_eq!(written, sample_specs());
+    }
+
     fn p_refresh(d: &DaemonPlugin) -> Refresh {
         d.p.exported.refresh_of(ROOT).cloned().unwrap_or_default()
     }

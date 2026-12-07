@@ -367,6 +367,10 @@ impl Snapshot {
         };
         if !kind.is_empty() && self.aspect.contains(&label) {
             flags = flags.with(TargetFlags::ANALYSED);
+            // `executable_info` on a rule that is no test (v2.1 `index_from_graph`; `summary` agrees).
+            if self.aspect.promotes_executable(&label) {
+                flags = flags.with(TargetFlags::EXECUTABLE);
+            }
         }
         let build_file = (!build_file.is_empty()).then_some(build_file);
         let line = if build_file.is_some() && line > 0 { Some(line) } else { None };
@@ -391,12 +395,15 @@ impl Snapshot {
             let label = self.label(id).unwrap_or_default();
             return Ok(TargetSummary::new(&label, "", IndexSource::Query));
         };
-        let mut s = summary_of(&repo, &pkg, &self.build_file_of(id), &rec);
-        if let Some(a) = self.aspect.get(&s.label)? {
-            s.source = IndexSource::Aspect;
-            s.is_executable = s.is_executable || a.executable;
+        let s = summary_of(&repo, &pkg, &self.build_file_of(id), &rec);
+        // v2.1 after a sync: the aspect summary merged over the query's (`TargetIndex::merge`, aspect over query).
+        // Tombstones of `no-ide` targets (no rule class) carry no data.
+        match self.aspect.get(&s.label)? {
+            Some(a) if !a.kind.is_empty() => {
+                Ok(gd_index::query::merge_summary(s, crate::aspect::summary_of_aspect(&a)))
+            }
+            _ => Ok(s),
         }
-        Ok(s)
     }
 
     /// Aspect summary of a label.
@@ -705,11 +712,21 @@ impl Snapshot {
 
     // -------------------------------------------------------------------------------------------- iteration
 
-    /// Runnable targets (run-config export input, top-k, S-16).
+    /// Runnable targets (run-config export input, top-k, S-16), in package order: tests and binaries by rule class,
+    /// plus rules an aspect record promotes to executable (`executable_info`, v2.1 after a sync: `run //lib:words`
+    /// of a custom rule). Promoted targets are found from flagged aspect locations, not by reading every record.
     pub fn iter_runnable(&self) -> impl Iterator<Item = TargetId> + '_ {
+        let promoted: Arc<std::collections::HashSet<TargetId>> = Arc::new(
+            self.aspect.promoted_labels().unwrap_or_default().iter().filter_map(|l| self.target_id(l)).collect(),
+        );
         self.logical_pkgs().into_iter().flat_map(move |p| {
+            let promoted = promoted.clone();
             self.pkg_targets(p).into_iter().filter(move |&t| {
-                self.kind_flags(t).is_some_and(|(_, f)| f.has(TargetFlags::TEST) || f.has(TargetFlags::EXECUTABLE))
+                self.kind_flags(t).is_some_and(|(k, f)| {
+                    f.has(TargetFlags::TEST)
+                        || f.has(TargetFlags::EXECUTABLE)
+                        || (!k.is_empty() && promoted.contains(&t))
+                })
             })
         })
     }

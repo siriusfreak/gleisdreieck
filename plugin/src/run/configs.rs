@@ -41,12 +41,26 @@ pub struct Refresh {
     pub stale: bool,
     /// When the last refresh started (ms since the epoch).
     pub last_ms: u64,
+    /// No refresh before this time (ms since the epoch): set when the daemon answered a page with an error
+    /// (`NotReady` during T1, `Deadline`/`Busy` under load), so a failing list is asked again at most every
+    /// [`REFRESH_EVERY_MS`] instead of on every tick (each attempt recomputes the list on the daemon).
+    pub retry_at_ms: u64,
     /// Generation the refresh in progress started on.
     started_gen: u64,
     /// Entries collected so far.
     specs: Vec<ConfigSpec>,
     /// The page in flight.
     inflight: Option<(Inflight, Client)>,
+}
+
+impl Refresh {
+    /// A page failed: refresh again, but not before [`REFRESH_EVERY_MS`] (no retry storm against a daemon that
+    /// cannot answer now).
+    fn failed(&mut self, now: u64) {
+        self.stale = true;
+        self.specs.clear();
+        self.retry_at_ms = now.saturating_add(REFRESH_EVERY_MS);
+    }
 }
 
 /// Ids last returned by the export, per root, with their argv (for `extra_args` and `select_tests`).
@@ -231,6 +245,7 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
     let busy = r.inflight.is_some();
     let due = !busy
         && (r.stale || r.fetched_gen != Some(generation))
+        && now >= r.retry_at_ms
         && (r.stale || now.saturating_sub(r.last_ms) >= REFRESH_EVERY_MS || r.fetched_gen.is_none());
     if !busy && !due {
         return false;
@@ -248,7 +263,7 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
         };
         match c.with(|core| Inflight::send::<m::RunconfigsList>(core, &params, &mut b)) {
             Ok(inf) => r.inflight = Some((inf, c.clone())),
-            Err(_) => r.stale = true,
+            Err(_) => r.failed(now),
         }
         return r.inflight.is_some();
     }
@@ -266,7 +281,7 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
         }
         Polled::Done(Err(_)) => {
             r.inflight = None;
-            r.stale = true;
+            r.failed(now);
             false
         }
         Polled::Done(Ok(page)) => {
@@ -279,17 +294,20 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
                 };
                 match client.with(|core| Inflight::send::<m::RunconfigsList>(core, &params, &mut b)) {
                     Ok(inf) => r.inflight = Some((inf, client.clone())),
-                    Err(_) => r.stale = true,
+                    Err(_) => r.failed(now),
                 }
                 return r.inflight.is_some();
             }
             if page.restarted {
+                // The index moved under the pages (T2 commits): start over, debounced like a new generation.
                 r.stale = true;
+                r.retry_at_ms = now.saturating_add(REFRESH_EVERY_MS);
                 return false;
             }
             let mut specs = std::mem::take(&mut r.specs);
             specs.truncate(MAX_REMOTE_CONFIGS);
             r.fetched_gen = Some(r.started_gen);
+            r.retry_at_ms = 0;
             write_cache(root, specs);
             false
         }

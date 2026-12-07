@@ -210,14 +210,43 @@ pub(crate) fn fail(name: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Memory trace of build phases (tests with `GD_STORE_TRACE` set print the process RSS and, on macOS, the physical
-/// footprint).
+/// A test's observer of [`trace`] phases.
+#[cfg(test)]
+pub(crate) type TraceHook = Box<dyn FnMut(&str)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Called with every [`trace`] phase on this thread (tests observe what exists on disk at each build phase).
+    pub(crate) static TRACE_HOOK: std::cell::RefCell<Option<TraceHook>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Trace of build phases: the [`TRACE_HOOK`] of tests; with `GD_STORE_TRACE` set, the process RSS and, on macOS, the
+/// physical footprint (`GD_STORE_TRACE_DIR`: also the bytes below that directory; `GD_STORE_TRACE=3`: by file name,
+/// `=2`: the `footprint` categories).
 #[inline]
 pub(crate) fn trace(phase: &str) {
     #[cfg(test)]
+    TRACE_HOOK.with(|h| {
+        if let Some(f) = h.borrow_mut().as_mut() {
+            f(phase);
+        }
+    });
+    #[cfg(test)]
     if std::env::var_os("GD_STORE_TRACE").is_some() {
         let (rss, fp) = crate::tests::util::mem_mib();
-        println!("TRACE {phase}: rss {rss:.0} MiB, footprint {fp:.0} MiB");
+        let dir = std::env::var_os("GD_STORE_TRACE_DIR").map(std::path::PathBuf::from);
+        let disk = dir
+            .as_deref()
+            .map(|d| format!(", disk {:.0} MB", crate::tests::util::tree_bytes(d) as f64 / 1e6))
+            .unwrap_or_default();
+        println!("TRACE {phase}: rss {rss:.0} MiB, footprint {fp:.0} MiB{disk}");
+        if std::env::var("GD_STORE_TRACE").is_ok_and(|v| v == "3")
+            && let Some(d) = dir.as_deref()
+        {
+            for (k, v) in crate::tests::util::tree_breakdown(d) {
+                println!("    {k}: {:.0} MB", v as f64 / 1e6);
+            }
+        }
         if std::env::var("GD_STORE_TRACE").is_ok_and(|v| v == "2")
             && let Ok(o) =
                 std::process::Command::new("footprint").args(["-p", &std::process::id().to_string()]).output()

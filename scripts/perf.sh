@@ -11,7 +11,7 @@ cd "$ROOT"
 # shellcheck source=/dev/null
 [ -f "$ROOT/scripts/env.sh" ] && source "$ROOT/scripts/env.sh"
 
-FLAGS=(${CARGO_FLAGS:-})
+read -r -a FLAGS <<< "${CARGO_FLAGS:-}"
 # Native test binaries need no stripping; on this machine the toolchain's rust-objcopy cannot load libLLVM.dylib and
 # every release test build would warn "stripping debug info with `rust-objcopy` failed".
 export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-false}"

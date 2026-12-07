@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# perf-daemon.sh — v3 daemon benchmarks and acceptance numbers (docs/DESIGN-v3-daemon.md §1.4, §12.1 WP27, §12.3,
-# §16.6: "CI" criteria run locally on this machine, which is also the reference machine).
+# perf-daemon.sh — v3 daemon benchmarks and acceptance numbers (docs/DESIGN-v3-daemon.md §1.4 as re-baselined in
+# v3.2, §17; §12.1 WP27, §12.3; §16.6: "CI" criteria run locally on this machine, which is also the reference machine).
 #
-# Prints every §1.4 metric with its kind (CI/Ref), budget, measured value and status, and exits non-zero on a miss.
+# Prints every §1.4 metric with its kind (CI/Ref), bound (ours/Bazel/FS), budget, measured value and status, and exits
+# non-zero on a miss. Measurement rules of §1.4: (1) the run starts with a quiet-machine check (1-minute load average
+# <= 2, no busy Bazel server; otherwise Ref misses are reported as LOADED, not counted); (2) daemon memory is the macOS
+# physical footprint, RSS next to it at 1.25x the budget (Linux: RSS); (3) the daemon share of a full T1 comes from the
+# daemon log (`--daemon`).
 #
 #   scripts/perf-daemon.sh [options]
 #     --scale S          R100k (default) | R1M | R5M | <targets>
@@ -12,34 +16,42 @@
 #     --seed N           generator seed (default 1)
 #     --work DIR         scratch directory (default /tmp/gd-perf-daemon); generated workspaces are cached there
 #     --regen            regenerate even if a cached workspace with the same parameters exists
-#     --bazel            Bazel-side numbers: T1 query bounds (main and qob lanes) and the R-3 main-server tax
+#     --quiet-wait S     wait up to S seconds for a quiet machine before starting (default 0: just record it)
+#     --bazel            Bazel-side numbers: T1 query lower bounds (main and qob lanes), the R-3 main-server tax and the
+#                        T1 decoding CPU (every shard's output piped through the daemon's decoder, WP29)
 #     --lanes L          lanes for --bazel (default main,qob)
+#     --format F         T1 output format for --bazel: proto (default; the daemon's) | json
+#     --watchfs          with --bazel: also run the main lane with --watchfs (INFO, §17.4; ids *_watchfs)
 #     --shard-packages N packages per T1 shard for --bazel (default 3000, §5.4.2)
-#     --daemon           start gleisdreieckd (temp HOME) and run the RPC latency suite, RSS, idle CPU, ensure times
-#     --load-sync        with --daemon: also measure editor latency during a sync
+#     --daemon           start gleisdreieckd (temp HOME) and run the RPC latency suite, memory (footprint + RSS), idle
+#                        CPU, ensure times and the daemon share of the first T1 (from its log)
+#     --load-sync        with --daemon: also measure editor latency during a sync (client round trip: upper bound)
 #     --shape-check      generator vs real `bazel query` of Bazel 7.5.0, 8.2.0, 9.3.3 on a 1 000-target workspace
 #     --alloc-bench      musl vs glibc allocator workload in Docker (Linux aarch64 container)
-#     --results FILE     merge extra results (TSV id/scale/value/unit/note; repeatable), e.g. from perf_ tests
+#     --results FILE     merge extra results (repeatable): TSV id/scale/value/unit/note, or the JSON lines of the WP23
+#                        harness (GD_PERF_OUT of crates/gd-daemon/tests/index/perf.rs; lane-less ids are mapped);
+#                        several values of one row gate with the worst (largest) one, all values in the note
 #     --report FILE      also write a Markdown report (for docs/reports/)
-#     --strict           also fail on metrics that were not measured (release gate)
+#     --strict           also fail on metrics without a verdict (pending, bound-ok, ub-over, loaded) and, in ref mode,
+#                        without the quiet-machine check (release gate)
 #     --keep-bazel       leave the benchmark Bazel servers running (default: shut down)
 #   Env: BAZEL (default /opt/homebrew/bin/bazel), CARGO_TARGET_DIR, CARGO_FLAGS (default --offline).
 #
-# Exit: 0 all measured metrics within budget; 1 a miss (or --strict and pending); 2 usage; 3 a step failed.
+# Exit: 0 all measured metrics within budget; 1 a miss (or --strict and no verdict); 2 usage; 3 a step failed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 [ -f "$ROOT/scripts/env.sh" ] && source "$ROOT/scripts/env.sh"
 BAZEL="${BAZEL:-/opt/homebrew/bin/bazel}"
-FLAGS=(${CARGO_FLAGS:---offline})
+read -r -a FLAGS <<< "${CARGO_FLAGS:---offline}"
 export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-false}"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 SCALE="R100k" MODE="" PROFILE="" EMIT="" SEED=1 WORK="/tmp/gd-perf-daemon" REGEN=0 DO_BAZEL=0 LANES="main,qob"
-SHARD=3000 DO_DAEMON=0 LOAD_SYNC=0 SHAPE=0 ALLOC=0 REPORT="" STRICT=0 KEEP_BAZEL=0
+SHARD=3000 DO_DAEMON=0 LOAD_SYNC=0 SHAPE=0 ALLOC=0 REPORT="" STRICT=0 KEEP_BAZEL=0 QUIET_WAIT=0 FORMAT=proto WATCHFS=0
 EXTRA_RESULTS=()
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while (($#)); do
     case "$1" in
         --scale) SCALE="$2"; shift ;;
@@ -51,6 +63,9 @@ while (($#)); do
         --regen) REGEN=1 ;;
         --bazel) DO_BAZEL=1 ;;
         --lanes) LANES="$2"; shift ;;
+        --format) FORMAT="$2"; shift ;;
+        --watchfs) WATCHFS=1 ;;
+        --quiet-wait) QUIET_WAIT="$2"; shift ;;
         --shard-packages) SHARD="$2"; shift ;;
         --daemon) DO_DAEMON=1 ;;
         --load-sync) LOAD_SYNC=1 ;;
@@ -93,14 +108,20 @@ RESULTS="$WORK/results-$SCALE.tsv"
 : > "$RESULTS"
 OUR="$WORK/bazel-our"
 
-step "build xtask and daemon-e2e (release)"
+step "build xtask, daemon-e2e and the T1 decoder sink (release)"
 XTASK="$TARGET_DIR/release/xtask"
 BENCH=("$TARGET_DIR/release/daemon-e2e" bench)
-if ! cargo build "${FLAGS[@]}" -q --release -p xtask -p daemon-e2e >&2; then
+SINK="$TARGET_DIR/release/examples/t1_sink"
+if ! cargo build "${FLAGS[@]}" -q --release -p xtask -p daemon-e2e >&2 \
+    || ! cargo build "${FLAGS[@]}" -q --release -p gd-bazel-cli --example t1_sink >&2; then
     # Other packages may be mid-edit in a shared tree; previously built tools are good enough for a benchmark run.
     [ -x "$XTASK" ] && [ -x "${BENCH[0]}" ] || die "cargo build failed"
     echo "perf-daemon: cargo build failed; using the previously built $XTASK and ${BENCH[0]}" >&2
 fi
+
+# Rule 1: is the machine quiet at the start (before the generator and Bazel load it)?
+step "quiet-machine check (rule 1)"
+"${BENCH[@]}" quiet --scale "$SCALE" --out "$RESULTS" --wait-s "$QUIET_WAIT" >&2 || die "bench quiet failed"
 
 # ---------------------------------------------------------------------------------------------------- generator
 GEN_ARGS=(--targets "$TARGETS" --profile "$PROFILE" --seed "$SEED" --emit "$EMIT")
@@ -111,7 +132,9 @@ if [ "$REGEN" = 1 ] || [ ! -f "$GEN/manifest.json" ] || [ ! -f "$GEN/gen.tsv" ];
     rm -rf "$GEN"
     mkdir -p "$GEN"
     : > "$GEN/gen.tsv.tmp"
-    "${BENCH[@]}" measure --id gen_seconds --rss-id gen_peak_rss --scale "$SCALE" --out "$GEN/gen.tsv.tmp" \
+    # §17.2: the NDJSON alone and the realistic workspace (file creation on APFS) have separate guards.
+    case ",$EMIT," in *,workspace,*) GEN_ID=gen_workspace_seconds ;; *) GEN_ID=gen_ndjson_seconds ;; esac
+    "${BENCH[@]}" measure --id "$GEN_ID" --rss-id gen_peak_rss --scale "$SCALE" --out "$GEN/gen.tsv.tmp" \
         --note "xtask gen-scale ${GEN_ARGS[*]}" -- "$XTASK" gen-scale --out "$GEN" "${GEN_ARGS[@]}" --force \
         || die "generator failed"
     DISK_KB="$(du -sk "$GEN" | cut -f1)"
@@ -170,11 +193,19 @@ fi
 # ---------------------------------------------------------------------------------------------------- Bazel side
 if [ "$DO_BAZEL" = 1 ]; then
     [ -d "$GEN/workspace" ] || die "--bazel needs a generated workspace (--emit workspace,...)"
-    step "Bazel-side T1 bounds and main-server tax (R-3), lanes $LANES"
-    TAX_RC=0
-    "${BENCH[@]}" tax --bazel "$BAZEL" --workspace "$GEN/workspace" --output-user-root "$OUR" \
+    step "Bazel-side T1 bounds, main-server tax (R-3) and T1 decoding CPU, lanes $LANES, $FORMAT"
+    TAX=(tax --bazel "$BAZEL" --workspace "$GEN/workspace" --output-user-root "$OUR" \
         --packages "$GEN/query/packages.txt" --shard-packages "$SHARD" --lanes "$LANES" --work "$WORK/tax" \
-        --scale "$SCALE" --out "$RESULTS" || TAX_RC=$?
+        --format "$FORMAT" --scale "$SCALE" --out "$RESULTS")
+    if [ -x "$SINK" ]; then TAX+=(--decoder "$SINK"); else echo "perf-daemon: no $SINK: t1_decode_cpu stays PENDING" >&2; fi
+    TAX_RC=0
+    "${BENCH[@]}" "${TAX[@]}" || TAX_RC=$?
+    if [ "$WATCHFS" = 1 ] && [ "$TAX_RC" = 0 ] && [[ ",$LANES," == *,main,* ]]; then
+        step "main lane with --watchfs (INFO, §17.4)"
+        "${BENCH[@]}" tax --bazel "$BAZEL" --workspace "$GEN/workspace" --output-user-root "$OUR" \
+            --packages "$GEN/query/packages.txt" --shard-packages "$SHARD" --lanes main --work "$WORK/tax" \
+            --format "$FORMAT" --watchfs --scale "$SCALE" --out "$RESULTS" || TAX_RC=$?
+    fi
     if [ "$KEEP_BAZEL" = 0 ]; then
         (cd "$GEN/workspace" && "$BAZEL" --output_user_root="$OUR" --nohome_rc --nosystem_rc shutdown >/dev/null 2>&1) || true
         (cd "$GEN/workspace" && "$BAZEL" --output_user_root="$OUR" --output_base="$OUR/qob" --nohome_rc --nosystem_rc \
@@ -195,6 +226,12 @@ if [ "$DO_DAEMON" = 1 ]; then
         mkdir -p "$HOME_DIR"
         WS="$GEN/workspace"
         [ -d "$WS" ] || die "--daemon needs a generated workspace"
+        # The daemon runs Bazel in the workspace like the user's IDE: without this its main-lane server would use the
+        # default output user root (/private/var/tmp/_bazel_$USER). The generator writes no .bazelrc; the import is
+        # added once and points at the benchmark's root (the same one `--bazel` passes explicitly).
+        echo "startup --output_user_root=$OUR" > "$WS/.perf-daemon.bazelrc"
+        grep -qxF 'try-import %workspace%/.perf-daemon.bazelrc' "$WS/.bazelrc" 2>/dev/null \
+            || printf '%s\n' 'try-import %workspace%/.perf-daemon.bazelrc' >> "$WS/.bazelrc"
         "${BENCH[@]}" measure --id ensure_cold --ms --scale "$SCALE" --out "$RESULTS" --stdout "$WORK/ensure.json" \
             --note "cold start to socket ready" -- env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" --json \
             --deadline-ms 3000 || true
@@ -208,6 +245,9 @@ if [ "$DO_DAEMON" = 1 ]; then
             [ "$LOAD_SYNC" = 1 ] && RPC+=(--load-sync)
             "${BENCH[@]}" "${RPC[@]}" || echo "perf-daemon: bench rpc failed" >&2
             env HOME="$HOME_DIR" "$ENGINE" stop --workspace "$WS" >/dev/null 2>&1 || true
+            if [ "$KEEP_BAZEL" = 0 ]; then
+                (cd "$WS" && "$BAZEL" --output_user_root="$OUR" shutdown >/dev/null 2>&1) || true
+            fi
         else
             echo "perf-daemon: gleisdreieckd ensure did not start a daemon: $(head -c 300 "$WORK/ensure.json" 2>/dev/null)" >&2
             # A failed `ensure` time is not a startup time.
@@ -294,7 +334,7 @@ if [ -n "$REPORT" ]; then
     {
         echo "# perf-daemon report: $SCALE ($PROFILE profile, mode $MODE)"
         echo
-        echo "Generated by \`scripts/perf-daemon.sh --scale $SCALE --profile $PROFILE --mode $MODE$( [ "$DO_BAZEL" = 1 ] && echo " --bazel --lanes $LANES")$( [ "$SHAPE" = 1 ] && echo " --shape-check")$( [ "$ALLOC" = 1 ] && echo " --alloc-bench")$( [ "$DO_DAEMON" = 1 ] && echo " --daemon")\`"
+        echo "Generated by \`scripts/perf-daemon.sh --scale $SCALE --profile $PROFILE --mode $MODE$( [ "$DO_BAZEL" = 1 ] && echo " --bazel --lanes $LANES --format $FORMAT")$( [ "$WATCHFS" = 1 ] && echo " --watchfs")$( [ "$SHAPE" = 1 ] && echo " --shape-check")$( [ "$ALLOC" = 1 ] && echo " --alloc-bench")$( [ "$DO_DAEMON" = 1 ] && echo " --daemon")\`"
         echo "on $(date -u '+%Y-%m-%d %H:%M UTC'); machine: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)," \
              "$(sysctl -n hw.ncpu 2>/dev/null || nproc) cores, $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )) GiB RAM," \
              "$(uname -sr); Bazel $(cat "$GEN/workspace/.bazelversion" 2>/dev/null || echo 8.2.0) via $BAZEL."

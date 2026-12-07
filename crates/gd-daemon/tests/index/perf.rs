@@ -168,10 +168,87 @@ fn rel(ws: &Path, p: &Path) -> String {
     p.strip_prefix(ws).unwrap().to_string_lossy().to_string()
 }
 
+/// The journal of the harness's workspace edits (`<GD_PERF_STATE>/wp23-edits.json`: every edited file's content
+/// before its first edit), while a [`WsEdits`] guard is alive.
+static JOURNAL: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Makes the harness idempotent (release gate round 1, F-11): the probe genrules and comments it appends to the
+/// workspace are journaled before they are written and undone when the run ends (also on a panic) and, after a
+/// killed run, at the start of the next one. Without this a second run defined `wp23_probe_*` twice (5 broken
+/// packages, a later T2 Partial).
+struct WsEdits;
+
+impl WsEdits {
+    /// Undoes the edits of an interrupted earlier run, then journals this run's edits in `state`.
+    fn start(state: &Path) -> WsEdits {
+        let j = state.join("wp23-edits.json");
+        undo_edits(&j);
+        *JOURNAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(j);
+        WsEdits
+    }
+}
+
+impl Drop for WsEdits {
+    fn drop(&mut self) {
+        if let Some(j) = JOURNAL.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            undo_edits(&j);
+        }
+    }
+}
+
+/// Writes back every journaled file and removes the journal.
+fn undo_edits(journal: &Path) {
+    let Ok(text) = std::fs::read_to_string(journal) else { return };
+    let entries: Vec<(String, String)> = serde_json::from_str(&text).unwrap_or_default();
+    for (path, content) in entries {
+        std::fs::write(&path, content).unwrap();
+    }
+    std::fs::remove_file(journal).unwrap();
+}
+
+/// Appends `text` to a workspace file. The first edit of a file journals its content (minus copies of `text` that a
+/// harness version without the journal left behind).
 fn append(path: &Path, text: &str) {
-    let mut t = std::fs::read_to_string(path).unwrap();
-    t.push_str(text);
-    std::fs::write(path, t).unwrap();
+    let t = std::fs::read_to_string(path).unwrap().replace(text, "");
+    if let Some(j) = JOURNAL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let mut entries: Vec<(String, String)> =
+            std::fs::read_to_string(j).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let key = path.to_string_lossy().to_string();
+        if !entries.iter().any(|(p, _)| *p == key) {
+            entries.push((key, t.clone()));
+            std::fs::write(j, serde_json::to_string(&entries).unwrap()).unwrap();
+        }
+    }
+    std::fs::write(path, format!("{t}{text}")).unwrap();
+}
+
+#[test]
+fn harness_edits_are_undone() {
+    let dir = std::env::temp_dir().join(format!("gd-wp23-edits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    let build = dir.join("pkg/BUILD.bazel");
+    let orig = "java_library(name = \"a\")\n";
+    let probe = "\ngenrule(name = \"wp23_probe_0\", outs = [\"wp23_probe_0.txt\"], cmd = \"touch $@\")\n";
+    // A workspace left behind by a harness version without the journal: the probe is already there once.
+    std::fs::write(&build, format!("{orig}{probe}")).unwrap();
+    {
+        let _g = WsEdits::start(&dir);
+        append(&build, probe);
+        assert_eq!(std::fs::read_to_string(&build).unwrap(), format!("{orig}{probe}"), "never defined twice");
+        append(&build, "\n# wp23 reconcile edit\n");
+    }
+    assert_eq!(std::fs::read_to_string(&build).unwrap(), orig, "undone when the run ends");
+    assert!(!dir.join("wp23-edits.json").exists());
+    // A killed run (no Drop): the next run undoes its edits first.
+    let g = WsEdits::start(&dir);
+    append(&build, probe);
+    std::mem::forget(g);
+    *JOURNAL.lock().unwrap() = None;
+    assert!(std::fs::read_to_string(&build).unwrap().contains("wp23_probe_0"));
+    drop(WsEdits::start(&dir));
+    assert_eq!(std::fs::read_to_string(&build).unwrap(), orig);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn dir_names(dir: &Path, prefix: &str) -> Vec<String> {
@@ -194,6 +271,8 @@ fn perf_r1m_real_bazel() {
     let ws = std::fs::canonicalize(ws).unwrap();
     let state = PathBuf::from(std::env::var("GD_PERF_STATE").unwrap());
     std::fs::create_dir_all(&state).unwrap();
+    // Before the T0 walk: an interrupted earlier run's probe targets are gone before anything reads the workspace.
+    let _edits = WsEdits::start(&state);
     let bazel = PathBuf::from(std::env::var("GD_PERF_BAZEL").unwrap_or_else(|_| "/opt/homebrew/bin/bazel".into()));
     let qob = std::env::var("GD_PERF_LANE").map_or(true, |l| l != "main");
     let format =
@@ -217,6 +296,9 @@ fn perf_r1m_real_bazel() {
             last = Some(w);
         }
         let w = last.unwrap();
+        // The daemon's walk is always a first one (page cache as Bazel and the previous run left it): reported too,
+        // so the daemon's figure is compared with the right one (release gate F-9).
+        emit("t0_walk_first", v[0], "s", "the first of the 3 walks (the one a daemon start does)");
         emit(
             "t0_walk",
             median(&mut v),
@@ -430,10 +512,15 @@ fn perf_r1m_real_bazel() {
         let mut out = child.stdout.take().unwrap();
         let mut r = RecordReader::streaming(format, &ws.to_string_lossy());
         let mut buf = vec![0u8; 1 << 20];
-        let (mut n, mut bad, mut missing) = (0u64, 0u64, 0u64);
+        let (mut n, mut bad, mut missing, mut skipped) = (0u64, 0u64, 0u64, 0u64);
         let tok = CancelToken::new();
         let mut check = |pkgs: Vec<gd_daemon::index::records::PkgTargets>| {
             for p in pkgs {
+                if !compared_with_the_index(&p) {
+                    // `.bazelbsp/config` (written by a T2 sync) and the like: excluded by design (§5.4.2).
+                    skipped += p.targets.len() as u64;
+                    continue;
+                }
                 for tr in p.targets {
                     n += 1;
                     let label = gd_index::display_label(&format!("//{}:{}", p.pkg, tr.name));
@@ -481,7 +568,8 @@ fn perf_r1m_real_bazel() {
             "mismatches",
             &format!(
                 "{n} records of one unsharded `kind(rule, //...)` (exit {:?}) vs the index ({indexed_rules} targets incl. T0 hints of \
-             rule-less packages): {missing} missing, {bad} differing in kind/srcs/deps; {:.0} s",
+             rule-less packages): {missing} missing, {bad} differing in kind/srcs/deps; {skipped} records of packages the \
+             index excludes by design (`.bazelbsp`, `.git`, `bazel-*`) not compared; {:.0} s",
                 st.code(),
                 t.elapsed().as_secs_f64()
             ),
@@ -707,4 +795,57 @@ fn perf_r1m_real_bazel() {
     ix.shutdown();
     lanes.shutdown();
     let _ = BazelStatus::Success;
+}
+
+/// Whether a package of an unsharded `kind(rule, //...)` is compared with the index: not the ones T0 skips and the
+/// full T1 drops from Bazel's package list (`.bazelbsp/config` after a sync; release gate round 2).
+fn compared_with_the_index(p: &gd_daemon::index::records::PkgTargets) -> bool {
+    p.repo.is_empty() && !gd_daemon::index::t1_full::t0_skipped_package(&p.pkg)
+}
+
+#[test]
+fn unsharded_comparison_skips_packages_the_index_excludes() {
+    let line = |pkg: &str, name: &str| {
+        serde_json::json!({"type": "RULE", "rule": {"name": format!("//{pkg}:{name}"), "ruleClass": "cc_library",
+            "location": format!("/ws/{pkg}/BUILD.bazel:1:1")}})
+        .to_string()
+    };
+    let text = [line(".bazelbsp/config", "module_container"), line("a", "x"), line("a/.bazelbsp/x", "y")].join("\n");
+    let mut r = RecordReader::buffered(IndexFormat::Json, "/ws");
+    r.feed(format!("{text}\n").as_bytes());
+    let pkgs = r.finish();
+    assert_eq!(pkgs.len(), 3, "{:?}", pkgs.iter().map(|p| &p.pkg).collect::<Vec<_>>());
+    let kept: Vec<&str> = pkgs.iter().filter(|p| compared_with_the_index(p)).map(|p| p.pkg.as_str()).collect();
+    assert_eq!(kept, vec!["a"]);
+}
+
+/// T0 walk of a generated workspace at the daemon's QoS and at default QoS, alternating (F-9 of the release gate:
+/// the daemon's first walk vs the harness median). `GD_PERF_WS=<gen>/workspace [GD_PERF_RUNS=5]`.
+#[test]
+#[ignore = "Ref benchmark: needs GD_PERF_WS (generated R1M workspace)"]
+fn perf_t0_walk_qos() {
+    let Ok(ws) = std::env::var("GD_PERF_WS") else { return };
+    let ws = std::fs::canonicalize(ws).unwrap();
+    let runs: usize = std::env::var("GD_PERF_RUNS").ok().and_then(|r| r.parse().ok()).unwrap_or(5);
+    let threads: usize = std::env::var("GD_PERF_THREADS").ok().and_then(|r| r.parse().ok()).unwrap_or(0);
+    let (mut bg, mut fg) = (Vec::new(), Vec::new());
+    for i in 0..runs * 2 {
+        let background = (i % 2 == 0) != std::env::var("GD_PERF_FIRST").is_ok_and(|f| f == "default");
+        let w = t0_walk::walk(&t0_walk::WalkConfig {
+            workspace: ws.clone(),
+            skip_abs: Vec::new(),
+            threads,
+            background,
+            hints: true,
+        });
+        println!(
+            "walk background={background}: {} ms, {} packages, {} entries",
+            w.walk_ms,
+            w.packages.len(),
+            w.entries
+        );
+        if background { bg.push(w.walk_ms as f64 / 1000.0) } else { fg.push(w.walk_ms as f64 / 1000.0) }
+    }
+    emit("t0_walk_daemon_qos", median(&mut bg), "s", &format!("median of {runs}; worker QoS as in the daemon"));
+    emit("t0_walk_default_qos", median(&mut fg), "s", &format!("median of {runs}; default QoS"));
 }

@@ -1378,3 +1378,81 @@ No `iface-v3` signature changed; no Cargo file and no `Cargo.lock` touched; no o
   scope) with `graph.edges{kinds: compile|runtime|exports|other}` (v2.1 `DEP_ATTRS`; `data` edges exist only in the
   daemon); run configurations must equal the golden as the in-scope prefix (§4.9 #35 "scope first"), anything after
   it must be out of scope.
+
+## v3 integrator (2026-12-07): WP31 blockers
+
+- **`crates/gd-daemon/src/main.rs`**: the production `Wiring` now starts every package (WP22 query handlers, WP22b
+  lanes, WP23 indexer, WP24b sync/builds/runs; `forward_t1_to`, `started` hooks). `examples/gleisdreieckd_wired.rs`
+  is deleted; `scripts/e2e-daemon.sh` builds and installs the real `gleisdreieckd` (`--engine` is gone).
+- **WP23 (`index/mod.rs`)**: `impl gd_daemon::sync::IndexAccess for Indexer` (additive): `snapshot` = the query
+  context's snapshot; `put_aspect` is a new `Msg::PutAspect` handled on the indexer thread (`Store::put_aspect`, then
+  `install(None)`); it blocks the caller (the sync's thread) until the commit is done and fails only once the indexer
+  has stopped.
+- **gd-proto (additive)**: `gd_proto::BUILD_ID` (`GD_BUILD_ID` at compile time when non-empty, else the workspace
+  version) and `gd_proto::build_id_compatible(proto, client, daemon)` (proto 0.x: empty or equal; ≥ 1.0: always).
+  The plugin sends `gd_proto::BUILD_ID` (was `gleisdreieck-plugin-<version>`); `gd_daemon::config::BUILD_ID` is
+  `gd_proto::BUILD_ID` and `dispatch.rs` uses the function. A plugin and a daemon built from one tree always match.
+- **`scripts/check.sh`**: the TCP policy grep allows `std::net::Shutdown` (`UnixStream::shutdown`); any other
+  `std::net::` path, `TcpStream`/`TcpListener`/`UdpSocket`/WebSocket stays forbidden.
+
+## v3 round-1 fixer "runtest" (2026-12-07): gd-runtest / gd-engine
+
+- **gd-runtest (additive)**: `configs::v21_scope_tags_allowed(tags, allow_manual) -> bool`, v2.1's sync-query tag
+  filter `attr("tags", "^((?!manual|no-ide).)*$", …)` (substring match over the tag list; only `no-ide` when
+  `allow_manual_targets_sync`; a tag with a Java line terminator fails too). **WP24b, please**: use it in
+  `sync/runconfigs.rs` `export` so the scope tier is `in_scope && v21_scope_tags_allowed(..)` (manual/no-ide tests
+  currently land in tier 0).
+- **gd-engine (behaviour)**: `resting_status` no longer hides a later, different `SyncStatus::Failed` behind the
+  `TooLarge` status: it shows "Bazel: sync failed" with that message and the marker's reason on the next tooltip line
+  (the marker and its no-auto-sync rule stay). The marker's own failure still shows the `TooLarge::STATUS` text.
+
+## v3 round-1 fixer "daemon-core" (2026-12-07): gd-proto / gd-daemon server, lifecycle, sys
+
+- **gd-proto (behaviour + additive)**: `WireLimits` no longer derives `Default`; `Default` (and every field a peer
+  omits) is the new `WireLimits::PROTOCOL` (`max_frame` 1 MiB, `max_inflight` 16, `max_files_changed` 2000,
+  `max_unacked` 4096), never 0. New `frame::MAX_UNACKED` (4096), `frame::ACK_EVERY` (2048) and
+  `WireLimits::effective_max_unacked()` (0 → 4096, else clamped to `[2048, 4096]`). **Plugin (WP25), please**:
+  use `reply.limits.effective_max_unacked()` in `set_max_unacked` (it clamps only from below today).
+  `FrameDecoder::default()` already accepted `MAX_FRAME`; a test now pins it.
+- **gd-daemon server (behaviour)**: the query pool queues editor-class requests ahead of every queued non-editor
+  request; the request path (connection reader/writer, dispatcher, pool) runs at `QOS_CLASS_USER_INITIATED` on macOS
+  (`sys::set_interactive_qos`, S-18). `status{root}` resolves `root` to the spelling a session opened
+  (`RootRegistry::known_root`: exact, else same canonical path, else the canonical path). An accepted connection
+  whose peer already hung up (macOS `EINVAL` from `setsockopt`) is dropped without a "connection setup" log line.
+- **gd-daemon CLI**: `status`/`index --project P` send the canonical path of `P`.
+
+## v3 round-1 fixer "daemon-sync" (2026-12-07): gd-daemon sync / lanes
+
+- **`runconfigs.list` (behaviour)**: the project-scope tier is `in_scope && gd_runtest::configs::v21_scope_tags_allowed
+  (tags, allow_manual_targets_sync)` (`manual`/`no-ide` tests rank after the scope, as v2.1 never listed them). The
+  scope of a root without a sync in this daemon run is derived from its project view (was: no scope tier). The top-k
+  export runs on a per-root background thread (background QoS, cancelled by newer inputs, checked every 1 024
+  targets); a call waits ≤ 300 ms and otherwise answers `NotReady` with `retry_ms` 250 (the plugin's tick refetches).
+- **T2 driver thread** (`gd-t2`) runs at background QoS like the info pool (S-18).
+- **T2/T3 aspect commits (behaviour)**: infos of one label in a commit batch are merged as v2.1 merges them
+  (`sync::t2::merge_same_label` over `gd_sync::graph::TargetGraph`: target-configuration info primary, `executable`
+  or-ed, deps/srcs united) and a label an earlier shard of the same sync committed is merged with that record. The
+  store keeps the last record per label, so a tool also built in the exec configuration (`//tools:stamp`) lost its
+  `executable_info` depending on BEP order (ws-minimal from a warm cache).
+
+## v3 round-2 fixer "daemon-core" (2026-12-07): editor latency (gate F-2), gd-proto / gd-daemon server, sys
+
+- **gd-proto (additive)**: `DaemonHealth.latency: Vec<ClassLatency>` (`status.daemon.latency`, omitted when empty;
+  not in `root.open`/`root.update` replies): per call class with requests, the daemon-side latency since start,
+  from the dispatcher taking a request to its reply written ("dispatch → written", §1.4, §17.3): `count`,
+  `p50_us`/`p99_us`/`max_us`, `over_3ms`/`over_5ms`, `buckets` over the new `LATENCY_BOUNDS_US` (trailing zeros left
+  out) and p99/max per stage (`inbox` frame read → dispatcher, outside the total; `queue`; `run`; `write`). Helpers
+  `latency_bucket`, `latency_percentile_us`, `latency_diff` (a window between two readings). Goldens 0.1 re-blessed
+  (`status*`, `root.open`, `root.update`: the sample carries one editor entry). **Tools (WP27/WP31, please)**:
+  `daemon-e2e scale`/`bench` can report the daemon-side editor p99 of the T2 window by diffing `buckets` before and
+  after the sync; the daemon log has a `latency (60 s): …` line per minute with the slowest editor requests and their
+  stages.
+- **gd-daemon server (behaviour)**: editor fast path. An editor-class request of an attached session whose server
+  deadline is ≤ `conn::FAST_PATH_MAX_DEADLINE_MS` (20 ms; the class default is 5) runs on the connection's reader
+  thread (no dispatcher, no pool), unless a session-changing built-in of the same connection (`hello`, `root.*`,
+  `daemon.shutdown`) is still with the dispatcher. The deadline counts from the frame's receipt. Its reply (and any
+  pending `Ack`) is written by the answering thread with a non-blocking `send`; the rest goes to the writer thread
+  first. Reader threads run at `QOS_CLASS_USER_INTERACTIVE` on macOS (`sys::set_editor_qos`); the dispatcher, pool
+  and writers stay at `USER_INITIATED`. Editor requests with a longer explicit deadline keep the pool path.
+  Cancelling a fast-path request is moot (it runs before the reader reads the `cancel`).
+- **gd-daemon sys**: `send_nowait(stream, buf)` (`MSG_DONTWAIT`, `MSG_NOSIGNAL` on Linux), `set_editor_qos()`.

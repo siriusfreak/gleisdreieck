@@ -381,6 +381,13 @@ impl<T> Default for Page<T> {
     }
 }
 
+/// The v2.1 merge of one label's summaries, `newer` over `older`: exactly what [`TargetIndex::merge`] does per label
+/// (field rules documented there). The daemon store uses it to serve a T1 summary with its aspect record merged on
+/// top (an aspect summary over a query summary), like the v2.1 engine after a sync.
+pub fn merge_summary(older: TargetSummary, newer: TargetSummary) -> TargetSummary {
+    crate::merge_one(older, newer)
+}
+
 /// One dependency edge row (`graph.edges`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct EdgeRow {

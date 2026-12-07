@@ -42,17 +42,75 @@ pub fn bazel_menu(p: &Gleisdreieck, root: &str) -> Vec<StatusMenuEntry> {
 
 /// Shows the `bazel` item of the invoking window (`text` such as "Bazel: synced") with [`bazel_menu`] and sets the
 /// view badge: "!" while out of date or after a failed sync, cleared after a successful sync (§4.6).
+/// In daemon mode the tooltip always ends with the §7.4 index-server line ([`with_index_line`]).
 pub fn show_status(p: &Gleisdreieck, root: &str, text: &str, tooltip: &str) -> Result<(), Error> {
-    let item = StatusItem {
-        text: text.to_string(),
-        tooltip: (!tooltip.is_empty()).then(|| tooltip.to_string()),
-        command: None,
-    };
+    let tooltip = with_index_line(p, root, tooltip);
+    let item = StatusItem { text: text.to_string(), tooltip: (!tooltip.is_empty()).then_some(tooltip), command: None };
     host::set_window_status_item_menu(BAZEL_ITEM, &item, &bazel_menu(p, root))?;
     if let Some(badge) = badge_for(text) {
         host::set_view_badge(crate::ui::targets::VIEW, badge)?;
     }
     Ok(())
+}
+
+/// The Bazel server the daemon runs the index queries on (`queryServer` as the daemon resolved it, §5.3.6, §3.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexServer {
+    /// The user's own Bazel server (`queryServer = main`, the default, §16.6 item 4).
+    Main,
+    /// A second Bazel server in the query output base (`queryServer = separate`).
+    Separate,
+}
+
+/// Above this many targets of the last T1, the `main` line also states the main-lane tax (§7.4, §17.4).
+pub const MAIN_TAX_TARGETS: u64 = 200_000;
+
+/// The §7.4 status tooltip index-server line (exact texts; `targets` = the last T1's target count).
+pub fn index_server_line(server: IndexServer, targets: u64) -> String {
+    match server {
+        IndexServer::Separate => "Index: separate Bazel server (queryServer = separate).".to_string(),
+        IndexServer::Main if targets <= MAIN_TAX_TARGETS => {
+            "Index: uses your Bazel server (queryServer = main).".to_string()
+        }
+        IndexServer::Main => format!(
+            "Index: uses your Bazel server (queryServer = main). With {} targets loaded, every Bazel command in this \
+             workspace can start a few seconds later (about 2.5 s at 1 million targets). Set queryServer = separate to \
+             avoid this; indexing then runs a second Bazel server.",
+            crate::daemon::messages::thousands(targets)
+        ),
+    }
+}
+
+/// The daemon-resolved index server of a root's last reported status: the daemon reports `bazel.qob` exactly while
+/// its query lane is enabled (`queryServer = separate`; `lanes::fill_status`), so a status without it means `main`.
+/// The daemon's value is used, never the IDE setting (`daemon.toml [settings]` and the first session win, §3.8).
+pub fn index_server_of(status: &gd_proto::WorkspaceStatus) -> IndexServer {
+    if status.bazel.qob.is_some() { IndexServer::Separate } else { IndexServer::Main }
+}
+
+/// The §7.4 index-server line of a daemon-mode root whose `root.open` was answered; `None` otherwise.
+pub fn daemon_index_line(p: &Gleisdreieck, root: &str) -> Option<String> {
+    if !crate::daemon::is_daemon(p, root) {
+        return None;
+    }
+    let state = p.roots.get(root)?.daemon.as_ref()?.state.as_ref()?;
+    // The daemon's reported counters (not a local index read, §6.3).
+    let gd_proto::WorkspaceStatus { index: counters, .. } = &state.status;
+    Some(index_server_line(index_server_of(&state.status), counters.targets))
+}
+
+/// `tooltip` with the root's [`daemon_index_line`] appended as its last line (once; unchanged outside daemon mode).
+pub fn with_index_line(p: &Gleisdreieck, root: &str, tooltip: &str) -> String {
+    match daemon_index_line(p, root) {
+        Some(line) if !tooltip.contains(&line) => {
+            if tooltip.is_empty() {
+                line
+            } else {
+                format!("{tooltip}\n{line}")
+            }
+        }
+        _ => tooltip.to_string(),
+    }
 }
 
 /// The badge change for a status text: `Some(Some("!"))` set, `Some(None)` clear, `None` unchanged.

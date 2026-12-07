@@ -619,6 +619,58 @@ fn perf_ref() {
     }
 }
 
+/// Diagnostic (daemon steady state, v3 release gate round 2): the process that built the base serves it — a first
+/// build into an empty store, the commit, a search suite, then steady footprint / RSS 10 s later. Prints the
+/// snapshot's resident bytes and the memory at each step.
+#[test]
+#[ignore = "diagnostic (needs GD_STORE_NDJSON)"]
+fn diag_steady_after_build() {
+    let Some((q, index, scale)) = ref_env() else { return };
+    let _ = std::fs::remove_dir_all(&index);
+    let step = |what: &str| {
+        let (r, f) = mem_mib();
+        println!("DIAG {what}: footprint {f:.0} MiB, RSS {r:.0} MiB");
+    };
+    step("start");
+    let mut s = Store::open(store_cfg(&index, &scale)).unwrap();
+    let mut b = s.begin_base(BaseMeta::default(), None).unwrap();
+    feed(&q.join("main.ndjson"), &mut b, 1);
+    step("fed");
+    s.commit_base(b).unwrap();
+    step("committed");
+    let snap = s.snapshot();
+    println!("DIAG resident {:.1} MiB", snap.resident_bytes() as f64 / 1048576.0);
+    let tok = CancelToken::new();
+    let mut rng = Lcg::new(7);
+    let n = snap.stats().targets as usize;
+    let mut lat = Vec::new();
+    for i in 0..2000usize {
+        let Some(l) = snap.label(TargetId(rng.below(n) as u32)) else { continue };
+        let len = 1 + (i % 12).min(l.len().saturating_sub(1));
+        let start = rng.below(l.len() - len + 1);
+        let Some(q) = l.get(start..start + len) else { continue };
+        let t = Instant::now();
+        snap.search(q, &SearchFilter::default(), 50, None, &tok).unwrap();
+        lat.push(ms(t.elapsed()));
+    }
+    println!("DIAG search p50 {:.2} p99 {:.2} ms", percentile(&mut lat.clone(), 0.5), percentile(&mut lat, 0.99));
+    step("suite");
+    std::thread::sleep(Duration::from_secs(10));
+    step("steady");
+    // The allocator's regions (empty `Malloc Large` = freed blocks waiting for deferred reclaim).
+    let pid = std::process::id().to_string();
+    if let Ok(o) = std::process::Command::new("vmmap").args(["--summary", &pid]).output() {
+        for l in
+            String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with("Malloc") || l.starts_with("Physical"))
+        {
+            println!("DIAG {l}");
+        }
+    }
+    drop(snap);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&index);
+}
+
 /// Diagnostic: loops the search mix over `GD_STORE_INDEX` for `GD_STORE_LOOP_S` seconds (profile with `sample`).
 #[test]
 #[ignore = "diagnostic"]

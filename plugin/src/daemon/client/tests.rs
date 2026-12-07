@@ -279,3 +279,41 @@ fn closed_peer_with_exhausted_credit_is_detected_dead() {
     client.with(|c| assert_eq!(c.dead(), Some(Dead::Eof)));
     assert_eq!(peer.stats().blocked_writes, 0);
 }
+
+/// Gate items 2/9: the host's `read` is not free even with timeout 0 (it waits on a timer: 3–14 ms seen under load),
+/// and every editor call starts with a 0 ms collect. Without a pending request or unacked bytes nothing can arrive,
+/// so no `read` is made; with one, the collect still reads (and the reply is applied).
+#[test]
+fn idle_collects_make_no_host_read() {
+    let peer = ScriptedPeer::default();
+    let client = ready_client(peer.clone());
+    // The handshake's bytes are acked by the reply's arrival or by the next read.
+    client.with(|c| {
+        c.collect(&mut IpcBudget::tick(), None);
+    });
+    let before = peer.stats().reads;
+    client.with(|c| {
+        assert!(!c.expects_bytes());
+        for _ in 0..5 {
+            assert!(!c.collect(&mut IpcBudget::editor(), None));
+        }
+    });
+    assert_eq!(peer.stats().reads, before, "idle collects read nothing");
+    // A pending request: the collect reads and applies its reply.
+    peer.on("status", |_| Script::reply(&gd_proto::WorkspaceStatus::default()).after(5));
+    let id = client.with(|c| {
+        c.send::<methods::Status>(&methods::RootRef { root: "/ws".into() }, Purpose::Wait, &mut IpcBudget::none())
+            .unwrap()
+    });
+    client.with(|c| assert!(c.expects_bytes()));
+    peer.advance(10);
+    client.with(|c| {
+        c.collect(&mut IpcBudget::editor(), None);
+        assert!(c.take::<methods::Status>(id).is_some(), "the reply was read");
+    });
+    assert!(peer.stats().reads > before);
+    // A collect that waits (ticks give a just-sent `events.poll` 0–2 ms) still reads.
+    let n = peer.stats().reads;
+    client.with(|c| c.collect_with(&mut IpcBudget::tick(), None, 2));
+    assert!(peer.stats().reads > n);
+}

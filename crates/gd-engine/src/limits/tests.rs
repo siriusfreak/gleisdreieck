@@ -518,6 +518,46 @@ fn reopen_with_marker_starts_no_automatic_sync() {
     }
 }
 
+/// Regression (WP24a-1 verification): a later failure while the `TooLarge` marker is set is not hidden behind the
+/// "too large" status; the marker's reason stays in the tooltip, and the marker's own failure still shows "too large".
+#[test]
+fn later_failure_is_not_hidden_by_the_too_large_marker() {
+    let t = TooLarge::new(Guard::Targets, 40_000u64, 52_000u64);
+    let mut state = crate::ProjectState::new(ROOT);
+    state.too_large = Some(t);
+    state.status = SyncStatus::Failed(t.reason());
+    assert_eq!(crate::engine::resting_status(&state, 0), (TooLarge::STATUS.to_string(), t.reason()));
+    state.status = SyncStatus::Failed("ERROR: no such package 'x'".into());
+    let (text, tip) = crate::engine::resting_status(&state, 0);
+    assert_eq!(text, "Bazel: sync failed");
+    assert_eq!(tip, format!("ERROR: no such package 'x'\n{}", t.reason()));
+    state.status = SyncStatus::Syncing;
+    assert_eq!(crate::engine::resting_status(&state, 0).0, "Bazel: syncing");
+
+    // End to end: reopen with the marker, then a manual quick sync whose query fails.
+    let mut io = io_with(&["01-info.json"]);
+    let mut meta = Meta::new(ROOT);
+    meta.too_large = Some(t);
+    meta.save(&mut io).unwrap();
+    io.push_transcript(Transcript::simple(
+        &["query", "--query_file="],
+        "",
+        "ERROR: Skipping '//...': no such package 'broken'\n",
+        7,
+    ));
+    let s = Settings::default();
+    let mut e = Engine::new();
+    e.open_project(&mut io, ROOT, &s);
+    let mut effects = e.submit(&mut io, ROOT, &s, Request::QuickSync).unwrap().1.effects;
+    effects.extend(run(&mut io, &mut e));
+    assert_eq!(finished(&effects), vec![(JobKind::QuickSync, false)], "{}", outputs(&effects));
+    let (text, tip) = last_status(&effects);
+    assert_eq!(text, "Bazel: sync failed", "{tip}");
+    assert!(tip.ends_with(&t.reason()), "{tip}");
+    assert!(!tip.starts_with(&t.reason()), "the new failure comes first: {tip}");
+    assert_eq!(e.project(ROOT).unwrap().too_large, Some(t), "the marker stays");
+}
+
 /// `note_build_files`: ≥ 10 000 BUILD files mark the root large (tooltip, meta); the first open then runs only the
 /// guarded quick sync, no automatic full sync; fewer files clear the mark.
 #[test]

@@ -1,9 +1,14 @@
 //! External sort of byte records (§5.6.3): records are buffered up to a byte limit, sorted by their bytes, spilled as
-//! run files (`len u32 | bytes` each) and merged k-way. Record encodings are chosen so that byte order is the wanted
-//! order (big-endian integers, `\0`-terminated strings).
+//! run files and merged k-way. Record encodings are chosen so that byte order is the wanted order (big-endian
+//! integers, `\0`-terminated strings).
+//!
+//! Run formats: durable runs (the package runs of a resumable build, adopted by a later process) are `len u32 | bytes`
+//! per record. Runs that never outlive the sorter (the files and edges sorts of a base write, compaction) are
+//! front-coded against the previous record of the run (`shared varint | suffix len varint | suffix`): sorted file paths
+//! and edge destination labels share most of their bytes, so these runs take a fraction of the disk (S-17 disk peak).
 
 use crate::StoreError;
-use crate::codec::le_u32;
+use crate::codec::{W, le_u32};
 use crate::fsutil::{fail, io_at, sync_dir};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -16,6 +21,8 @@ pub(crate) struct ExtSorter {
     dir: PathBuf,
     prefix: String,
     durable: bool,
+    /// Front-coded run records (every non-durable sorter).
+    fc: bool,
     buf: Vec<u8>,
     idx: Vec<(u32, u32)>,
     limit: usize,
@@ -25,12 +32,14 @@ pub(crate) struct ExtSorter {
 }
 
 impl ExtSorter {
-    /// Runs are named `<dir>/<prefix><n>.run`; `durable` runs are written to `.tmp`, fsynced and renamed.
+    /// Runs are named `<dir>/<prefix><n>.run`; `durable` runs are written to `.tmp`, fsynced and renamed (and keep the
+    /// `len u32 | bytes` format a resumed build reads); other runs are front-coded.
     pub(crate) fn new(dir: &Path, prefix: &str, limit: usize, durable: bool) -> Self {
         ExtSorter {
             dir: dir.to_path_buf(),
             prefix: prefix.to_string(),
             durable,
+            fc: !durable,
             buf: Vec::new(),
             idx: Vec::new(),
             limit: limit.max(1 << 16),
@@ -56,6 +65,12 @@ impl ExtSorter {
     }
 
     pub(crate) fn push(&mut self, rec: &[u8]) -> Result<(), StoreError> {
+        if self.buf.capacity() == 0 {
+            // Reserved once at the full limit (pages are touched only as records arrive): growing by doubling would
+            // free a block of every smaller size on the way, which the allocator keeps (footprint, §1.4 rule 2).
+            self.buf.reserve_exact(self.limit);
+            self.idx.reserve_exact(self.limit / 8);
+        }
         let off = u32::try_from(self.buf.len()).ok();
         let len = u32::try_from(rec.len()).ok();
         match (off, len) {
@@ -93,15 +108,12 @@ impl ExtSorter {
         let tmp = self.dir.join(format!("{name}.tmp"));
         let path = self.dir.join(format!("{name}.run"));
         {
-            let f = File::create(&tmp).map_err(|e| io_at(&tmp, e))?;
-            let mut w = BufWriter::with_capacity(1 << 20, f);
+            let mut w = RunWriter::create(&tmp, self.fc)?;
             for &(o, l) in &self.idx {
-                let rec = self.buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]);
-                w.write_all(&l.to_le_bytes()).map_err(|e| io_at(&tmp, e))?;
-                w.write_all(rec).map_err(|e| io_at(&tmp, e))?;
-                self.spilled += 4 + u64::from(l);
+                w.put(self.buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]))?;
             }
-            let f = w.into_inner().map_err(|e| io_at(&tmp, e.into_error()))?;
+            self.spilled += w.len;
+            let f = w.into_file()?;
             if self.durable {
                 crate::fsutil::fsync(&f).map_err(|e| io_at(&tmp, e))?;
             }
@@ -120,12 +132,25 @@ impl ExtSorter {
         Ok(())
     }
 
+    /// Spills the buffer and frees its memory (a sorter that only waits for its merge holds no buffer).
+    pub(crate) fn spill_and_free(&mut self) -> Result<(), StoreError> {
+        self.spill()?;
+        self.buf = Vec::new();
+        self.idx = Vec::new();
+        Ok(())
+    }
+
     /// The merged, sorted stream of every record pushed (and of adopted runs). More than [`MAX_FANIN`] runs (many
     /// small `shard_done` spills, halved shards) are first merged in groups into intermediate `.tmp` runs, so the
-    /// final merge never holds more than `MAX_FANIN` files and read buffers open. The original runs stay untouched
-    /// (a resumed build still finds them); `.tmp` files are dropped on resume.
-    pub(crate) fn finish(mut self) -> Result<Merge, StoreError> {
+    /// final merge never holds more than `MAX_FANIN` files and read buffers open. `.tmp` files are dropped on resume.
+    ///
+    /// `release = false`: the original runs stay untouched (a resumed build still finds them). `release = true`: every
+    /// run file is deleted as soon as it is consumed (after its intermediate pass, or when the final merge reaches its
+    /// end), so the disk the runs take is given back while the merged stream is written elsewhere (S-17). The caller
+    /// must have made the runs unreferenced first (a resumable build drops its `build.json`).
+    pub(crate) fn finish(mut self, release: bool) -> Result<Merge, StoreError> {
         self.sort_mem();
+        let fc = self.fc;
         let mut runs = std::mem::take(&mut self.runs);
         let mut pass = 0u32;
         while runs.len() > MAX_FANIN {
@@ -136,28 +161,26 @@ impl ExtSorter {
                     continue;
                 }
                 let path = self.dir.join(format!("{}merge-{pass}-{gi:06}.tmp", self.prefix));
-                let mut m = Merge::new(open_runs(group)?)?;
-                let f = File::create(&path).map_err(|e| io_at(&path, e))?;
-                let mut w = BufWriter::with_capacity(1 << 20, f);
+                let mut m = Merge::new(open_runs(group, fc, false)?)?;
+                let mut w = RunWriter::create(&path, fc)?;
                 let mut rec = Vec::new();
                 while m.next_into(&mut rec)? {
-                    let len = u32::try_from(rec.len()).map_err(|_| StoreError::Io("record too large".into()))?;
-                    w.write_all(&len.to_le_bytes()).map_err(|e| io_at(&path, e))?;
-                    w.write_all(&rec).map_err(|e| io_at(&path, e))?;
+                    w.put(&rec)?;
                 }
-                w.flush().map_err(|e| io_at(&path, e))?;
+                drop(w.into_file()?);
+                drop(m);
+                // Inputs of this group are consumed: intermediates always, originals when released.
+                for r in group {
+                    if release || is_intermediate(r) {
+                        let _ = std::fs::remove_file(r);
+                    }
+                }
                 next.push(path);
-            }
-            // Intermediate inputs of this pass are consumed.
-            for r in &runs {
-                if is_intermediate(r) && !next.contains(r) {
-                    let _ = std::fs::remove_file(r);
-                }
             }
             runs = next;
             pass += 1;
         }
-        let mut sources = open_runs(&runs)?;
+        let mut sources = open_runs(&runs, fc, release)?;
         // Open handles keep the data readable; intermediate files need no other cleanup.
         #[cfg(unix)]
         for r in runs.iter().filter(|r| is_intermediate(r)) {
@@ -181,18 +204,154 @@ fn is_intermediate(p: &Path) -> bool {
     p.extension().is_some_and(|x| x == "tmp")
 }
 
-fn open_runs(runs: &[PathBuf]) -> Result<Vec<Source>, StoreError> {
+/// `release`: each file is deleted when its source reaches the end.
+fn open_runs(runs: &[PathBuf], fc: bool, release: bool) -> Result<Vec<Source>, StoreError> {
     let mut sources = Vec::with_capacity(runs.len());
     for r in runs {
         let f = File::open(r).map_err(|e| io_at(r, e))?;
-        sources.push(Source::File(BufReader::with_capacity(1 << 18, f), r.clone()));
+        sources.push(Source::File(RunReader {
+            r: Some(BufReader::with_capacity(1 << 18, f)),
+            path: r.clone(),
+            fc,
+            prev: Vec::new(),
+            release,
+        }));
     }
     Ok(sources)
 }
 
+/// Writes one run file in either format.
+struct RunWriter {
+    w: BufWriter<File>,
+    path: PathBuf,
+    fc: bool,
+    prev: Vec<u8>,
+    head: Vec<u8>,
+    /// Bytes written.
+    len: u64,
+}
+
+impl RunWriter {
+    fn create(path: &Path, fc: bool) -> Result<RunWriter, StoreError> {
+        let f = File::create(path).map_err(|e| io_at(path, e))?;
+        Ok(RunWriter {
+            w: BufWriter::with_capacity(1 << 20, f),
+            path: path.to_path_buf(),
+            fc,
+            prev: Vec::new(),
+            head: Vec::new(),
+            len: 0,
+        })
+    }
+
+    fn put(&mut self, rec: &[u8]) -> Result<(), StoreError> {
+        let len = u32::try_from(rec.len()).map_err(|_| StoreError::Io("record too large".into()))?;
+        let body = if self.fc {
+            let shared = self.prev.iter().zip(rec).take_while(|(a, b)| a == b).count();
+            let mut h = W(std::mem::take(&mut self.head));
+            h.0.clear();
+            h.var(shared as u64);
+            h.var((rec.len() - shared) as u64);
+            self.head = h.0;
+            self.prev.truncate(shared);
+            self.prev.extend_from_slice(rec.get(shared..).unwrap_or(&[]));
+            rec.get(shared..).unwrap_or(&[])
+        } else {
+            self.head.clear();
+            self.head.extend_from_slice(&len.to_le_bytes());
+            rec
+        };
+        self.w.write_all(&self.head).map_err(|e| io_at(&self.path, e))?;
+        self.w.write_all(body).map_err(|e| io_at(&self.path, e))?;
+        self.len += (self.head.len() + body.len()) as u64;
+        Ok(())
+    }
+
+    fn into_file(self) -> Result<File, StoreError> {
+        let path = self.path;
+        self.w.into_inner().map_err(|e| io_at(&path, e.into_error()))
+    }
+}
+
+/// Reads one run file in either format.
+struct RunReader {
+    /// `None` once the end was reached.
+    r: Option<BufReader<File>>,
+    path: PathBuf,
+    fc: bool,
+    /// The previous record (front-coded runs).
+    prev: Vec<u8>,
+    /// Delete the file at the end.
+    release: bool,
+}
+
+impl RunReader {
+    fn next(&mut self, out: &mut Vec<u8>) -> Result<bool, StoreError> {
+        let Some(r) = self.r.as_mut() else { return Ok(false) };
+        let first = if self.fc { read_var(r, &self.path, true)? } else { read_u32(r, &self.path)?.map(u64::from) };
+        let Some(first) = first else {
+            // The end: close the file, then give its disk back.
+            self.r = None;
+            self.prev = Vec::new();
+            if self.release {
+                let _ = std::fs::remove_file(&self.path);
+            }
+            return Ok(false);
+        };
+        let corrupt = || StoreError::Corrupt(format!("{}: bad run record", self.path.display()));
+        if self.fc {
+            let shared = usize::try_from(first).map_err(|_| corrupt())?;
+            let suffix = read_var(r, &self.path, false)?.and_then(|v| usize::try_from(v).ok()).ok_or_else(corrupt)?;
+            if shared > self.prev.len() || suffix > u32::MAX as usize {
+                return Err(corrupt());
+            }
+            self.prev.truncate(shared);
+            self.prev.resize(shared + suffix, 0);
+            r.read_exact(self.prev.get_mut(shared..).unwrap_or(&mut [])).map_err(|e| io_at(&self.path, e))?;
+            out.extend_from_slice(&self.prev);
+        } else {
+            out.resize(usize::try_from(first).map_err(|_| corrupt())?, 0);
+            r.read_exact(out).map_err(|e| io_at(&self.path, e))?;
+        }
+        Ok(true)
+    }
+}
+
+/// A little-endian u32; `None` at a clean end of file.
+fn read_u32(r: &mut BufReader<File>, path: &Path) -> Result<Option<u32>, StoreError> {
+    let mut b = [0u8; 4];
+    match r.read_exact(&mut b) {
+        Ok(()) => Ok(Some(le_u32(&b))),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(io_at(path, e)),
+    }
+}
+
+/// A LEB128 varint; `None` at a clean end of file when `eof_ok` (an end inside a varint is an error).
+fn read_var(r: &mut BufReader<File>, path: &Path, eof_ok: bool) -> Result<Option<u64>, StoreError> {
+    let mut v = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let mut b = [0u8; 1];
+        match r.read_exact(&mut b) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && eof_ok && shift == 0 => return Ok(None),
+            Err(e) => return Err(io_at(path, e)),
+        }
+        if shift >= 64 {
+            return Err(StoreError::Corrupt(format!("{}: varint too long", path.display())));
+        }
+        v |= u64::from(b[0] & 0x7f) << shift;
+        if b[0] & 0x80 == 0 {
+            return Ok(Some(v));
+        }
+        shift += 7;
+    }
+}
+
 enum Source {
     Mem { buf: Vec<u8>, idx: Vec<(u32, u32)>, pos: usize },
-    File(BufReader<File>, PathBuf),
+    File(RunReader),
 }
 
 impl Source {
@@ -201,25 +360,23 @@ impl Source {
         out.clear();
         match self {
             Source::Mem { buf, idx, pos } => {
-                let Some(&(o, l)) = idx.get(*pos) else { return Ok(false) };
+                let Some(&(o, l)) = idx.get(*pos) else {
+                    // Consumed: the memory goes back now, not when the merge is dropped.
+                    *buf = Vec::new();
+                    *idx = Vec::new();
+                    return Ok(false);
+                };
                 *pos += 1;
                 out.extend_from_slice(buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]));
                 Ok(true)
             }
-            Source::File(r, path) => {
-                let mut len = [0u8; 4];
-                match r.read_exact(&mut len) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
-                    Err(e) => return Err(io_at(path, e)),
-                }
-                out.resize(le_u32(&len) as usize, 0);
-                r.read_exact(out).map_err(|e| io_at(path, e))?;
-                Ok(true)
-            }
+            Source::File(r) => r.next(out),
         }
     }
 }
+
+/// Largest record buffer a merge recycles.
+const KEEP_BUFFER: usize = 1 << 20;
 
 /// k-way merge over sorted runs.
 pub(crate) struct Merge {
@@ -245,6 +402,10 @@ impl Merge {
     pub(crate) fn next_into(&mut self, out: &mut Vec<u8>) -> Result<bool, StoreError> {
         let Some(Reverse((rec, i))) = self.heap.pop() else { return Ok(false) };
         let mut buf = std::mem::replace(out, rec);
+        // A buffer grown by one large record is not kept circulating for the rest of the merge.
+        if buf.capacity() > KEEP_BUFFER {
+            buf = Vec::new();
+        }
         if let Some(s) = self.sources.get_mut(i)
             && s.next(&mut buf)?
         {
@@ -284,7 +445,7 @@ mod tests {
             all.push(r);
         }
         assert!(s.spilled() > 0);
-        let mut m = s.finish().unwrap();
+        let mut m = s.finish(false).unwrap();
         let mut got = Vec::new();
         while let Some(r) = m.next_rec().unwrap() {
             got.push(r);
@@ -311,7 +472,7 @@ mod tests {
         }
         s.push(b"in-memory").unwrap();
         all.push(b"in-memory".to_vec());
-        let mut m = s.finish().unwrap();
+        let mut m = s.finish(false).unwrap();
         let mut got = Vec::new();
         while let Some(r) = m.next_rec().unwrap() {
             got.push(r);
@@ -324,5 +485,80 @@ mod tests {
         assert_eq!(names.iter().filter(|n| n.ends_with(".run")).count(), runs);
         assert!(!names.iter().any(|n| n.ends_with(".tmp")), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Non-durable runs are front-coded: sorted records with long shared prefixes (edge destination labels, file
+    /// paths) take a fraction of the raw `len | bytes` size, and read back identically, also through intermediate
+    /// passes.
+    #[test]
+    fn front_coded_runs_are_small_and_exact() {
+        let dir = crate::tests::util::tempdir("extsort-fc");
+        let mut raw = ExtSorter::new(&dir, "raw-", 0, true);
+        let mut fc = ExtSorter::new(&dir, "fc-", 0, false);
+        let mut rng = gd_core::testutil::Lcg::new(9);
+        let mut all: Vec<Vec<u8>> = Vec::new();
+        for i in 0..60_000u32 {
+            let mut r =
+                format!("\0services/payments/ledger/impl/{}\0lib_{}\0", rng.below(40), rng.below(30)).into_bytes();
+            r.extend_from_slice(&i.to_be_bytes());
+            r.push(rng.below(5) as u8);
+            if i % 997 == 0 {
+                r.clear();
+            }
+            raw.push(&r).unwrap();
+            fc.push(&r).unwrap();
+            all.push(r);
+        }
+        raw.spill().unwrap();
+        fc.spill().unwrap();
+        assert!(fc.spilled() * 4 < raw.spilled(), "front-coded {} vs raw {}", fc.spilled(), raw.spilled());
+        all.sort();
+        for s in [raw, fc] {
+            let mut m = s.finish(false).unwrap();
+            let mut got = Vec::new();
+            while let Some(r) = m.next_rec().unwrap() {
+                got.push(r);
+            }
+            assert!(got == all);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `finish(true)`: every run file (original and intermediate) is gone once the merge has consumed it; the stream is
+    /// unchanged.
+    #[test]
+    fn released_runs_are_deleted_once_consumed() {
+        for runs in [5usize, MAX_FANIN + 9] {
+            let dir = crate::tests::util::tempdir("extsort-release");
+            for durable in [true, false] {
+                let prefix = if durable { "d-" } else { "n-" };
+                let mut s = ExtSorter::new(&dir, prefix, 0, durable);
+                let mut all: Vec<Vec<u8>> = Vec::new();
+                for i in 0..runs * 3 {
+                    let r = format!("k{:05}", (i * 7919) % 10_007).into_bytes();
+                    s.push(&r).unwrap();
+                    all.push(r);
+                    if i % 3 == 2 {
+                        s.spill().unwrap();
+                    }
+                }
+                let files = |d: &Path| {
+                    std::fs::read_dir(d)
+                        .unwrap()
+                        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(prefix))
+                        .count()
+                };
+                assert_eq!(files(&dir), runs);
+                let mut m = s.finish(true).unwrap();
+                let mut got = Vec::new();
+                while let Some(r) = m.next_rec().unwrap() {
+                    got.push(r);
+                }
+                all.sort();
+                assert_eq!(got, all);
+                assert_eq!(files(&dir), 0, "runs={runs} durable={durable}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

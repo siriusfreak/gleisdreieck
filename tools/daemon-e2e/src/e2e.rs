@@ -188,7 +188,7 @@ fn daemon_index(s: &mut Session, scope: &Scope) -> Result<(Value, usize, std::co
         let infos = s.call::<m::TargetInfo>(&m::LabelsParams { labels: chunk.to_vec() })?;
         for (l, i) in chunk.iter().zip(infos) {
             let sum = i.ok_or_else(|| format!("target.info: no record for {l}"))?.summary;
-            if Scope::tags_allowed(&sum.tags) {
+            if Scope::v21_query_keeps(&sum.kind, &sum.tags) {
                 sums.push(sum);
             }
         }
@@ -411,16 +411,17 @@ pub fn e2e(args: &[String]) -> Result<i32, String> {
         let (idx, _, _) = daemon_index(&mut s, &scope)?;
         let text = golden::pretty(&idx);
         write(&out, "index-after-sync.json", &text)?;
-        let want: Value =
-            serde_json::from_str(&read(&gold.join("outputBase/index.json"))?).map_err(|e| e.to_string())?;
-        let want = golden::canonical_index(&want);
-        let want_main = golden::main_repo_only(&want);
+        let load = |rel: &str| -> Result<Value, String> {
+            serde_json::from_str(&read(&gold.join(rel))?).map_err(|e| format!("{rel}: {e}"))
+        };
+        // Summaries from the outputBase golden, dependency lists from T1's (`graph.edges` is the T1 graph).
+        let want = golden::after_sync_index(&load("query/index.json")?, &load("outputBase/index.json")?);
         compare_text(
             &mut r,
             "index-after-sync",
-            &golden::pretty(&want_main),
+            &golden::pretty(&want),
             &text,
-            "index after the sync (main repository)",
+            "index after the sync (main repository; aspect summaries, T1 edges)",
         );
     }
 

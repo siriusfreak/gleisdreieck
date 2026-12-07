@@ -8,7 +8,8 @@
 #
 # v3 policy greps (D14, §10.1; no Rust lint covers them):
 #   - no TCP/UDP/WebSocket in the daemon, its protocol, store, launcher, tools and the plugin (the daemon transport is
-#     a Unix domain socket only; never TCP, no loopback WebSocket, no other listener);
+#     a Unix domain socket only; never TCP, no loopback WebSocket, no other listener). `std::net::Shutdown` is
+#     allowed: `UnixStream::shutdown` takes it; any other `std::net::` path is not;
 #   - `unsafe` only in crates/gd-daemon/src/sys/ and tools/gd-launcher/src/sys.rs (test-only allocators under
 #     tests/ are exempt).
 #
@@ -22,7 +23,7 @@ cd "$ROOT"
 
 # Never linked into the wasm (each starts with `compile_error!("native only")` or is a host tool).
 NATIVE_ONLY=(gd-cli xtask gd-hostio-std gd-store gd-daemon gd-launcher fake-bazel daemon-e2e)
-FLAGS=(${CARGO_FLAGS:-})
+read -r -a FLAGS <<< "${CARGO_FLAGS:-}"
 
 step() { printf '\n==> %s\n' "$*"; }
 is_native_only() { local c; for c in "${NATIVE_ONLY[@]}"; do [ "$c" = "$1" ] && return 0; done; return 1; }
@@ -37,7 +38,8 @@ policy() {
     done
     if [ ${#tcp_dirs[@]} -gt 0 ]; then
         hits=$(grep -rnE --include='*.rs' \
-            'TcpStream|TcpListener|UdpSocket|std::net::|ToSocketAddrs|[Ww]eb[Ss]ocket|host::net_' "${tcp_dirs[@]}" \
+            'TcpStream|TcpListener|UdpSocket|std::net::([^S]|S[^h]|Sh[^u]|$)|ToSocketAddrs|[Ww]eb[Ss]ocket|host::net_' \
+            "${tcp_dirs[@]}" \
             | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
         if [ -n "$hits" ]; then
             printf 'check.sh: TCP/WebSocket use is forbidden in the daemon and the plugin (D14):\n%s\n' "$hits"
@@ -49,7 +51,7 @@ policy() {
         | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
         | grep -vE '^(crates/gd-daemon/src/sys/|tools/gd-launcher/src/sys\.rs:)' || true)
     if [ -n "$hits" ]; then
-        printf 'check.sh: `unsafe` outside crates/gd-daemon/src/sys/ and tools/gd-launcher/src/sys.rs:\n%s\n' "$hits"
+        printf 'check.sh: %s outside crates/gd-daemon/src/sys/ and tools/gd-launcher/src/sys.rs:\n%s\n' "\`unsafe\`" "$hits"
         bad=1
     fi
     return $bad
@@ -79,8 +81,9 @@ else
         PKGS+=(-p "$c")
         is_native_only "$c" || WASM_PKGS+=(-p "$c")
     done
-    step "cargo fmt --check"
-    cargo fmt --all --check
+    # Only the named packages: another package's unformatted work in progress must not fail this package's check.
+    step "cargo fmt --check: $*"
+    cargo fmt "${PKGS[@]}" --check
     step "cargo clippy (native, all targets): $*"
     cargo clippy ${FLAGS[@]+"${FLAGS[@]}"} "${PKGS[@]}" --all-targets -- -D warnings
     if [ ${#WASM_PKGS[@]} -gt 0 ]; then

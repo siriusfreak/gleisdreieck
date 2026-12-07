@@ -92,3 +92,13 @@ fn json_escaping() {
     assert_eq!(json_str("a\"b\\c\n"), r#""a\"b\\c\u000a""#);
     assert_eq!(json_str("ü"), "\"ü\"");
 }
+
+/// §10.1: the crate denies `unsafe` (only the `sys` module is allowed it), and so does the daemon binary's root.
+#[test]
+fn unsafe_is_denied_at_the_crate_roots() {
+    let launcher = include_str!("main.rs");
+    assert!(launcher.contains("\n#![deny(unsafe_code)]"), "gd-launcher main.rs lost #![deny(unsafe_code)]");
+    assert_eq!(launcher.matches("#[allow(unsafe_code)]").count(), 1, "only `mod sys` may allow unsafe");
+    let daemon = include_str!("../../../crates/gd-daemon/src/main.rs");
+    assert!(daemon.contains("\n#![deny(unsafe_code)]"), "gleisdreieckd main.rs lost #![deny(unsafe_code)]");
+}

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by scripts/runtime/*.sh. Paths of the runtime harness (docs/runtime-harness.md).
 GD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GD_NIGHTLY_TAG="${GD_NIGHTLY_TAG:-v0.1.58-nightly.20261205}"

@@ -110,6 +110,69 @@ fn unsynced_and_foreign_views() {
     assert!(matches!(v.body, Body::Message(_)));
 }
 
+/// A plugin whose root's meta carries a `TooLarge` marker (the state after a sync stopped at an in-IDE guard and a
+/// restart), with the sample index kept.
+fn too_large_plugin() -> (crate::state::Gleisdreieck, gd_engine::TooLarge) {
+    use gd_engine::persist::{Meta, SnapshotCommit, root_hash};
+    let t = gd_engine::TooLarge::new(gd_engine::Guard::Targets, 40_000, 40_001);
+    let mut p = crate::state::Gleisdreieck {
+        caps: crate::state::CapSet::from_capabilities(&ALL_CAPS.iter().map(|c| (*c).to_string()).collect::<Vec<_>>()),
+        ..Default::default()
+    };
+    p.roots.insert(ROOT.to_string(), crate::state::ProjectUi::default());
+    let mut index = gd_index::TargetIndex::default();
+    index.targets = crate::run::testutil::sample_targets();
+    index.finish();
+    let mut io = gd_engine::fake::FakeIo::new();
+    let mut c = SnapshotCommit::new(&root_hash(ROOT));
+    c.write_shard(&mut io, "{}").unwrap();
+    c.write_index(&mut io, &index).unwrap();
+    c.write_runconfigs(&mut io, "[]").unwrap();
+    let mut meta = Meta::new(ROOT);
+    meta.too_large = Some(t);
+    c.commit(&mut io, &mut meta, 1, gd_sync::snapshot::Outcome::Complete).unwrap();
+    assert!(p.engine.preload(&mut io, ROOT, u32::MAX));
+    assert_eq!(p.engine.project(ROOT).unwrap().too_large, Some(t));
+    (p, t)
+}
+
+#[test]
+fn a_too_large_root_shows_the_large_repository_row_above_the_kept_targets() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    host.add_file("/project/MODULE.bazel", "");
+    let (mut p, _) = too_large_plugin();
+    let ctx = host.invocation();
+    let v = render(&mut p, VIEW, None, &ctx).unwrap();
+    let t = tree(&v);
+    assert_eq!(t[0], (LARGE_KEY.to_string(), None, gd_engine::TooLarge::ROW.to_string()));
+    // The previous targets stay (editing and the tree keep working).
+    assert_eq!(&keys(&v)[1..], ["p:", "p:cc", "d:go", "d:java", "p:py", "d:tools"]);
+    let status = v.status.as_deref().unwrap();
+    assert!(status.contains("too large for in-IDE mode"), "{status}");
+    // Activating the row opens (here: creates) the project view.
+    handle(&mut p, VIEW, ViewEvent::Activate(LARGE_KEY.into()), &ctx).unwrap();
+    assert_eq!(host.opened_locations(), [("/project/.bazelbsp/.bazelproject".to_string(), 0, 0)]);
+    // Without the marker there is no such row.
+    let mut q = plugin(ALL_CAPS);
+    assert!(!keys(&render(&mut q, VIEW, None, &ctx).unwrap()).iter().any(|k| k == LARGE_KEY));
+}
+
+#[test]
+fn the_too_large_marker_does_not_hide_a_later_failure() {
+    use gd_engine::SyncStatus;
+    let (_, t) = too_large_plugin();
+    // The failure that set the marker reads "too large" once.
+    assert_eq!(local_when(&SyncStatus::Failed(t.reason()), Some(&t), 0), "too large for in-IDE mode");
+    // A later failure (a partial sync) keeps its own word; the marker is named next to it.
+    let later = SyncStatus::Failed("bazel query failed (exit 7)".into());
+    assert_eq!(local_when(&later, Some(&t), 0), "sync failed · too large for in-IDE mode");
+    assert_eq!(local_when(&later, None, 0), "sync failed");
+    assert_eq!(local_when(&SyncStatus::OutOfDate, Some(&t), 0), "out of date · too large for in-IDE mode");
+    let synced = SyncStatus::Synced { at_ms: 0, partial: false };
+    assert_eq!(local_when(&synced, Some(&t), 30_000), "synced just now · too large for in-IDE mode");
+    assert_eq!(local_when(&synced, None, 30_000), "synced just now");
+}
+
 #[test]
 fn details_show_info_build_query_and_deps() {
     let host = MockHost::install().with_capabilities(ALL_CAPS);

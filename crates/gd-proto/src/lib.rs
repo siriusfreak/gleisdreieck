@@ -42,6 +42,21 @@ use serde_json::value::RawValue;
 /// The protocol version of this build (0.x = exact match + `build_id` until the first daemon release, §4.11).
 pub const PROTO: ProtoVersion = ProtoVersion { major: 0, minor: 1 };
 
+/// The build id of this build, the same string on both sides of the socket (§4.11 proto 0.x): `GD_BUILD_ID` at
+/// compile time, else the workspace version. The plugin sends it in `hello.client.build_id`, the daemon reports it in
+/// `hello.daemon.build_id`; both take it from here so a plugin and a daemon built from one tree always match.
+pub const BUILD_ID: &str = match option_env!("GD_BUILD_ID") {
+    Some(s) if !s.is_empty() => s,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+/// The proto 0.x build-id rule (§4.11), used by the daemon for plugin clients: an empty client id (a tool that does
+/// not know its build) is accepted, otherwise the ids must be equal. From proto 1.0 on, the protocol version alone
+/// decides (always `true`).
+pub fn build_id_compatible(proto: ProtoVersion, client: &str, daemon: &str) -> bool {
+    proto.major != 0 || client.is_empty() || client == daemon
+}
+
 /// A protocol version.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(default)]

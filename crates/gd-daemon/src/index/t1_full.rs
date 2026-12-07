@@ -67,6 +67,14 @@ impl T1Job {
         serde_json::from_slice(&std::fs::read(path).ok()?).ok()
     }
 
+    /// The next shard to submit: the first one neither done, dropped nor `finishing` (whose records are complete but
+    /// not yet marked done; it counts as done), and whether it is the last one.
+    pub fn next_undone(&self, finishing: Option<u32>) -> Option<(u32, bool)> {
+        let done: HashSet<u32> = self.done.iter().chain(&self.dropped).chain(&finishing).copied().collect();
+        let n = self.shards.len();
+        (0..n as u32).find(|i| !done.contains(i)).map(|i| (i, done.len() + 1 >= n))
+    }
+
     fn total_packages(&self) -> u64 {
         let dropped: HashSet<u32> = self.dropped.iter().copied().collect();
         self.shards
@@ -107,6 +115,11 @@ pub struct FullT1 {
     pub seen: HashMap<u32, HashSet<String>>,
     /// Packages to re-query (split groups).
     pub requery: BTreeSet<String>,
+    /// When the last shard attempt's Bazel command ended (until the next shard is submitted or the commit starts).
+    pub ended: Option<std::time::Instant>,
+    /// Indexer time between a shard's end and the next submission (or the commit), per shard: the part of the
+    /// daemon share (§1.4 rule 3) that is ours rather than the lanes' P2 gap or the store commit.
+    pub between: Vec<std::time::Duration>,
 }
 
 impl FullT1 {
@@ -156,8 +169,8 @@ pub enum ShardOutcome {
 pub enum ShardMsg {
     /// Complete package groups of an attempt (`bytes` = query output they came from, for the backpressure).
     Records { key: u64, shard: u32, attempt: u32, seq: u64, pkgs: Vec<PkgTargets>, bytes: u64 },
-    /// The attempt ended.
-    End { key: u64, shard: u32, attempt: u32, seq: u64, outcome: ShardOutcome },
+    /// The attempt ended (`ended` = when its Bazel command ended).
+    End { key: u64, shard: u32, attempt: u32, seq: u64, outcome: ShardOutcome, ended: std::time::Instant },
 }
 
 fn write_query_inv(dir: &std::path::Path, name: &str, expr: &str, format: IndexFormat) -> Invocation {
@@ -248,6 +261,7 @@ impl JobBody for ShardBody {
     }
 
     fn finished(&mut self, end: &AttemptEnd) -> After {
+        let ended = std::time::Instant::now();
         let _ = std::fs::remove_file(self.dir.join(format!("q-{}-{}.txt", self.key, self.shard)));
         crate::lifecycle::log::line(&format!(
             "index: shard {} attempt {} ({} packages) exit {:?} {:?} after {} ms (Bazel {} ms), {} output bytes",
@@ -267,6 +281,7 @@ impl JobBody for ShardBody {
                 attempt: me.attempt,
                 seq: me.cur_seq,
                 outcome: o,
+                ended,
             }));
         };
         if end.cancelled {
@@ -302,6 +317,15 @@ impl JobBody for ShardBody {
             }
         }
     }
+}
+
+/// Main-repository packages the T0 walk skips (`.git`/`.bazelbsp` directories at any depth, `bazel-*` at the root)
+/// and that the index must not show either: Bazel's `//...` lists e.g. the plugin's own `.bazelbsp/config` package
+/// after a sync (§5.4.2: "`.bazelbsp` is excluded by T0, not by query subtraction"). Comparisons of the index with an
+/// unsharded `kind(rule, //...)` must skip these packages too.
+pub fn t0_skipped_package(pkg: &str) -> bool {
+    pkg.split('/').next().is_some_and(|first| first.starts_with("bazel-"))
+        || pkg.split('/').any(|c| c == ".git" || c == ".bazelbsp")
 }
 
 /// The job body of the authoritative package list.
@@ -383,6 +407,8 @@ impl Driver {
                         shard: None,
                         seen: HashMap::new(),
                         requery: BTreeSet::new(),
+                        ended: None,
+                        between: Vec::new(),
                     });
                     self.next_shard();
                     return;
@@ -429,6 +455,8 @@ impl Driver {
             shard: None,
             seen: HashMap::new(),
             requery: BTreeSet::new(),
+            ended: None,
+            between: Vec::new(),
         });
         self.status(Phase::Indexing { done: 0, total: None }, format!("Index: refreshing ({reason})"), true);
     }
@@ -475,7 +503,7 @@ impl Driver {
         let repo = full.repo.clone();
         let mut local: Vec<String> = Vec::new();
         let mut packages: Vec<String> = if repo.is_empty() {
-            e.packages.into_iter().filter(|p| !p.starts_with("@@")).collect()
+            e.packages.into_iter().filter(|p| !p.starts_with("@@") && !t0_skipped_package(p)).collect()
         } else {
             let prefix = format!("@@{repo}//");
             e.packages.into_iter().filter_map(|p| p.strip_prefix(&prefix).map(str::to_string)).collect()
@@ -499,8 +527,13 @@ impl Driver {
             // former (named by the list's errors) are queried, so that they are flagged PKG_FAILED; the latter are
             // indexed as empty packages without a query (instead of staying T0 hints).
             let listed: BTreeSet<String> = packages.iter().cloned().collect();
-            let errs: Vec<String> =
-                e.err.failed.iter().filter(|p| !p.starts_with("@@") && !listed.contains(*p)).cloned().collect();
+            let errs: Vec<String> = e
+                .err
+                .failed
+                .iter()
+                .filter(|p| !p.starts_with("@@") && !listed.contains(*p) && !t0_skipped_package(p))
+                .cloned()
+                .collect();
             let t0_only: Vec<String> = self.t0.packages.keys().filter(|p| !listed.contains(*p)).cloned().collect();
             let only_bazel = listed.iter().filter(|p| !self.t0.packages.contains_key(*p)).count();
             if only_bazel + t0_only.len() + errs.len() > 0 {
@@ -567,13 +600,22 @@ impl Driver {
 
     /// Submits the next undone shard, or commits.
     pub(crate) fn next_shard(&mut self) {
-        let Some(full) = self.full.as_mut() else { return };
+        self.submit_next(None);
+    }
+
+    /// Submits the next undone shard other than `finishing` (a shard whose records are complete but not yet marked
+    /// done); without one, and with `finishing = None`, re-queries split packages or commits. Returns whether a shard
+    /// was submitted.
+    fn submit_next(&mut self, finishing: Option<u32>) -> bool {
+        let Some(full) = self.full.as_mut() else { return false };
         if full.job.is_some() {
-            return;
+            return false;
         }
-        let done: HashSet<u32> = full.plan.done.iter().chain(&full.plan.dropped).copied().collect();
-        let next = (0..full.plan.shards.len() as u32).find(|i| !done.contains(i));
-        let Some(i) = next else {
+        let Some((i, last)) = full.plan.next_undone(finishing) else {
+            if finishing.is_some() {
+                // The finishing shard is the last one: it is marked done first, then this runs again.
+                return false;
+            }
             if !full.requery.is_empty() {
                 let pkgs: Vec<String> = std::mem::take(&mut full.requery).into_iter().collect();
                 crate::lifecycle::log::line(&format!(
@@ -582,19 +624,17 @@ impl Driver {
                 ));
                 full.plan.shards.push(pkgs);
                 full.persist(&self.cfg);
-                self.next_shard();
-                return;
+                return self.submit_next(None);
             }
             self.commit_full();
-            return;
+            return false;
         };
         if !self.shared.may_run() {
             // Resumed when the gate opens (pump → start_full is not re-run; poll from tick).
-            return;
+            return false;
         }
         let n = full.plan.shards.len();
         let packages = full.plan.shards.get(i as usize).cloned().unwrap_or_default();
-        let last = done.len() + 1 >= n;
         let body = ShardBody {
             key: full.key,
             shard: i,
@@ -625,8 +665,12 @@ impl Driver {
         spec.lane = LaneChoice::Index;
         spec.probe_heap_after = last;
         full.seen.clear();
+        if let Some(e) = full.ended.take() {
+            full.between.push(e.elapsed());
+        }
         full.shard = Some(i);
         full.job = Some(self.lanes.submit(spec, Box::new(body)));
+        true
     }
 
     pub(crate) fn on_shard(&mut self, m: ShardMsg) {
@@ -658,10 +702,11 @@ impl Driver {
                     }
                 }
             }
-            ShardMsg::End { key, shard, attempt, seq, outcome } => {
+            ShardMsg::End { key, shard, attempt, seq, outcome, ended } => {
                 let Some(full) = self.full.as_mut().filter(|f| f.key == key && f.shard == Some(shard)) else { return };
                 full.job = None;
                 full.shard = None;
+                full.ended = Some(ended);
                 match outcome {
                     ShardOutcome::Cancelled => {
                         crate::lifecycle::log::line("index: full T1 cancelled; resumable");
@@ -672,7 +717,12 @@ impl Driver {
                     }
                     ShardOutcome::Halve { code, err } => self.halve(shard, attempt, seq, code, err),
                     ShardOutcome::Done { code, err, too_large, split, parse_errors } => {
-                        self.shard_done(shard, attempt, seq, code, err, too_large, split, parse_errors)
+                        // Pipelining: the next shard's Bazel command starts before this shard's records are spilled
+                        // and marked done (sort, fsync, `jobs/t1.json`), so that indexer time overlaps Bazel time
+                        // instead of adding to the daemon share (§1.4 rule 3). A crash in between re-runs this shard.
+                        let seen = full.seen.remove(&attempt).unwrap_or_default();
+                        self.submit_next(Some(shard));
+                        self.shard_done(shard, attempt, seq, code, err, too_large, split, parse_errors, seen)
                     }
                 }
             }
@@ -707,12 +757,12 @@ impl Driver {
         too_large: BTreeSet<(String, String)>,
         split: BTreeSet<(String, String)>,
         parse_errors: u64,
+        seen: HashSet<String>,
     ) {
         let snap = self.store.snapshot();
         let Some(full) = self.full.as_ref() else { return };
         let repo = full.repo.clone();
         let packages: Vec<String> = full.plan.shards.get(shard as usize).cloned().unwrap_or_default();
-        let seen: HashSet<String> = full.seen.get(&attempt).cloned().unwrap_or_default();
         let ext_key = |p: &str| if repo.is_empty() { p.to_string() } else { format!("@@{repo}//{p}") };
         let mut failed: BTreeSet<String> = BTreeSet::new();
         for p in &packages {
@@ -835,6 +885,9 @@ impl Driver {
     fn commit_full(&mut self) {
         let Some(mut full) = self.full.take() else { return };
         let Some(b) = full.builder.take() else { return };
+        if let Some(e) = full.ended.take() {
+            full.between.push(e.elapsed());
+        }
         let repo = full.repo.clone();
         self.status(
             Phase::Indexing { done: full.plan.packages_done, total: Some(full.plan.packages_done) },
@@ -869,10 +922,14 @@ impl Driver {
                     self.ext.indexed(&repo);
                 }
                 crate::lifecycle::log::line(&format!(
-                    "index: full T1 {} committed as generation {g} in {} ms (commit), {} packages",
+                    "index: full T1 {} committed as generation {g} in {} ms (commit), {} packages; indexer {} ms \
+                     between shards (max {} ms, {} shards)",
                     if repo.is_empty() { "//...".to_string() } else { format!("@@{repo}//...") },
                     started.elapsed().as_millis(),
-                    full.plan.packages_done
+                    full.plan.packages_done,
+                    full.between.iter().sum::<std::time::Duration>().as_millis(),
+                    full.between.iter().max().copied().unwrap_or_default().as_millis(),
+                    full.between.len()
                 ));
                 self.install(Some(Vec::new()));
                 self.refresh_disk();

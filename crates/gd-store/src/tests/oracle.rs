@@ -407,3 +407,68 @@ fn oracle_parallel_search() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Packages larger than a run record part (512 targets) are written as several parts and streamed into the base
+/// (F-5 of the v3 release gate): unsorted targets with duplicated names (the last record of a name wins), competing
+/// candidates of the same package (a higher `query_seq` wins; on a tie the later shard), the whole oracle after the
+/// commit and after compaction (which rebuilds through the same parts).
+#[test]
+fn oracle_packages_in_parts() {
+    crate::fsutil::NO_SYNC.with(|c| c.set(true));
+    let mut rng = Lcg::new(4242);
+    let mut pkgs = random_workspace(&mut rng, 12, 1400);
+    let mut model: Model = BTreeMap::new();
+    let dir = tempdir("oracle-parts");
+    let mut store = Store::open(cfg(&dir)).unwrap();
+    let mut b = store.begin_base(BaseMeta::default(), None).unwrap();
+    let mut big: Vec<String> = Vec::new();
+    for (i, p) in pkgs.iter_mut().enumerate() {
+        let shard = (i % 3) as u32;
+        let want = p.clone();
+        if p.targets.len() > 600 {
+            big.push(p.pkg.clone());
+            // Unsorted, and every 7th name repeated earlier with another kind: the later (original) record wins.
+            p.targets.reverse();
+            let dups: Vec<TargetRecord> = p
+                .targets
+                .iter()
+                .step_by(7)
+                .map(|t| {
+                    let mut d = t.clone();
+                    d.kind = "genrule".into();
+                    d.deps.clear();
+                    d
+                })
+                .collect();
+            p.targets.splice(0..0, dups);
+            // A losing candidate first: an older query of the package with a different target set.
+            let mut old = want.clone();
+            old.targets.truncate(old.targets.len() / 2);
+            old.targets.push(target("only_in_old", "java_library"));
+            b.add_package(old, shard, 0, 1).unwrap();
+        }
+        b.add_package(p.clone(), shard, 0, 10 + i as u64).unwrap();
+        model.insert(want.pkg.clone(), want);
+    }
+    assert!(big.len() >= 3, "{big:?}: packages in parts");
+    // A tie on query_seq: the later shard's record wins.
+    let first = model.get(&big[0]).unwrap().clone();
+    let mut tie = first.clone();
+    tie.targets.push(target("from_the_later_shard", "java_test"));
+    b.add_package(first.clone(), 1, 0, 500).unwrap();
+    b.add_package(tie.clone(), 2, 0, 500).unwrap();
+    model.insert(tie.pkg.clone(), tie);
+    for s in 0..3 {
+        b.shard_done(s, 0).unwrap();
+    }
+    store.commit_base(b).unwrap();
+    let snap = store.snapshot();
+    for p in &big {
+        assert!(snap.target_id(&format!("//{p}:only_in_old")).is_none(), "{p}");
+    }
+    compare(&snap, &model, &mut rng, "parts: base");
+    store.compact(&CancelToken::new()).unwrap();
+    compare(&store.snapshot(), &model, &mut rng, "parts: compacted");
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}

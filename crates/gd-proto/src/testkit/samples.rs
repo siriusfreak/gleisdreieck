@@ -28,6 +28,17 @@ fn s(x: &str) -> String {
     x.to_string()
 }
 
+/// Latency buckets with `(bucket, count)` set, trailing zeros left out (as the daemon sends them).
+fn latency_buckets(set: &[(usize, u64)]) -> Vec<u64> {
+    let mut v = vec![0; set.iter().map(|(i, _)| i + 1).max().unwrap_or(0)];
+    for &(i, n) in set {
+        if let Some(b) = v.get_mut(i) {
+            *b = n;
+        }
+    }
+    v
+}
+
 fn brief(label: &str, kind: &str, flags: u16) -> TargetBriefWire {
     TargetBriefWire {
         label: s(label),
@@ -132,7 +143,30 @@ fn status(phase: Phase, sync: SyncStatusWire) -> WorkspaceStatus {
             }),
         },
         sync,
-        daemon: DaemonHealth { rss_mb: 210, uptime_s: 3600, sessions: 2, version: s("3.0.0") },
+        daemon: DaemonHealth {
+            rss_mb: 210,
+            uptime_s: 3600,
+            sessions: 2,
+            version: s("3.0.0"),
+            latency: vec![ClassLatency {
+                class: s("editor"),
+                count: 3,
+                p50_us: 300,
+                p99_us: 6_000,
+                max_us: 5_120,
+                over_3ms: 1,
+                over_5ms: 1,
+                buckets: latency_buckets(&[(3, 1), (4, 1), (16, 1)]),
+                inbox_p99_us: 25,
+                inbox_max_us: 12,
+                queue_p99_us: 5_000,
+                queue_max_us: 4_700,
+                run_p99_us: 300,
+                run_max_us: 260,
+                write_p99_us: 25,
+                write_max_us: 20,
+            }],
+        },
     }
 }
 

@@ -230,9 +230,22 @@ pub fn read_bazelrc_chain(ws: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// The walk's shared work queue.
 struct Shared {
-    queue: Mutex<(Vec<String>, usize, bool)>,
+    queue: Mutex<Queue>,
     cv: Condvar,
+}
+
+#[derive(Default)]
+struct Queue {
+    /// Directories not yet taken (workspace-relative; `""` = the root).
+    dirs: Vec<String>,
+    /// Workers processing a directory.
+    busy: usize,
+    /// No directory left anywhere: workers exit.
+    done: bool,
+    /// Workers waiting for a directory.
+    waiting: usize,
 }
 
 struct Local {
@@ -275,8 +288,12 @@ impl Rules {
 
 /// Reads one file: (content hash, mtime ns, size, content).
 pub fn read_file(path: &Path) -> std::io::Result<(u64, i64, u64, Vec<u8>)> {
-    let bytes = std::fs::read(path)?;
-    let meta = std::fs::metadata(path)?;
+    use std::io::Read;
+    // One path lookup: the metadata comes from the open file (`fstat`), not from a second `stat` of the path.
+    let mut f = std::fs::File::open(path)?;
+    let meta = f.metadata()?;
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).saturating_add(1));
+    f.read_to_end(&mut bytes)?;
     Ok((gd_core::fnv1a64(&bytes), mtime_ns(&meta), meta.len(), bytes))
 }
 
@@ -319,6 +336,17 @@ pub fn scan_bzl(ws: &Path, path: &str) -> std::io::Result<WalkBzl> {
     Ok(WalkBzl { path: path.to_string(), hash, mtime_ns, size, raw_loads: s.loads })
 }
 
+/// Whether a regular file named `name` matters to the walk: BUILD files, `.bzl` files, repository markers (nested
+/// repository boundaries) and, at the root, the repository files of [`WalkResult::root_files`]. Non-UTF-8 names never
+/// match any of them.
+fn walk_relevant_file(name: &str, at_root: bool) -> bool {
+    name == "BUILD.bazel"
+        || name == "BUILD"
+        || name.ends_with(".bzl")
+        || REPO_MARKERS.contains(&name)
+        || (at_root && is_root_file(name))
+}
+
 fn process_dir(rules: &Rules, rel: &str, local: &mut Local, push: &mut Vec<String>) {
     let abs = if rel.is_empty() { rules.ws.clone() } else { rules.ws.join(rel) };
     let rd = match std::fs::read_dir(&abs) {
@@ -331,13 +359,19 @@ fn process_dir(rules: &Rules, rel: &str, local: &mut Local, push: &mut Vec<Strin
         }
     };
     local.dirs += 1;
+    let at_root = rel.is_empty();
+    // Only the entries the rules below look at are kept (3.9 M entries at R1M, almost all plain source files):
+    // directories, symlinks (resolved below), BUILD files, `.bzl` files and repository files.
     let mut names: Vec<(String, std::fs::FileType)> = Vec::new();
     for e in rd.flatten() {
         local.entries += 1;
         let Ok(ft) = e.file_type() else { continue };
-        names.push((e.file_name().to_string_lossy().into_owned(), ft));
+        let os = e.file_name();
+        if ft.is_file() && !os.to_str().is_some_and(|n| walk_relevant_file(n, at_root)) {
+            continue;
+        }
+        names.push((os.into_string().unwrap_or_else(|o| o.to_string_lossy().into_owned()), ft));
     }
-    let at_root = rel.is_empty();
     let is_file_like = |name: &str, ft: &std::fs::FileType| -> bool {
         ft.is_file() || (ft.is_symlink() && std::fs::metadata(abs.join(name)).is_ok_and(|m| m.is_file()))
     };
@@ -407,7 +441,8 @@ pub fn walk(cfg: &WalkConfig) -> WalkResult {
     } else {
         cfg.threads
     };
-    let shared = Shared { queue: Mutex::new((vec![String::new()], 0, false)), cv: Condvar::new() };
+    let shared =
+        Shared { queue: Mutex::new(Queue { dirs: vec![String::new()], ..Queue::default() }), cv: Condvar::new() };
     let mut locals: Vec<Local> = Vec::new();
     std::thread::scope(|s| {
         let mut handles = Vec::new();
@@ -430,30 +465,45 @@ pub fn walk(cfg: &WalkConfig) -> WalkResult {
                     entries: 0,
                 };
                 let mut push = Vec::new();
+                let mut next: Option<String> = None;
                 loop {
-                    let next = {
+                    let taken = next.take().or_else(|| {
                         let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                         loop {
-                            if let Some(d) = q.0.pop() {
-                                q.1 += 1;
-                                break Some(d);
+                            if let Some(d) = q.dirs.pop() {
+                                q.busy += 1;
+                                return Some(d);
                             }
-                            if q.1 == 0 || q.2 {
-                                q.2 = true;
+                            if q.busy == 0 || q.done {
+                                q.done = true;
                                 shared.cv.notify_all();
-                                break None;
+                                return None;
                             }
+                            q.waiting += 1;
                             q = shared.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                            q.waiting -= 1;
                         }
-                    };
-                    let Some(dir) = next else { break };
+                    });
+                    let Some(dir) = taken else { break };
                     process_dir(rules, &dir, &mut local, &mut push);
+                    // Depth first on this thread: one child is kept (no queue round trip), the rest is shared and
+                    // only as many idle workers are woken as there are new directories for them.
+                    next = push.pop();
+                    if next.is_some() && push.is_empty() {
+                        continue;
+                    }
                     let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-                    q.1 -= 1;
+                    if next.is_none() {
+                        q.busy -= 1;
+                    }
                     let n = push.len();
-                    q.0.append(&mut push);
-                    if n > 0 || q.1 == 0 {
+                    q.dirs.append(&mut push);
+                    if q.busy == 0 {
                         shared.cv.notify_all();
+                    } else {
+                        for _ in 0..n.min(q.waiting) {
+                            shared.cv.notify_one();
+                        }
                     }
                 }
                 local

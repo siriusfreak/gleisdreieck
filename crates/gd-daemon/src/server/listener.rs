@@ -87,7 +87,43 @@ fn accept_loop(listener: &UnixListener, shared: &Arc<Shared>, dispatch: &Sender<
         let id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
         // `spawn` announces the connection to the dispatcher before its reader runs.
         if let Err(e) = Conn::spawn(id, stream, shared.clone(), dispatch.clone()) {
-            crate::lifecycle::log::line(&format!("connection setup: {e}"));
+            // A peer that connected and hung up before it was accepted (liveness probes, the stop wake-up, a client
+            // that gave up) is routine, not a setup failure.
+            if !peer_gone(&e) {
+                crate::lifecycle::log::line(&format!("connection setup: {e}"));
+            }
         }
+    }
+}
+
+/// `e` (from setting up an accepted stream) means the peer had already closed its end: macOS answers
+/// `setsockopt(SO_RCVTIMEO/SO_SNDTIMEO)` on such a socket with `EINVAL`; other systems report the reset/pipe kinds.
+pub(crate) fn peer_gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind as K;
+    matches!(e.kind(), K::InvalidInput | K::ConnectionReset | K::ConnectionAborted | K::NotConnected | K::BrokenPipe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The error a socket whose peer already hung up gives on set-up (EINVAL on macOS, none on Linux) counts as
+    /// "peer gone" (it used to be logged as "connection setup: Invalid argument (os error 22)").
+    #[test]
+    fn accepted_stream_of_a_closed_peer_is_peer_gone() {
+        let d = std::env::temp_dir().join(format!("gdd-lst-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("s.sock");
+        let _ = std::fs::remove_file(&p);
+        let l = UnixListener::bind(&p).unwrap();
+        drop(UnixStream::connect(&p).unwrap());
+        let (s, _) = l.accept().unwrap();
+        if let Err(e) = s.set_read_timeout(Some(std::time::Duration::from_secs(1))) {
+            assert!(peer_gone(&e), "{e:?}");
+        }
+        assert!(peer_gone(&std::io::Error::from_raw_os_error(libc::EINVAL)));
+        assert!(!peer_gone(&std::io::Error::other("dispatcher gone")));
+        assert!(!peer_gone(&std::io::Error::from(std::io::ErrorKind::OutOfMemory)));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

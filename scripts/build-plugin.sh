@@ -9,7 +9,7 @@ cd "$ROOT"
 [ -f "$ROOT/scripts/env.sh" ] && source "$ROOT/scripts/env.sh"
 
 BUDGET=$((12 * 1024 * 1024))
-FLAGS=(${CARGO_FLAGS:-})
+read -r -a FLAGS <<< "${CARGO_FLAGS:-}"
 
 cargo build ${FLAGS[@]+"${FLAGS[@]}"} -p gleisdreieck --release --target wasm32-wasip2
 

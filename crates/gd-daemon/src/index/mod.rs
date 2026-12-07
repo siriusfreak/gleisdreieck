@@ -242,6 +242,7 @@ pub(crate) enum Msg {
     Shard(t1_full::ShardMsg),
     Delta(Box<t1_delta::DeltaEnd>),
     Info(extrepo::InfoEnd),
+    PutAspect { batch: Vec<gd_sync::reduce::InfoSummary>, reply: Sender<Result<u64, String>> },
     Flush(Sender<()>),
     Stop,
 }
@@ -399,6 +400,21 @@ impl Indexer {
     }
 }
 
+/// The sync's view of the index (WP24b, §5.6.7): snapshots come from the query context, aspect commits run on the
+/// indexer thread (the store's only writer) and install the new snapshot before they return.
+impl crate::sync::IndexAccess for Indexer {
+    fn snapshot(&self) -> Option<Arc<Snapshot>> {
+        self.query.as_ref().and_then(|q| q.snapshot().ok())
+    }
+
+    fn put_aspect(&self, batch: Vec<gd_sync::reduce::InfoSummary>) -> Result<u64, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.send(Msg::PutAspect { batch, reply: tx });
+        // The thread drops `tx` unanswered only when it stops (the daemon is shutting down).
+        rx.recv().map_err(|_| "the indexer stopped before the aspect records were stored".to_string())?
+    }
+}
+
 impl Drop for Indexer {
     fn drop(&mut self) {
         self.send(Msg::Stop);
@@ -515,10 +531,15 @@ impl Driver {
             crate::lifecycle::log::line(&format!("index: seeded from the worktree index at {from}"));
         }
         let meta = d.store.meta();
+        // A restarted daemon reports the persisted index, not zeros (WP31 checklist: `built_at_ms`/`disk_bytes` 0).
+        let built_at = if meta.t1_complete { base_built_at_ms(&d.cfg.store.dir) } else { 0 };
+        let disk = dir_bytes(&d.cfg.store.dir, 3);
         d.shared.update(|s| {
             s.t1_complete = meta.t1_complete;
             s.commit = meta.commit.clone();
             s.src_exts = d.t0.top_src_exts();
+            s.built_at_ms = built_at;
+            s.disk_bytes = disk;
         });
         d.install(None);
         d.start_walk(WalkPurpose::Startup);
@@ -594,6 +615,14 @@ impl Driver {
             Msg::Shard(m) => self.on_shard(m),
             Msg::Delta(e) => self.on_delta(*e),
             Msg::Info(e) => self.on_info(e),
+            // Aspect summaries of a T2/T3 shard (§5.6.7 `put_aspect`): the store's writer is this thread.
+            Msg::PutAspect { batch, reply } => {
+                let r = self.store.put_aspect(batch).map_err(|e| format!("index: cannot store aspect records: {e:?}"));
+                if r.is_ok() {
+                    self.install(None);
+                }
+                let _ = reply.send(r);
+            }
             Msg::Flush(tx) => {
                 let _ = tx.send(());
             }
@@ -618,7 +647,11 @@ impl Driver {
         }
         self.pump();
         self.save_t0(false);
-        let busy = self.walking || self.full.is_some() || !self.full_queue.is_empty();
+        // Queued or paused full T1 work the background gate holds back (no consenting root) does not keep the
+        // daemon busy: idle exit and upgrade re-exec must still happen (the full T1 resumes from its job file).
+        let running = self.full.as_ref().is_some_and(|f| f.job.is_some());
+        let pending = self.full.is_some() || !self.full_queue.is_empty();
+        let busy = self.walking || running || (pending && self.shared.may_run());
         self.shared.busy.store(busy, Ordering::SeqCst);
     }
 
@@ -983,6 +1016,40 @@ fn open_store(cfg: &IndexConfig) -> Result<Store, String> {
             Ok(s)
         }
     }
+}
+
+/// When the committed main-repository base was built (ms since the epoch; 0 = none): the newest modification time of
+/// the files in the store's `base-<n>` directory. [`Store::open`] removes every uncommitted top-level `base-*`, so
+/// the one left is the committed base; file times (not the directory's) survive the hard links of seeding.
+pub fn base_built_at_ms(store_dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(store_dir) else { return 0 };
+    let mut best = 0u64;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let is_base = name.to_str().and_then(|n| n.strip_prefix("base-")).is_some_and(|n| n.parse::<u64>().is_ok());
+        if !is_base || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let ms = |m: std::fs::Metadata| {
+            m.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        };
+        let mut newest = 0u64;
+        if let Ok(files) = std::fs::read_dir(e.path()) {
+            for f in files.flatten() {
+                if f.file_type().is_ok_and(|t| t.is_file()) {
+                    newest = newest.max(f.metadata().map_or(0, ms));
+                }
+            }
+        }
+        if newest == 0 {
+            newest = e.metadata().map_or(0, ms);
+        }
+        best = best.max(newest);
+    }
+    best
 }
 
 /// Bytes of the files below `dir` (≤ `depth` levels).

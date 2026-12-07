@@ -11,11 +11,8 @@ use std::path::{Path, PathBuf};
 
 /// Semver of `gleisdreieckd`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Build id (0.x: checked against the plugin's, §4.11). `GD_BUILD_ID` at compile time, else the version.
-pub const BUILD_ID: &str = match option_env!("GD_BUILD_ID") {
-    Some(s) => s,
-    None => env!("CARGO_PKG_VERSION"),
-};
+/// Build id (0.x: checked against the plugin's, §4.11): [`gd_proto::BUILD_ID`], the one rule both sides use.
+pub const BUILD_ID: &str = gd_proto::BUILD_ID;
 /// On-disk index format reported in `hello`.
 pub const INDEX_FORMAT: u32 = gd_store::FORMAT;
 /// Files that mark a Bazel workspace root (§3.3 step 1).

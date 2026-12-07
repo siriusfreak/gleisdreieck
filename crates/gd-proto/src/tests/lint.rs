@@ -285,6 +285,7 @@ fn every_wire_type_tolerates_unknown_and_missing_fields() {
         BazelState,
         QobState,
         DaemonHealth,
+        ClassLatency,
         JobInfo,
         UiAction,
         FileDiags,

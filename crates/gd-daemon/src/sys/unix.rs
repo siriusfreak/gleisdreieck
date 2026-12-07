@@ -84,6 +84,27 @@ pub fn shutdown_both(stream: &UnixStream) {
     }
 }
 
+/// Writes as much of `buf` as the socket takes now, without blocking (`send(2)` with `MSG_DONTWAIT`; no `SIGPIPE`
+/// on Linux): `Ok(n)` with `n ≤ buf.len()`, `WouldBlock` when the send buffer is full. The editor fast path writes
+/// replies on the answering thread with it and leaves the rest to the connection's writer (§4.5, §17.3).
+pub fn send_nowait(stream: &UnixStream, buf: &[u8]) -> io::Result<usize> {
+    #[cfg(target_os = "linux")]
+    let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+    #[cfg(not(target_os = "linux"))]
+    let flags = libc::MSG_DONTWAIT;
+    loop {
+        // SAFETY: `buf` is valid for `buf.len()` bytes; the fd is owned by `stream` and live.
+        let r = unsafe { libc::send(stream.as_raw_fd(), buf.as_ptr().cast(), buf.len(), flags) };
+        if let Ok(n) = usize::try_from(r) {
+            return Ok(n);
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
 /// Shuts the write side of a Unix socket down (the peer reads EOF).
 pub fn shutdown_write(stream: &UnixStream) {
     // SAFETY: shutdown on a live fd owned by `stream`.
@@ -259,6 +280,30 @@ pub fn set_background_qos() {
     unsafe {
         let tid = libc::gettid();
         libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, 10);
+    }
+}
+
+/// Runs the calling thread above default priority on macOS (`QOS_CLASS_USER_INITIATED`): the request path (dispatcher,
+/// query pool) answers the editor while Bazel's default-QoS threads saturate the cores
+/// (S-18). Linux: unchanged (raising needs privileges).
+pub fn set_interactive_qos() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: affects only the calling thread; failure is harmless and ignored.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0);
+    }
+}
+
+/// Runs the calling thread at the highest QoS on macOS (`QOS_CLASS_USER_INTERACTIVE`): the connection readers, which
+/// answer editor-class requests themselves (the editor fast path: a provider call of the user's typing waits for it,
+/// 8 ms budget; S-18, §17.3), and the connection writers, which write the editor replies the socket did not take at
+/// once and share the connection's queue lock with the fast path. Both use little CPU (µs per frame) and block in
+/// `read`/on their queue otherwise. Linux: unchanged.
+pub fn set_editor_qos() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: affects only the calling thread; failure is harmless and ignored.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
     }
 }
 
@@ -455,6 +500,22 @@ pub fn exec_keeping_lock(cmd: &mut Command, lock: &File) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn interactive_qos_is_applied_to_the_calling_thread() {
+        let qos = std::thread::spawn(|| {
+            set_interactive_qos();
+            let mut q = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+            let mut rel = 0;
+            // SAFETY: out-pointers are valid; `pthread_self` is the live calling thread.
+            unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut q, &mut rel) };
+            q as u32
+        })
+        .join()
+        .unwrap();
+        assert_eq!(qos, libc::qos_class_t::QOS_CLASS_USER_INITIATED as u32);
+    }
 
     #[test]
     fn identity_calls() {

@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | `read_parsed(path)` | open documents ([`DocCache`], unsaved text wins), [`WorldCache`] (LRU 256 / 16 MiB) | one host read per budget unit, files ≤ 1 MiB within the call's byte budget; else unknown (`None`) |
 //! | `is_file` / `is_dir` (label resolution) | the document itself, cached reads, [`BuildIndex`] (BUILD files, markers, `.bzl`, implied directories), the target index's source files, earlier probes | one `Project::stat` probe per budget unit (≤ 2 per provider call); else unknown |
-//! | `glob`, `package_files` | a listing of the package directory (`find_files("<pkg>/**")`, cached per project generation, ≤ [`LISTINGS_KEPT`]; directories precomputed per listing) | one listing per call; a truncated listing, or one missing a file known to exist (the document, known BUILD files: the host's disk walk may stop early), is unknown; an empty glob whose literal directory exists but is not listed (git-ignored) is unknown |
+//! | `glob`, `package_files` | a listing of the package directory (`find_files("<pkg>/**")`, cached per project generation, ≤ [`LISTINGS_KEPT`]; directories precomputed per listing) | one listing per call, only in projects whose walk was measured cheap ([`FindCost`], [`EDITOR_FIND_MAX_MS`]), else unknown; a truncated listing, or one missing a file known to exist (the document, known BUILD files: the host's disk walk may stop early), is unknown; an empty glob whose literal directory exists but is not listed (git-ignored) is unknown |
 //! | `target_labels` | the engine's `TargetIndex` (synced/queried targets; same-package targets as `:name`) | empty |
 //! | `bzl_labels` | `.bzl` files of the [`BuildIndex`] with their package | empty |
 //! | `builtins` | `gd_builtins::builtins(version)` once the warm-up loaded it, else an empty set (= unknown) | — |
@@ -68,6 +68,65 @@ pub trait HostFs {
     /// matching one of `include` (root-relative globs); at most `limit` hits are considered.
     fn search_files(&self, _word: &str, _include: &[&str], _limit: u32) -> Result<Vec<String>, NoAnswer> {
         Err(NoAnswer)
+    }
+    /// Whether [`HostFs::find`] is known to be cheap enough for an editor call (500 ms hard deadline, the instance is
+    /// killed past it). In-memory file systems are; [`ProjectFs`] only after a measured project walk ([`FindCost`]).
+    fn editor_find_ok(&self) -> bool {
+        true
+    }
+}
+
+/// Longest project walk (`find_files`, ms) after which editor calls may still list package directories.
+///
+/// The host answers `find_files` from its project index (a scan of every indexed path) or, without one, by walking
+/// the disk from the project root (≤ 200 000 entries): the cost grows with the repository, not with the package, and
+/// is ≈ 1.5 s on a 1M-target repository — three times the 500 ms an editor call may take before the host kills the
+/// instance ("timed out after 500ms", the crash loop of the v3 release gate F-1). Editor calls therefore list only
+/// in projects whose walk was measured below this (by the warm-up's BUILD-index globs, which run in timer calls with
+/// a 5 s budget); elsewhere globs and package files stay unknown (no `glob-empty` diagnostics, no file completion).
+pub const EDITOR_FIND_MAX_MS: u64 = 30;
+
+/// Measured cost of `find_files` per project root, shared by every [`ProjectFs`] of the instance (each editor call
+/// builds its own). `u64::MAX` = a project-wide glob came back truncated: a large project.
+pub struct FindCost;
+
+thread_local! {
+    static FIND_COSTS: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
+}
+
+impl FindCost {
+    /// Records a `find_files` of `root` that took `ms`; `truncated` = it returned its limit. Only project-wide globs
+    /// (`**/…`) say how large the project is: a truncated package listing is just a large package.
+    pub fn note(root: &str, glob: &str, ms: u64, truncated: bool) {
+        let project_wide = glob.starts_with("**");
+        let ms = if truncated && project_wide { u64::MAX } else { ms };
+        FIND_COSTS.with(|c| {
+            let mut c = c.borrow_mut();
+            // A package listing may only raise the cost (it is no measure of a full walk when it is fast).
+            match c.get_mut(root) {
+                Some(v) if !project_wide => *v = (*v).max(ms),
+                Some(v) => *v = ms,
+                None if project_wide || ms > EDITOR_FIND_MAX_MS => {
+                    c.insert(root.to_string(), ms);
+                }
+                None => {}
+            }
+        });
+    }
+
+    /// The last measured cost of `root` (`None` = not measured yet).
+    pub fn of(root: &str) -> Option<u64> {
+        FIND_COSTS.with(|c| c.borrow().get(root).copied())
+    }
+
+    /// Whether editor calls may run `find_files` in `root`: only after a measurement at most [`EDITOR_FIND_MAX_MS`].
+    pub fn editor_ok(root: &str) -> bool {
+        Self::of(root).is_some_and(|ms| ms <= EDITOR_FIND_MAX_MS)
+    }
+
+    /// Forgets `root` (project closed).
+    pub fn forget(root: &str) {
+        FIND_COSTS.with(|c| c.borrow_mut().remove(root));
     }
 }
 
@@ -140,10 +199,15 @@ impl HostFs for ProjectFs {
         }
     }
     fn find(&self, glob: &str, limit: u32) -> Result<Vec<String>, NoAnswer> {
-        self.project
-            .find_files(glob, limit)
-            .map(|v| v.iter().map(|p| paths::normalize(p)).collect())
-            .map_err(|_| NoAnswer)
+        let start = crate::hostio::now_ms();
+        let found = self.project.find_files(glob, limit);
+        let ms = crate::hostio::now_ms().saturating_sub(start);
+        let truncated = found.as_ref().is_ok_and(|v| v.len() >= limit as usize);
+        FindCost::note(&self.root, glob, ms, truncated);
+        found.map(|v| v.iter().map(|p| paths::normalize(p)).collect()).map_err(|_| NoAnswer)
+    }
+    fn editor_find_ok(&self) -> bool {
+        FindCost::editor_ok(&self.root)
     }
     fn generation(&self) -> Option<u64> {
         self.project.generation().ok()
@@ -464,6 +528,7 @@ impl WorldCache {
         self.listings.retain(|p, _| !paths::is_within(root, p));
         self.versions.retain(|p, _| !paths::is_within(root, p));
         self.generations.remove(root);
+        FindCost::forget(root);
     }
 
     /// Number of cached file entries.
@@ -602,10 +667,20 @@ impl RemoteWorld {
 
     /// Label completions of `prefix` typed in `from_pkg`.
     pub fn completions(&self, prefix: &str, from_pkg: &str) -> Option<gd_index::Completions> {
+        self.complete(prefix, from_pkg, gd_index::CompleteMode::Labels)
+    }
+
+    /// Completions of `prefix` typed in `from_pkg` in `mode` (`label.complete`).
+    pub fn complete(
+        &self,
+        prefix: &str,
+        from_pkg: &str,
+        mode: gd_index::CompleteMode,
+    ) -> Option<gd_index::Completions> {
         let key = crate::daemon::cache::CompleteKey {
             prefix: prefix.to_string(),
             from_pkg: from_pkg.to_string(),
-            mode: crate::daemon::cache::mode_tag(gd_index::CompleteMode::Labels),
+            mode: crate::daemon::cache::mode_tag(mode),
         };
         self.lookup(crate::daemon::cache::FillKey::Complete(key.clone()), |c| c.completions.get(&key).cloned())
     }
@@ -849,7 +924,9 @@ impl<'a> SdkWorld<'a> {
                 // a file of the same name, so a target means "no file").
                 match r.resolution(dir, &format!(":{name}"))? {
                     gd_index::Resolution::File => Some(true),
-                    gd_index::Resolution::Target { .. } | gd_index::Resolution::Missing => Some(false),
+                    gd_index::Resolution::Target { .. } => Some(false),
+                    // `Missing` = no target and no *indexed* source: an un-indexed file (an extensionless `LICENSE`,
+                    // a file created after the last query) may still exist. The file view decides (probe or unknown).
                     _ => None,
                 }
             }
@@ -943,7 +1020,8 @@ impl<'a> SdkWorld<'a> {
         let root = self.root.as_deref()?;
         let rel = paths::strip_root(root, &dir)?;
         let mut b = self.budget.get();
-        if b.finds == 0 {
+        if b.finds == 0 || !self.fs.editor_find_ok() {
+            // Unknown, and not cached: a later call lists once the project walk is known to be cheap.
             return None;
         }
         b.finds -= 1;
@@ -1028,24 +1106,21 @@ impl<'a> SdkWorld<'a> {
     }
 
     /// Daemon mode, when the file-system view left a label unknown: the daemon's resolution (`label.resolve`, §6.4).
-    /// `Missing` is a definite "does not resolve"; a file of the main repository resolves to its path; anything else
-    /// stays unknown (never a diagnostic).
+    /// A file of the main repository resolves to its path. `Missing` (no target, no *indexed* source file) is a
+    /// diagnostic only when the file view also says that no such file exists: the index cannot know un-indexed files
+    /// (an extensionless `LICENSE` in `data`, a file created after the last query). Anything else stays unknown.
     fn remote_resolve(&self, label: &str, only_files: bool) -> Option<Resolved> {
         let r = self.remote.as_ref()?;
         let from_pkg = self.own_package().unwrap_or_default();
         match r.resolution(&from_pkg, label)? {
             gd_index::Resolution::Missing => {
-                Some(Resolved::Unresolved(format!("{label} is not in the daemon's index")))
-            }
-            gd_index::Resolution::File => {
-                let pkg = crate::daemon::cache::label_package(&from_pkg, label);
-                let name =
-                    label.rsplit_once(':').map_or_else(|| if label.starts_with("//") { "" } else { label }, |(_, n)| n);
-                if pkg.starts_with('@') || name.is_empty() {
-                    return None;
+                let file = self.remote_file_path(&from_pkg, label)?;
+                match self.is_file(&file)? {
+                    true => Some(Resolved::File(file)),
+                    false => Some(Resolved::Unresolved(format!("{label} is not in the daemon's index"))),
                 }
-                Some(Resolved::File(paths::join(&paths::join(self.ws_root.as_deref()?, &pkg), name)))
             }
+            gd_index::Resolution::File => Some(Resolved::File(self.remote_file_path(&from_pkg, label)?)),
             gd_index::Resolution::Target { .. } if !only_files => {
                 let pkg = crate::daemon::cache::label_package(&from_pkg, label);
                 let name = label
@@ -1066,6 +1141,17 @@ impl<'a> SdkWorld<'a> {
         }
     }
 
+    /// The path of the file `label` (written in `from_pkg`) names in the main repository; `None` for other
+    /// repositories and labels without a target name.
+    fn remote_file_path(&self, from_pkg: &str, label: &str) -> Option<String> {
+        let pkg = crate::daemon::cache::label_package(from_pkg, label);
+        let name = label.rsplit_once(':').map_or_else(|| if label.starts_with("//") { "" } else { label }, |(_, n)| n);
+        if pkg.starts_with('@') || name.is_empty() {
+            return None;
+        }
+        Some(paths::join(&paths::join(self.ws_root.as_deref()?, &pkg), name))
+    }
+
     /// Daemon mode: label completion from the completion cache (`label.complete`, §6.4).
     fn remote_target_labels(&self, r: &RemoteWorld, prefix: &str, limit: usize) -> Vec<TargetHint> {
         let from_pkg = self.own_package().unwrap_or_default();
@@ -1084,6 +1170,35 @@ impl<'a> SdkWorld<'a> {
                 }
             })
             .collect()
+    }
+
+    /// Daemon mode: `.bzl` labels from the completion cache (`label.complete` mode `Bzl`, labels `//pkg:file.bzl`);
+    /// a `:` prefix completes the document's own package, written relative (`:file.bzl`) like the local index does.
+    fn remote_bzl_labels(&self, r: &RemoteWorld, prefix: &str, limit: usize) -> Vec<String> {
+        let own = self.own_package().unwrap_or_default();
+        let own_prefix = format!("//{own}:");
+        let query = match prefix.strip_prefix(':') {
+            Some(rest) => format!("{own_prefix}{rest}"),
+            None => prefix.to_string(),
+        };
+        let Some(c) = r.complete(&query, &own, gd_index::CompleteMode::Bzl) else { return Vec::new() };
+        let mut out: Vec<String> = c
+            .items
+            .into_iter()
+            .filter(|i| i.kind == gd_index::CompletionKind::BzlFile)
+            .filter_map(|i| {
+                if prefix.starts_with(':') {
+                    i.text.strip_prefix(&own_prefix).map(|rel| format!(":{rel}"))
+                } else {
+                    Some(i.text)
+                }
+            })
+            .filter(|l| l.starts_with(prefix))
+            .collect();
+        out.sort();
+        out.dedup();
+        out.truncate(limit);
+        out
     }
 
     fn hint(t: &gd_index::TargetSummary, label: String) -> TargetHint {
@@ -1255,6 +1370,12 @@ impl World for SdkWorld<'_> {
         out
     }
     fn bzl_labels(&self, prefix: &str, limit: usize) -> Vec<String> {
+        if let Some(r) = self.remote.as_ref()
+            && !self.root_index(&self.path).is_some_and(crate::buildindex::RootIndex::loaded)
+        {
+            // Daemon mode skips the in-WASM BUILD-index warm-up (gate G2-1): the daemon's index lists the `.bzl` files.
+            return self.remote_bzl_labels(r, prefix, limit);
+        }
         let (Some(ws), Some(root)) = (self.ws_root.as_deref(), self.root_index(&self.path)) else { return Vec::new() };
         let own = self.own_package();
         let mut out = Vec::new();

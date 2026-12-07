@@ -58,3 +58,41 @@ fn main() {
     };
     std::process::exit(code);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    fn node() -> Option<&'static str> {
+        Command::new("node").arg("--version").output().ok().filter(|o| o.status.success()).map(|_| "node")
+    }
+
+    /// The §13.3 checklist harness helpers (`runtime/checklist-lib.mjs`): their own `node --test` suite, and the
+    /// workspace key they find a root's lock and log by must be `gd_proto::paths` (else the harness watches nothing).
+    #[test]
+    fn checklist_harness_helpers() {
+        let Some(node) = node() else {
+            println!("node not on PATH; skipping the checklist helper tests");
+            return;
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let out = Command::new(node).arg("--test").arg(dir.join("checklist-lib.test.mjs")).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for ws in ["/private/tmp/gd-v3-gate1/perf/gen-R1M-realistic-60aedd35f0/workspace", "/Users/ü/ws ä"] {
+            let lib = dir.join("checklist-lib.mjs");
+            let script = format!(
+                "const m = await import({:?}); process.stdout.write(m.hash12({ws:?}) + ' ' + m.hash16({ws:?}));",
+                format!("file://{}", lib.display())
+            );
+            let out = Command::new(node).args(["--input-type=module", "-e", &script]).output().unwrap();
+            let got = String::from_utf8_lossy(&out.stdout).to_string();
+            assert_eq!(got, format!("{} {}", gd_proto::paths::hash12(ws), gd_proto::paths::hash16(ws)), "{ws}");
+        }
+    }
+}

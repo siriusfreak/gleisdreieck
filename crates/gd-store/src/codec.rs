@@ -314,16 +314,21 @@ pub(crate) fn target_hash(t: &TargetRecord) -> u64 {
 }
 
 pub(crate) fn put_package(w: &mut W, p: &PackageRecord) {
+    put_package_head(w, p);
+    w.var(p.targets.len() as u64);
+    for t in &p.targets {
+        put_target(w, t);
+    }
+}
+
+/// The fields of [`put_package`] before the target count (a caller writes the count and targets itself).
+pub(crate) fn put_package_head(w: &mut W, p: &PackageRecord) {
     w.str(&p.repo);
     w.str(&p.pkg);
     w.str(&p.build_file);
     w.u64(p.build_hash);
     w.u8(state_code(p.state));
     w.strs(&p.loads);
-    w.var(p.targets.len() as u64);
-    for t in &p.targets {
-        put_target(w, t);
-    }
 }
 
 pub(crate) fn get_package(r: &mut R<'_>) -> Result<PackageRecord, StoreError> {

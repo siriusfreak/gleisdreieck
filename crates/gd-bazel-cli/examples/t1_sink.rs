@@ -2,18 +2,21 @@
 //! chunks as they arrive) and prints one JSON line of statistics. Used by `tests/data/proto/t1-ref.sh`.
 //!
 //! ```text
-//! bazel query … --output=streamed_proto     | t1_sink proto [--owned]
+//! bazel query … --output=streamed_proto     | t1_sink proto [--owned | --items]
 //! bazel query … --output=streamed_jsonproto | t1_sink json
 //! ```
 //! `proto`: borrowed views (`StreamedProtoReader::feed_views`, every attribute iterated, no allocation); `--owned`
-//! additionally builds each `QueryTarget`. `json`: `query_out::parse_streamed_jsonproto_line` per line (owned).
-//! `decode_ms` is the time spent inside the decoder (the rest of `wall_ms` is waiting for Bazel).
+//! additionally builds each `QueryTarget`; `--items` is exactly the daemon's T1 path (`StreamedProtoReader::feed` into
+//! owned `ProtoItem`s, `gd_daemon::index::records`). `json`: `query_out::parse_streamed_jsonproto_line` per line
+//! (owned). `decode_ms` is the time spent inside the decoder (the rest of `wall_ms` is waiting for Bazel); `cpu_ms`
+//! is this process's CPU time (`ps -o time=`, 10 ms resolution; decoding plus reading the pipe), the WP29 row "T1
+//! decoding CPU" when summed over the shards (`daemon-e2e bench tax --decoder`).
 
 use std::io::Read;
 use std::time::{Duration, Instant};
 
 use gd_bazel_cli::query_out::{AttrValue, parse_streamed_jsonproto_line};
-use gd_bazel_cli::query_proto::{ProtoRecord, StreamedProtoReader};
+use gd_bazel_cli::query_proto::{ProtoItem, ProtoRecord, StreamedProtoReader};
 
 #[derive(Default)]
 struct Stats {
@@ -30,6 +33,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let format = args.first().map(String::as_str).unwrap_or("proto");
     let owned = args.iter().any(|a| a == "--owned");
+    let items = args.iter().any(|a| a == "--items");
     let wall = Instant::now();
     let mut st = Stats::default();
     let mut stdin = std::io::stdin().lock();
@@ -72,12 +76,24 @@ fn main() {
                 st.bytes += n as u64;
                 let t = Instant::now();
                 let mut local = Stats::default();
-                r.feed_views(chunk.get(..n).unwrap_or(&[]), &mut |rec| sink(rec, &mut local));
+                if items {
+                    let mut out = Vec::new();
+                    r.feed(chunk.get(..n).unwrap_or(&[]), &mut out);
+                    count_items(&out, &mut local);
+                } else {
+                    r.feed_views(chunk.get(..n).unwrap_or(&[]), &mut |rec| sink(rec, &mut local));
+                }
                 st.decode += t.elapsed();
                 merge(&mut st, &local);
             }
             let mut local = Stats::default();
-            r.finish_views(&mut |rec| sink(rec, &mut local));
+            if items {
+                let mut out = Vec::new();
+                r.finish(&mut out);
+                count_items(&out, &mut local);
+            } else {
+                r.finish_views(&mut |rec| sink(rec, &mut local));
+            }
             merge(&mut st, &local);
         }
         "json" => {
@@ -113,9 +129,10 @@ fn main() {
     }
     let wall = wall.elapsed();
     let mbps = st.bytes as f64 / 1e6 / st.decode.as_secs_f64().max(1e-9);
+    let cpu_ms = own_cpu_ms().map_or("null".to_string(), |c| format!("{c:.0}"));
     println!(
-        "{{\"format\":\"{format}\",\"owned\":{},\"bytes\":{},\"targets\":{},\"invalid\":{},\"too_large\":{},\"attrs\":{},\"strings\":{},\"decode_ms\":{:.1},\"wall_ms\":{:.1},\"decode_mb_per_s\":{:.0}}}",
-        owned || format == "json",
+        "{{\"format\":\"{format}\",\"owned\":{},\"bytes\":{},\"targets\":{},\"invalid\":{},\"too_large\":{},\"attrs\":{},\"strings\":{},\"decode_ms\":{:.1},\"wall_ms\":{:.1},\"decode_mb_per_s\":{:.0},\"cpu_ms\":{cpu_ms}}}",
+        owned || items || format == "json",
         st.bytes,
         st.targets,
         st.invalid,
@@ -126,6 +143,36 @@ fn main() {
         wall.as_secs_f64() * 1e3,
         mbps
     );
+}
+
+/// CPU time of this process in ms (`ps -o time=`: `[[dd-]hh:]mm:ss.ff`).
+fn own_cpu_ms() -> Option<f64> {
+    let out =
+        std::process::Command::new("ps").args(["-o", "time=", "-p", &std::process::id().to_string()]).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (days, rest) = match s.split_once('-') {
+        Some((d, r)) => (d.parse::<f64>().ok()?, r.to_string()),
+        None => (0.0, s),
+    };
+    let mut secs = 0.0;
+    for part in rest.split(':') {
+        secs = secs * 60.0 + part.parse::<f64>().ok()?;
+    }
+    Some((days * 86_400.0 + secs) * 1000.0)
+}
+
+/// The daemon's path: owned items (`records.rs` turns each `Target` into a `TargetRecord`).
+fn count_items(items: &[ProtoItem], st: &mut Stats) {
+    for i in items {
+        match i {
+            ProtoItem::Target(t) => {
+                st.targets += 1;
+                count_owned(&t.attrs, st);
+            }
+            ProtoItem::Invalid { .. } => st.invalid += 1,
+            ProtoItem::TooLarge { .. } => st.too_large += 1,
+        }
+    }
 }
 
 fn merge(st: &mut Stats, l: &Stats) {

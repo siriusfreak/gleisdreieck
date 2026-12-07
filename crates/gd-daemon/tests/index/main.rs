@@ -311,6 +311,20 @@ fn restart_mid_t1_resumes_from_the_build_directory() {
     assert!(env.query_ends("--output=package").len() == 1, "the package list ran once");
     let want = expected(&env.unsharded(&env.ws));
     assert_facts_equal(&want, &indexed(&ix.snap(), &all_packages(&env, &ix)));
+    let built = ix.ix.shared().status();
+    assert!(built.built_at_ms > 0 && built.disk_bytes > 0, "{built:?}");
+    ix.stop();
+
+    // A restarted indexer reports the persisted index (WP31: `built_at_ms` 0 / `disk_bytes` 0 after a restart).
+    let ix = Ix::start(&env, env.config(&env.ws, &env.state));
+    assert!(wait_until(|| ix.ix.shared().status().t1_complete, Duration::from_secs(30)), "reopened");
+    let st = ix.ix.shared().status();
+    assert!(st.disk_bytes > 0, "{st:?}");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert!(
+        st.built_at_ms > 0 && st.built_at_ms <= now && built.built_at_ms.abs_diff(st.built_at_ms) < 60_000,
+        "{st:?} vs {built:?}"
+    );
     ix.stop();
 }
 

@@ -185,3 +185,35 @@ pub(crate) fn mem_mib() -> (f64, f64) {
         .map_or(rss, |b| b / 1048576.0);
     (rss, fp)
 }
+
+/// Bytes of the regular files below `p` (recursive; missing entries count 0).
+pub(crate) fn tree_bytes(p: &std::path::Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    rd.filter_map(Result::ok)
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => tree_bytes(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Bytes below `p` by file-name stem with digits removed (`pkgs-s0000-000003.run` → `pkgs-s-.run`).
+pub(crate) fn tree_breakdown(p: &std::path::Path) -> std::collections::BTreeMap<String, u64> {
+    let mut m = std::collections::BTreeMap::new();
+    fn walk(p: &std::path::Path, m: &mut std::collections::BTreeMap<String, u64>) {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.filter_map(Result::ok) {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&e.path(), m),
+                Ok(t) if t.is_file() => {
+                    let k: String = e.file_name().to_string_lossy().chars().filter(|c| !c.is_ascii_digit()).collect();
+                    *m.entry(k).or_insert(0) += e.metadata().map_or(0, |x| x.len());
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(p, &mut m);
+    m
+}

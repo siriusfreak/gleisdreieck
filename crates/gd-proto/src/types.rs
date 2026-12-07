@@ -127,8 +127,9 @@ pub struct DaemonInfo {
     pub env_hash: u64,
 }
 
-/// Flow-control limits (§4.6).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+/// Flow-control limits (§4.6). [`Default`] (also for fields a peer omits) is the protocol's values
+/// ([`WireLimits::PROTOCOL`]), never 0.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct WireLimits {
     /// Maximum frame bytes.
@@ -139,6 +140,34 @@ pub struct WireLimits {
     pub max_files_changed: u32,
     /// Unacknowledged bytes the client may have on the wire (4 KiB).
     pub max_unacked: u32,
+}
+
+impl WireLimits {
+    /// The §4.6 limits the daemon announces.
+    pub const PROTOCOL: WireLimits = WireLimits {
+        max_frame: crate::frame::MAX_FRAME as u32,
+        max_inflight: 16,
+        max_files_changed: 2000,
+        max_unacked: crate::frame::MAX_UNACKED,
+    };
+
+    /// The credit a client should use: 0 (not announced) → [`crate::frame::MAX_UNACKED`]; otherwise clamped to
+    /// `[ACK_EVERY, MAX_UNACKED]` (below the ack interval the connection could stall, above 4 KiB a write may block).
+    pub const fn effective_max_unacked(&self) -> u32 {
+        use crate::frame::{ACK_EVERY, MAX_UNACKED};
+        match self.max_unacked {
+            0 => MAX_UNACKED,
+            n if n < ACK_EVERY => ACK_EVERY,
+            n if n > MAX_UNACKED => MAX_UNACKED,
+            n => n,
+        }
+    }
+}
+
+impl Default for WireLimits {
+    fn default() -> Self {
+        WireLimits::PROTOCOL
+    }
 }
 
 /// `root.open` / `root.update` (full replacement).
@@ -425,6 +454,88 @@ pub struct DaemonHealth {
     pub sessions: u32,
     /// Daemon version.
     pub version: String,
+    /// Daemon-side request latency per call class since start (§1.4, §17.3: dispatch → reply written); classes
+    /// without requests are left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub latency: Vec<ClassLatency>,
+}
+
+/// Upper bounds (µs, inclusive) of the latency histogram buckets of [`ClassLatency`]; one more bucket counts
+/// everything above the last bound. 3 ms (the editor p99 budget), 5 ms (the editor server deadline) and 8 ms (the
+/// plugin's editor wait) are bounds, so counts over them are exact.
+pub const LATENCY_BOUNDS_US: [u32; 27] = [
+    25, 50, 100, 200, 300, 400, 500, 750, 1_000, 1_250, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000,
+    15_000, 20_000, 30_000, 50_000, 100_000, 250_000, 500_000, 1_000_000,
+];
+
+/// The bucket of [`LATENCY_BOUNDS_US`] a value of `us` falls in (the last index = overflow).
+pub fn latency_bucket(us: u64) -> usize {
+    LATENCY_BOUNDS_US.partition_point(|&b| u64::from(b) < us)
+}
+
+/// The `pct` percentile (0–100) of latency `buckets` as a bucket upper bound in µs (`u32::MAX` for the overflow
+/// bucket, 0 when empty).
+pub fn latency_percentile_us(buckets: &[u64], pct: f64) -> u32 {
+    let n: u64 = buckets.iter().sum();
+    if n == 0 {
+        return 0;
+    }
+    let rank = ((pct / 100.0) * n as f64).ceil().max(1.0) as u64;
+    let mut seen = 0;
+    for (i, c) in buckets.iter().enumerate() {
+        seen += c;
+        if seen >= rank {
+            return LATENCY_BOUNDS_US.get(i).copied().unwrap_or(u32::MAX);
+        }
+    }
+    u32::MAX
+}
+
+/// `after − before` per bucket (a window between two `status` readings; missing buckets count 0).
+pub fn latency_diff(after: &[u64], before: &[u64]) -> Vec<u64> {
+    after.iter().enumerate().map(|(i, a)| a.saturating_sub(before.get(i).copied().unwrap_or(0))).collect()
+}
+
+/// Daemon-side latency of one call class (`status.daemon.latency`). `total` runs from the dispatcher taking the
+/// request to the last byte of its reply written to the socket; the stages split it: `queue` (dispatcher → a pool
+/// thread starts it), `run` (handler and encoding), `write` (reply queued → written). `inbox` (frame read →
+/// dispatcher) is outside `total`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct ClassLatency {
+    /// Call class (`editor`, `search`, …).
+    pub class: String,
+    /// Requests answered.
+    pub count: u64,
+    /// Median of `total` (bucket upper bound, µs; percentiles in the overflow bucket are `u32::MAX`).
+    pub p50_us: u32,
+    /// 99th percentile of `total` (bucket upper bound, µs).
+    pub p99_us: u32,
+    /// Largest `total` (µs, exact).
+    pub max_us: u32,
+    /// `total` over 3 ms.
+    pub over_3ms: u64,
+    /// `total` over 5 ms.
+    pub over_5ms: u64,
+    /// Bucket counts of `total` over [`LATENCY_BOUNDS_US`] plus the overflow bucket; trailing zero buckets are left
+    /// out (clients diff two readings to get a window).
+    pub buckets: Vec<u64>,
+    /// 99th percentile / largest value of each stage (µs): frame read → dispatcher.
+    pub inbox_p99_us: u32,
+    /// Largest inbox time (µs).
+    pub inbox_max_us: u32,
+    /// Dispatcher → pool thread start.
+    pub queue_p99_us: u32,
+    /// Largest queue time (µs).
+    pub queue_max_us: u32,
+    /// Handler and encoding.
+    pub run_p99_us: u32,
+    /// Largest run time (µs).
+    pub run_max_us: u32,
+    /// Reply queued → written.
+    pub write_p99_us: u32,
+    /// Largest write time (µs).
+    pub write_max_us: u32,
 }
 
 /// Wire copy of `gd_engine::SyncStatus`.

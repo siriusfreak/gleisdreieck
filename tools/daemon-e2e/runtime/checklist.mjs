@@ -5,10 +5,15 @@
 //
 //   node tools/daemon-e2e/runtime/checklist.mjs --ws <workspace> --home <server home> --pkg <plugin package dir>
 //        --bin <dir with gleisdreieck-daemon + gleisdreieckd> --user-home <short HOME> [--phases a,b,…]
-//        [--out <report.json>] [--alt-launcher <file>] [--idle-s 330] [--stop-s 30]
+//        [--out <report.json>] [--alt-launcher <file>] [--idle-s 330] [--stop-s 30] [--scope <dir>,<dir>…]
+//        [--complete-prefix //<pkg>:]
 //
 // The server runs with HOME=<user-home> (so `ipc:~/.cache/gleisdreieck/run/*` and the daemon's run directory are
 // private to the test) and PATH=<bin>:/opt/homebrew/bin:… (`process:gleisdreieck-daemon` pins the launcher there).
+// --scope writes `<ws>/.bazelproject` (`directories:` + derive_targets_from_directories) for the run and restores the
+// previous file afterwards; without a scope a large workspace's default `directories: .` makes the plugin refuse the
+// sync (`9-sync-ran`). The "service" signal of the editor rounds is the number of index target items completing
+// `srcs = ["//<pkg>:` (default: the package of the edited BUILD file), which only the index answers.
 // Phases (default: all but `unpinned`, which needs its own server):
 //   install    item 1: package with `ipc:` + `process:gleisdreieck-daemon` accepted; the pin recorded in grants.json
 //   ensure     item 2: first BUILD file → the plugin's tick runs `ensure` → daemon detached (ppid 1, own group), the
@@ -25,9 +30,12 @@
 //   pin        item 6: launcher replaced → host refuses the start → PinChanged notification text
 //   unpinned   item 7: (own server) grant given before the launcher exists on PATH → Unpinned text; re-selecting the
 //              grant (plugin_sync_packages again) → daemon mode
-// Prints one line per check and writes a JSON report. Exit 1 when a check failed.
+// Prints one line per check and writes a JSON report. Exit 1 when a check failed. Items this setup cannot verify (1:
+// no approval page in host mode; 8: no SSH host) are printed as SKIP and listed under `notVerified`, never as PASS.
+// Every phase also fails on a host crash/trap line of the plugin since the phase began (the host restarts a crashed
+// instance, so a reconnect alone does not show it).
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,6 +43,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../..");
 const { StdioHost } = await import(join(ROOT, "tools/runtime-e2e/lib/stdio-host.mjs"));
 const { readManifest } = await import(join(ROOT, "tools/runtime-e2e/lib/package.mjs"));
+const { completionPrefix, daemonLogPath, hostCrashes, indexTargetItems, lockFor, notVerifiable, pickBuild, scopeProjectView } = await import(
+  join(HERE, "checklist-lib.mjs")
+);
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => (argv.indexOf(`--${n}`) >= 0 ? argv[argv.indexOf(`--${n}`) + 1] : d);
@@ -78,16 +89,8 @@ const pev = (e) => (e.method === "plugin" ? e.params?.event : undefined);
 // ------------------------------------------------------------------------------------------------ daemon facts
 
 const runDir = join(userHome, ".cache/gleisdreieck/run");
-function lockInfo() {
-  if (!existsSync(runDir)) return null;
-  for (const f of readdirSync(runDir).filter((f) => f.endsWith(".lock"))) {
-    try {
-      const j = JSON.parse(readFileSync(join(runDir, f), "utf8"));
-      if (j.pid && alive(j.pid)) return j;
-    } catch {}
-  }
-  return null;
-}
+// The daemon of THIS root only (`run/<w12>.lock`): a daemon of another root must not make a check pass.
+const lockInfo = () => lockFor(runDir, ws);
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -118,13 +121,8 @@ function daemonStatus() {
 const sessions = () => Math.max(0, (daemonStatus().status?.daemon?.sessions ?? 0) - 1);
 const builtAt = () => daemonStatus().status?.index?.built_at_ms ?? 0;
 const daemonLog = () => {
-  const d = join(userHome, ".cache/gleisdreieck/ws");
-  if (!existsSync(d)) return "";
-  return readdirSync(d)
-    .map((w) => join(d, w, "log/daemon.log"))
-    .filter(existsSync)
-    .map((f) => readFileSync(f, "utf8"))
-    .join("");
+  const f = daemonLogPath(userHome, ws);
+  return existsSync(f) ? readFileSync(f, "utf8") : "";
 };
 async function until(pred, ms, step = 200) {
   const end = Date.now() + ms;
@@ -144,24 +142,9 @@ function startHost(h0, extraEnv = {}) {
   return new StdioHost({ server, home: h0, logFile: join(h0, "server.log"), trustedRoot: ws, logFilter, env: { ...userEnv, ...extraEnv } }).start();
 }
 
-const BUILD = (() => {
-  // A BUILD file of the workspace with at least one rule (gutters, completion of labels).
-  const cands = ["java/BUILD", "BUILD.bazel", "BUILD"];
-  for (const c of cands) if (existsSync(join(ws, c))) return c;
-  const walk = (d, depth) => {
-    for (const n of readdirSync(join(ws, d), { withFileTypes: true })) {
-      if (n.name.startsWith(".") || n.name.startsWith("bazel-")) continue;
-      const rel = d ? `${d}/${n.name}` : n.name;
-      if (n.isFile() && (n.name === "BUILD.bazel" || n.name === "BUILD") && d) return rel;
-      if (n.isDirectory() && depth < 6) {
-        const r = walk(rel, depth + 1);
-        if (r) return r;
-      }
-    }
-    return null;
-  };
-  return walk("", 0);
-})();
+// A BUILD file of the workspace with at least one rule (gutters, completion of labels); never the `build/` directory.
+const BUILD = pickBuild(ws);
+const PREFIX = opt("complete-prefix", BUILD ? completionPrefix(BUILD) : "//:");
 
 class Editor {
   constructor(h) {
@@ -208,10 +191,13 @@ class Editor {
   /** One typing round: an edit (diagnostics), completion inside a label string, hover, gutters. */
   async round(i) {
     // A rule attribute with an open label string: completion asks the index (`label.complete` in daemon mode).
-    await this.edit(`${this.base}\nfilegroup(\n    name = "typed_${i}",\n    srcs = ["//`);
-    const pos = { line: this.base.split("\n").length + 2, col: 15 };
+    const line = `    srcs = ["${PREFIX}`;
+    await this.edit(`${this.base}\nfilegroup(\n    name = "typed_${i}",\n${line}`);
+    const pos = { line: this.base.split("\n").length + 2, col: line.length };
     const c = await this.timed("lsp_completion", () => this.h.invoke("lsp_completion", { request: this.req++, doc: this.doc.id, pos, trigger: "/" }));
-    this.lastCompletion = c?.items?.length ?? 0;
+    // Only items answered by the index count as service (not package files, not the buffer's own names).
+    this.lastCompletion = indexTargetItems(c, PREFIX).length;
+    this.lastCompletionAll = (Array.isArray(c) ? c : c?.items ?? []).length;
     await this.timed("lsp_hover", () => this.h.invoke("lsp_hover", { request: this.req++, doc: this.doc.id, pos: { line: 1, col: 4 } }));
     await this.timed("plugin_language_visuals", () => this.h.invoke("plugin_language_visuals", { doc: this.doc.id }));
   }
@@ -229,13 +215,17 @@ class Editor {
   }
 }
 
-const crashedLines = (h) => h.pluginLog(PLUGIN).filter((l) => /crash|trap|Failed|timed out/i.test(l));
+const crashedLines = (h, from = 0) => hostCrashes(h.stderr.slice(from), PLUGIN);
 
 // ------------------------------------------------------------------------------------------------ phases
 
 async function main() {
   mkdirSync(home, { recursive: true });
   mkdirSync(userHome, { recursive: true, mode: 0o700 });
+  for (const s of notVerifiable({ hostMode: true, sshHost: null })) {
+    report.notVerified = [...(report.notVerified ?? []), s];
+    console.log(`SKIP ${s.name}: ${s.why}`);
+  }
   if (phases.includes("unpinned")) {
     await unpinned();
     return;
@@ -261,6 +251,7 @@ async function main() {
     }
     const ed = new Editor(h);
     if (phases.includes("ensure")) {
+      const crashMark = h.stderr.length;
       const t0 = Date.now();
       await ed.open();
       // The plugin adopts the root on the first provider call; its tick timer runs `ensure`.
@@ -279,7 +270,8 @@ async function main() {
       check("2-ensure-detached", !!lock && row?.ppid === 1 && row?.pgid === lock.pid && launchers.length === 0, { lock, ps: row, launchersLeft: launchers });
       check("2-connected", !!connected, `daemon sessions ${sessions()} after ${Date.now() - t0} ms; ${rounds} typing rounds`);
       const st = ed.stats();
-      check("2-no-call-blocked", st.late === 0 && ed.failures.length === 0, { ...st, failures: ed.failures.slice(0, 5) });
+      const crashes = crashedLines(h, crashMark);
+      check("2-no-call-blocked", st.late === 0 && ed.failures.length === 0 && crashes.length === 0, { ...st, failures: ed.failures.slice(0, 5), crashes: crashes.slice(0, 5) });
       report.daemonPid = lock?.pid;
       // Wait for the first index before the editor phases.
       if (connected) await until(async () => daemonStatus().status?.index?.t1_complete, 600_000, 1000);
@@ -289,6 +281,7 @@ async function main() {
       await until(async () => (await ed.round(0), sessions() > 0), 60_000, 250);
     }
     if (phases.includes("editor")) {
+      const crashMark = h.stderr.length;
       const from = ed.rtts.length;
       for (let i = 0; i < 40; i++) {
         await ed.round(1000 + i);
@@ -296,10 +289,18 @@ async function main() {
       }
       const st = ed.stats(from);
       num("editor_idle", st);
-      check("9-editor-idle", st.late === 0 && ed.failures.length === 0, { ...st, lastCompletionItems: ed.lastCompletion });
+      const crashes = crashedLines(h, crashMark);
+      check("9-editor-idle", st.late === 0 && ed.failures.length === 0 && crashes.length === 0, {
+        ...st,
+        completionPrefix: PREFIX,
+        lastCompletionIndexItems: ed.lastCompletion,
+        lastCompletionItems: ed.lastCompletionAll,
+        crashes: crashes.slice(0, 5),
+      });
       await ed.reset();
     }
     if (phases.includes("sync")) {
+      const crashMark = h.stderr.length;
       const mark = h.events.length;
       const sync = h.runCommand(PLUGIN, "sync").catch((e) => ({ error: e.message }));
       const from = ed.rtts.length;
@@ -320,10 +321,12 @@ async function main() {
       num("editor_during_sync", st);
       const synced = daemonStatus().status?.sync;
       check("9-sync-ran", syncing && synced?.t === "Synced", { command: res, sync: synced, seconds: (Date.now() - t) / 1000 });
-      check("9-zero-late-during-sync", st.late === 0 && crashedLines(h).length === 0, { ...st, rounds: i, notifications: h.events.slice(mark).map(pev).filter((e) => e?.type === "notification").map((e) => e.title) });
+      const crashes = crashedLines(h, crashMark);
+      check("9-zero-late-during-sync", st.late === 0 && crashes.length === 0, { ...st, rounds: i, crashes: crashes.slice(0, 5), notifications: h.events.slice(mark).map(pev).filter((e) => e?.type === "notification").map((e) => e.title) });
       await ed.reset();
     }
     if (phases.includes("stop-cont")) {
+      const crashMark = h.stderr.length;
       const pid = lockInfo()?.pid;
       const secs = +opt("stop-s", "30");
       const from = ed.rtts.length;
@@ -340,17 +343,18 @@ async function main() {
       }
       const st = ed.stats(from);
       num("editor_while_stopped", st);
-      const crashes = crashedLines(h);
+      const crashes = crashedLines(h, crashMark);
       check("10-stopped-no-trap", ed.failures.length === 0 && crashes.length === 0 && st.late === 0, { ...st, rounds: i, crashes: crashes.slice(0, 5), failures: ed.failures.slice(0, 5) });
       // Service again: the plugin's connection still works (or reconnects), completion has items.
       const back = await until(async () => {
         await ed.round(3500 + i++);
         return sessions() > 0 && ed.lastCompletion > 0;
       }, 30_000, 300);
-      check("10-cont-service", !!back, `sessions ${sessions()}, completion items ${ed.lastCompletion}, daemon pid ${lockInfo()?.pid} (was ${pid})`);
+      check("10-cont-service", !!back, `sessions ${sessions()}, index completion items for ${PREFIX} ${ed.lastCompletion} (all ${ed.lastCompletionAll}), daemon pid ${lockInfo()?.pid} (was ${pid})`);
       await ed.reset();
     }
     if (phases.includes("reopen")) {
+      const crashMark = h.stderr.length;
       const pid = lockInfo()?.pid;
       const built = builtAt();
       const logMark = daemonLog().length;
@@ -371,17 +375,23 @@ async function main() {
       // `built_at_ms` alone can be 0 on both sides (vacuous): also require that the daemon log shows no T1 work
       // (shards or a full-T1 commit) after the close.
       const t1Lines = daemonLog().slice(logMark).split("\n").filter((l) => /index: (shard|full T1)/.test(l));
-      check("3-reconnect-no-reindex", !!re && lockInfo()?.pid === pid && builtAt() === built && t1Lines.length === 0, {
+      // The host restarts a crashed instance, which then reconnects: a reconnect alone does not prove the reopen was
+      // clean (gate round 1: "timed out after 500ms" about 1 s after every reopen on R100k).
+      const crashes = crashedLines(h, crashMark);
+      check("3-reconnect-no-reindex", !!re && lockInfo()?.pid === pid && builtAt() === built && t1Lines.length === 0 && crashes.length === 0, {
         ms: Date.now() - t,
         rounds: i,
         pid: lockInfo()?.pid,
         builtAt: [built, builtAt()],
         t1Lines: t1Lines.slice(0, 4),
+        crashes: crashes.slice(0, 5),
+        slow: ed2.stats().slow,
       });
       Object.assign(ed, { doc: ed2.doc, base: ed2.base, text: ed2.text, version: ed2.version });
       await ed.reset().catch(() => {});
     }
     if (phases.includes("upgrade")) {
+      const crashMark = h.stderr.length;
       const pid = lockInfo()?.pid;
       const engine = join(bin, "gleisdreieckd");
       const before = daemonLog().length;
@@ -399,7 +409,8 @@ async function main() {
         return sessions() > 0;
       }, 60_000, 250);
       const log = daemonLog().slice(before).split("\n").filter((l) => /serving|upgrade|exiting|Restarting/.test(l));
-      check("5-upgrade-reexec-same-pid", !!restarted && !!re && lockInfo()?.pid === pid, { pid: [pid, lockInfo()?.pid], seconds: (Date.now() - t) / 1000, log });
+      const crashes = crashedLines(h, crashMark);
+      check("5-upgrade-reexec-same-pid", !!restarted && !!re && lockInfo()?.pid === pid && crashes.length === 0, { pid: [pid, lockInfo()?.pid], seconds: (Date.now() - t) / 1000, log, crashes: crashes.slice(0, 5) });
     }
     if (phases.includes("idle")) {
       const pid = lockInfo()?.pid;
@@ -413,7 +424,15 @@ async function main() {
         return sessions() > 0 && ed.lastCompletion > 0;
       }, 30_000, 100);
       const reclaimed = h.stderr.slice(before).filter((l) => /reclaim|idle|activate/i.test(l) && l.includes(PLUGIN));
-      check("4-idle-reconnect", !!re && lockInfo()?.pid === pid, { ms: Date.now() - t, rounds: i, pid: [pid, lockInfo()?.pid], hostLog: reclaimed.slice(-4) });
+      const crashes = crashedLines(h, before);
+      check("4-idle-reconnect", !!re && lockInfo()?.pid === pid && crashes.length === 0, {
+        ms: Date.now() - t,
+        rounds: i,
+        pid: [pid, lockInfo()?.pid],
+        completion: { prefix: PREFIX, indexItems: ed.lastCompletion, all: ed.lastCompletionAll },
+        hostLog: reclaimed.slice(-4),
+        crashes: crashes.slice(0, 5),
+      });
     }
     if (phases.includes("pin")) {
       const launcher = join(bin, "gleisdreieck-daemon");
@@ -478,7 +497,8 @@ async function unpinned() {
       await ed.round(8500 + i++);
       return lockInfo() && sessions() > 0;
     }, 90_000, 500);
-    check("7-reselect-fixes", !!ok, { lock: lockInfo(), sessions: sessions(), grants: readFileSync(join(home, "data/remote-plugins/grants.json"), "utf8").match(/"[^"]*bin-late[^"]*"/g)?.slice(0, 3) });
+    const crashes = crashedLines(h);
+    check("7-reselect-fixes", !!ok && crashes.length === 0, { lock: lockInfo(), sessions: sessions(), crashes: crashes.slice(0, 5), grants: readFileSync(join(home, "data/remote-plugins/grants.json"), "utf8").match(/"[^"]*bin-late[^"]*"/g)?.slice(0, 3) });
   } finally {
     report.pluginLogTail = h.pluginLog(PLUGIN).slice(-40);
     await h.stop();
@@ -486,12 +506,27 @@ async function unpinned() {
   }
 }
 
+// --scope: the sync scope of this run (restored afterwards).
+const scope = opt("scope");
+const pvPath = join(ws, ".bazelproject");
+const pvSaved = scope && existsSync(pvPath) ? readFileSync(pvPath) : null;
+if (scope) {
+  writeFileSync(pvPath, scopeProjectView(scope.split(",")));
+  report.scope = scope.split(",");
+} else if (!existsSync(pvPath)) {
+  console.log("NOTE no .bazelproject and no --scope: the sync scope is the whole workspace (large workspaces: refused)");
+}
 try {
   await main();
 } catch (e) {
   check("harness", false, e.stack ?? String(e));
+} finally {
+  if (scope) {
+    if (pvSaved) writeFileSync(pvPath, pvSaved);
+    else rmSync(pvPath, { force: true });
+  }
 }
 writeFileSync(out, JSON.stringify(report, null, 2));
 const failed = report.checks.filter((c) => !c.ok).length;
-console.log(`checklist: ${report.checks.length} checks, ${failed} failed → ${out}`);
+console.log(`checklist: ${report.checks.length} checks, ${failed} failed, ${report.notVerified?.length ?? 0} not verifiable here → ${out}`);
 process.exit(failed ? 1 : 0);

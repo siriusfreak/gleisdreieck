@@ -255,11 +255,13 @@ impl DaemonConn {
         self.t.now_us()
     }
 
-    /// Sets the credit from `hello` (`WireLimits::max_unacked`; 0 = keep the default). Never below
-    /// [`MIN_MAX_UNACKED`]: the daemon acks partial frames every 2 KiB, so a smaller credit could stall.
+    /// Sets the credit from `hello` (`WireLimits::max_unacked`; 0 = keep the default). Clamped to
+    /// [`MIN_MAX_UNACKED`]`..=`[`DEFAULT_MAX_UNACKED`]: the daemon acks partial frames every 2 KiB, so a smaller
+    /// credit could stall, and §6.0 keeps unacknowledged bytes ≤ 4 KiB whatever the daemon offers (a larger credit
+    /// could block a write once the socket buffer is full, and a blocked write traps the instance).
     pub fn set_max_unacked(&mut self, n: u32) {
         if n > 0 {
-            self.max_unacked = u64::from(n).max(MIN_MAX_UNACKED);
+            self.max_unacked = u64::from(n).clamp(MIN_MAX_UNACKED, DEFAULT_MAX_UNACKED);
         }
     }
 

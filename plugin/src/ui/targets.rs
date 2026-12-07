@@ -57,6 +57,8 @@ const MAX_BUILD_BYTES: usize = 1 << 20;
 const MAX_ROUNDS: usize = 32;
 /// Message of the process tabs while a job runs (§4.6).
 pub const BUSY_MESSAGE: &str = "Bazel is busy (sync/build running) — try again when it finishes";
+/// Key of the fallback view's "Large repository" row (§7.1; activate = open the project view).
+pub const LARGE_KEY: &str = "large:";
 /// Row shown for an expanded node whose page has not arrived yet (§6.6).
 pub const LOADING: &str = "Loading…";
 
@@ -678,10 +680,10 @@ pub fn render(p: &mut Gleisdreieck, view: &str, viewport: Option<Viewport>, ctx:
 /// The fallback (in-IDE engine) view: v2.1 output.
 fn render_local(p: &Gleisdreieck, root: &str, st: &mut RootTree) -> View {
     // The only direct engine read of the view: sync status (and a fingerprint of the index for the page cache).
-    let Some((status, fingerprint, synced_any)) = p.engine.project(root).map(|ps| {
+    let Some((status, too_large, fingerprint, synced_any)) = p.engine.project(root).map(|ps| {
         // `.index` is read only for its size here (the fingerprint); every other read goes through the seam.
         let n = ps.index.targets.len();
-        (ps.status.clone(), gd_core::fnv1a64(format!("{:?}|{n}", ps.status).as_bytes()), n > 0)
+        (ps.status.clone(), ps.too_large, gd_core::fnv1a64(format!("{:?}|{n}", ps.status).as_bytes()), n > 0)
     }) else {
         return toolbar(View::message("Not synced: run Bazel: Sync Project."), st.filter, false, None)
             .status("Not synced");
@@ -697,27 +699,26 @@ fn render_local(p: &Gleisdreieck, root: &str, st: &mut RootTree) -> View {
         }
         st.cache.count.unwrap_or(0)
     });
-    let (items, _) = build_items(st);
+    let (mut items, _) = build_items(st);
     let syncing = matches!(status, gd_engine::SyncStatus::Syncing);
     let status = match &status {
         gd_engine::SyncStatus::Syncing => "Syncing…".to_string(),
-        gd_engine::SyncStatus::NeverSynced if !synced_any => "Not synced".to_string(),
-        s => {
-            let when = match s {
-                gd_engine::SyncStatus::Synced { at_ms, .. } => format!("synced {}", age(run::now_ms(), *at_ms)),
-                gd_engine::SyncStatus::OutOfDate => "out of date".to_string(),
-                gd_engine::SyncStatus::Failed(_) => "sync failed".to_string(),
-                _ => "not synced".to_string(),
-            };
-            format!(
-                "{} targets · {when} · filter: {}",
-                thousands(usize::try_from(count).unwrap_or(usize::MAX)),
-                st.filter.name()
-            )
-        }
+        gd_engine::SyncStatus::NeverSynced if !synced_any && too_large.is_none() => "Not synced".to_string(),
+        s => format!(
+            "{} targets · {} · filter: {}",
+            thousands(usize::try_from(count).unwrap_or(usize::MAX)),
+            local_when(s, too_large.as_ref(), run::now_ms()),
+            st.filter.name()
+        ),
     };
     let busy = p.engine.busy(root) && !syncing;
     let status = if busy { format!("{status} · Bazel busy") } else { status };
+    // §7.1: a root whose last sync stopped at an in-IDE guard shows one "Large repository" row (activate = open the
+    // project view) above the targets it kept.
+    if too_large.is_some() && !syncing {
+        items.insert(0, TreeItem::new(LARGE_KEY, gd_engine::TooLarge::ROW).icon("warning"));
+        items.truncate(MAX_ITEMS);
+    }
     let body = if items.is_empty() {
         let msg = if synced_any { "No targets to show." } else { "No targets yet: run Bazel: Sync Project." };
         Body::Message(msg.to_string())
@@ -725,6 +726,24 @@ fn render_local(p: &Gleisdreieck, root: &str, st: &mut RootTree) -> View {
         Body::Tree(items)
     };
     toolbar(View::new(body), st.filter, !st.expanded.is_empty(), None).status(&status)
+}
+
+/// The sync part of the fallback view's status line. A `TooLarge` marker (§7.1) is named next to the sync state rather
+/// than replacing it, so a later failure (say a partial sync) stays visible; the failure that set the marker reads
+/// "too large for in-IDE mode" once.
+pub fn local_when(status: &gd_engine::SyncStatus, too_large: Option<&gd_engine::TooLarge>, now: u64) -> String {
+    const TOO_LARGE: &str = "too large for in-IDE mode";
+    let when = match status {
+        gd_engine::SyncStatus::Synced { at_ms, .. } => format!("synced {}", age(now, *at_ms)),
+        gd_engine::SyncStatus::OutOfDate => "out of date".to_string(),
+        gd_engine::SyncStatus::Failed(msg) if too_large.is_some_and(|t| *msg == t.reason()) => {
+            return TOO_LARGE.to_string();
+        }
+        gd_engine::SyncStatus::Failed(_) => "sync failed".to_string(),
+        gd_engine::SyncStatus::Syncing => "syncing".to_string(),
+        gd_engine::SyncStatus::NeverSynced => "not synced".to_string(),
+    };
+    if too_large.is_some() { format!("{when} · {TOO_LARGE}") } else { when }
 }
 
 /// Targets in the daemon's index (`RootState.status.index.targets`).
@@ -836,7 +855,8 @@ pub fn handle(p: &mut Gleisdreieck, view: &str, event: ViewEvent, ctx: &Invocati
     Ok(())
 }
 
-/// Double-click / Enter: `tt` → test, `tb` → run, `tl` → jump to the BUILD definition, `p`/`d`/`r`/`m`/`+` → toggle.
+/// Double-click / Enter: `tt` → test, `tb` → run, `tl` → jump to the BUILD definition, `p`/`d`/`r`/`m`/`+` → toggle,
+/// `large:` → open the project view.
 fn activate(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, key: &str) -> Result<(), Error> {
     use run::launch::{Launch, launch};
     let (kind, rest) = key.split_once(':').unwrap_or(("", key));
@@ -844,6 +864,7 @@ fn activate(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, key: &str) -> Re
         "tt" => launch(p, ctx, Launch::new(root, gd_runtest::argv::Mode::Test, vec![rest.to_string()])).map(|_| ()),
         "tb" => launch(p, ctx, Launch::new(root, gd_runtest::argv::Mode::Run, vec![rest.to_string()])).map(|_| ()),
         "tl" => crate::ui::commands::run_command(p, "jump-to-build", ctx, Some(rest)).map(|_| ()),
+        "large" => crate::commands::route(p, "open-project-view", ctx, None).map(|_| ()),
         "p" | "d" | "r" | "m" | "+" => {
             let s = p.ui.get_mut(root);
             if !s.expanded.remove(key) {

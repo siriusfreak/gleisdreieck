@@ -207,6 +207,21 @@ impl RootRegistry {
         v
     }
 
+    /// The spelling of `root` the daemon keys its per-root state by (`status{root}` from the CLI or another tool may
+    /// spell a root differently from the plugin's `root.open`, e.g. `/tmp/ws` for `/private/tmp/ws`): the exact
+    /// string when a session opened it, else the open root with the same canonical path, else the canonical path
+    /// (the host hands plugins real paths), else `root` unchanged.
+    pub fn known_root(&self, root: &str) -> String {
+        let open = self.roots();
+        if open.iter().any(|r| r == root) {
+            return root.to_string();
+        }
+        let Ok(canon) = std::fs::canonicalize(root) else { return root.to_string() };
+        open.into_iter()
+            .find(|r| std::fs::canonicalize(r).is_ok_and(|c| c == canon))
+            .unwrap_or_else(|| canon.to_string_lossy().into_owned())
+    }
+
     /// Background T1/T2 may run (§8.5): an attached or recently (≤ 10 min) detached session has a trusted root with a
     /// Bazel grant, or the CLI trusts everything (`serve --trust`, `trust_all_from_cli`).
     pub fn background_allowed(&self, trust_all: bool) -> bool {
@@ -311,5 +326,41 @@ mod tests {
         r.drop_session(1);
         assert!(!r.background_allowed(false));
         assert!(r.roots().is_empty());
+    }
+
+    /// `status --project` with a symlinked spelling of an open root reports that root (it reported `NeverSynced`).
+    #[test]
+    fn known_root_resolves_symlinked_spellings() {
+        let d = std::env::temp_dir().join(format!("gdd-known-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("real")).unwrap();
+        let d = std::fs::canonicalize(&d).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+        let (real, link) = (d.join("real").display().to_string(), d.join("link").display().to_string());
+        let r = RootRegistry::default();
+        let open = |root: &str| RootConsent {
+            root: root.into(),
+            workspace_rel: String::new(),
+            trusted: true,
+            grants: Grants::default(),
+            settings: Arc::new(DaemonSettings::default()),
+            written: Arc::default(),
+            pv_override: None,
+        };
+        // Nothing open: the canonical path; a path that does not exist stays as given.
+        assert_eq!(r.known_root(&link), real);
+        assert_eq!(r.known_root("/no/such/root"), "/no/such/root");
+        // Opened under its real path: the link resolves to it.
+        r.set_session(1, None);
+        r.set(1, open(&real));
+        assert_eq!(r.known_root(&link), real);
+        assert_eq!(r.known_root(&real), real);
+        // Opened under the link: both spellings resolve to the link (the key of that root's state).
+        r.drop_session(1);
+        r.set_session(2, None);
+        r.set(2, open(&link));
+        assert_eq!(r.known_root(&real), link);
+        assert_eq!(r.known_root(&link), link);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

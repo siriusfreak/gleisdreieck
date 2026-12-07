@@ -21,17 +21,16 @@
 #            report` (§12.1 WP31 Ref: "R100k end-to-end sync + search + owners")
 #
 # Usage: scripts/e2e-daemon.sh [options] [multilang|minimal|all]...       (default: multilang; none with --gen)
-#   --engine wired|stock  wired (default): the engine is the example `gleisdreieckd_wired` (crates/gd-daemon/examples),
-#                         which wires lanes + indexer + sync like main.rs should; stock: the production `gleisdreieckd`
 #   --only LIST           scenarios (comma list of e2e,reopen)
 #   --work DIR            scratch root (default /tmp/gd-e2e-daemon; HOME=<work>/home must stay ≤ 54 characters)
 #   --output-user-root D  Bazel --output_user_root (default <work>/bazel)
 #   --repository-cache D  Bazel --repository_cache for the copies (default: none; e.g. a clone of a warm cache)
-#   --build-id ID         compile the engine with GD_BUILD_ID=ID (proto 0.x build-id check; the plugin sends
-#                         gleisdreieck-plugin-<version>)
+#   --build-id ID         compile the engine with GD_BUILD_ID=ID (proto 0.x build-id check, gd_proto::BUILD_ID;
+#                         a plugin built without GD_BUILD_ID sends the workspace version, as the default engine)
 #   --timeout S           per-step timeout in seconds (default 900)
 #   --keep                leave the daemon running afterwards (default: stop it)
-#   --clean               afterwards `bazel clean --expunge` + `shutdown` in every copy, then delete <work>
+#   --clean               afterwards `bazel clean --expunge` + `shutdown` in every copy (`shutdown` in the --gen
+#                         workspace), then delete <work>
 #   --no-cargo            do not build (use the binaries in <work>/bin and $CARGO_TARGET_DIR)
 #   --gen DIR             generator output (DIR/workspace, DIR/query/main.ndjson): run the scale scenario on it
 #   --scale NAME          scale label of the results (default R100k)
@@ -49,7 +48,6 @@ BAZEL="${BAZEL:-/opt/homebrew/bin/bazel}"
 WORK="/tmp/gd-e2e-daemon"
 OUR=""
 REPO_CACHE=""
-ENGINE_KIND="wired"
 BUILD_ID=""
 ONLY=""
 TIMEOUT=900
@@ -62,13 +60,12 @@ RESULTS=""
 LARGE=10000000
 WSS=()
 
-usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "e2e-daemon: $*" >&2; exit 3; }
 log() { printf '== %s\n' "$*" >&2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --engine) ENGINE_KIND="${2:?}"; shift ;;
     --only) ONLY="${2:?}"; shift ;;
     --work) WORK="${2:?}"; shift ;;
     --output-user-root) OUR="${2:?}"; shift ;;
@@ -91,7 +88,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 [[ ${#WSS[@]} -gt 0 || -n "$GEN" ]] || WSS=(ws-multilang)
-[[ "$ENGINE_KIND" == wired || "$ENGINE_KIND" == stock ]] || { echo "e2e-daemon: --engine wired|stock" >&2; exit 2; }
 OUR="${OUR:-$WORK/bazel}"
 
 # shellcheck source=/dev/null
@@ -103,27 +99,20 @@ BIN="$WORK/bin"
 ((${#E2E_HOME} <= 54)) || die "HOME=$E2E_HOME is longer than 54 characters (socket path limit, §3.2): use a shorter --work"
 [[ -x "$BAZEL" ]] || die "no Bazel at $BAZEL (set BAZEL)"
 
+# rustc strips the daemon profile's Mach-O binaries with rust-objcopy, which cannot load libLLVM.dylib in some toolchain
+# installs ("stripping debug info with `rust-objcopy` failed"); the e2e binaries need no stripping.
+export CARGO_PROFILE_DAEMON_STRIP="${CARGO_PROFILE_DAEMON_STRIP:-false}"
 if ((CARGO)); then
-  log "cargo build --profile daemon: gd-launcher, daemon-e2e, engine ($ENGINE_KIND)"
+  log "cargo build --profile daemon: gd-launcher, daemon-e2e, gleisdreieckd"
   # shellcheck disable=SC2086 # CARGO_FLAGS is a word list
-  (cd "$ROOT" && GD_BUILD_ID="$BUILD_ID" cargo build ${CARGO_FLAGS:---offline --locked} -q --profile daemon \
+  (cd "$ROOT" && env ${BUILD_ID:+GD_BUILD_ID="$BUILD_ID"} cargo build ${CARGO_FLAGS:---offline --locked} -q --profile daemon \
     -p gd-launcher -p daemon-e2e) || die "cargo build failed"
-  if [[ "$ENGINE_KIND" == wired ]]; then
-    # shellcheck disable=SC2086
-    (cd "$ROOT" && env ${BUILD_ID:+GD_BUILD_ID="$BUILD_ID"} cargo build ${CARGO_FLAGS:---offline --locked} -q \
-      --profile daemon -p gd-daemon --example gleisdreieckd_wired) || die "cargo build of the wired engine failed"
-  else
-    # shellcheck disable=SC2086
-    (cd "$ROOT" && env ${BUILD_ID:+GD_BUILD_ID="$BUILD_ID"} cargo build ${CARGO_FLAGS:---offline --locked} -q \
-      --profile daemon -p gd-daemon) || die "cargo build of gleisdreieckd failed"
-  fi
+  # shellcheck disable=SC2086
+  (cd "$ROOT" && env ${BUILD_ID:+GD_BUILD_ID="$BUILD_ID"} cargo build ${CARGO_FLAGS:---offline --locked} -q \
+    --profile daemon -p gd-daemon) || die "cargo build of gleisdreieckd failed"
   mkdir -p "$BIN"
   install -m 0755 "$TARGET_DIR/daemon/gleisdreieck-daemon" "$BIN/gleisdreieck-daemon"
-  if [[ "$ENGINE_KIND" == wired ]]; then
-    install -m 0755 "$TARGET_DIR/daemon/examples/gleisdreieckd_wired" "$BIN/gleisdreieckd"
-  else
-    install -m 0755 "$TARGET_DIR/daemon/gleisdreieckd" "$BIN/gleisdreieckd"
-  fi
+  install -m 0755 "$TARGET_DIR/daemon/gleisdreieckd" "$BIN/gleisdreieckd"
   install -m 0755 "$TARGET_DIR/daemon/daemon-e2e" "$BIN/daemon-e2e"
 fi
 for b in gleisdreieck-daemon gleisdreieckd daemon-e2e; do [[ -x "$BIN/$b" ]] || die "missing $BIN/$b (run without --no-cargo)"; done
@@ -156,11 +145,7 @@ fresh_copy() {
     --exclude '/expected' --exclude '/MODULE.bazel.lock' --exclude '/pyrightconfig.json' --exclude '/.project' \
     --exclude '/.classpath' --exclude '/.settings' "$ROOT/fixtures/$ws/" "$dest/"
   if [[ -f "$lock" ]]; then mv "$lock" "$dest/MODULE.bazel.lock"; fi
-  {
-    echo "startup --output_user_root=$OUR"
-    [[ -n "$REPO_CACHE" ]] && echo "common --repository_cache=$REPO_CACHE"
-  } > "$dest/.e2e.bazelrc"
-  return 0
+  bazelrc_import "$dest"
 }
 
 pinned() {
@@ -205,7 +190,7 @@ run_ws() {
   # A fresh state per run: the index and the root's sync state of an earlier run would make this a reopen.
   rm -rf "$E2E_HOME/.cache/gleisdreieck/ws"
   local socket rc
-  log "$ws: ensure (Bazel $USE_BAZEL_VERSION, engine $ENGINE_KIND)"
+  log "$ws: ensure (Bazel $USE_BAZEL_VERSION)"
   socket="$(ensure_daemon "$copy" "$out/ensure.json")" || { fail "$ws ensure" "$(head -c 300 "$out/ensure.json")"; return; }
   if wanted e2e; then
     log "$ws: daemon-e2e e2e"
@@ -228,12 +213,27 @@ run_ws() {
   fi
 }
 
-# run_scale: the scale scenario on the generated workspace $GEN/workspace (its own .bazelrc is kept; Bazel options
-# such as --output_user_root belong there).
+# bazelrc_import WS: writes WS/.e2e.bazelrc (`startup --output_user_root=<our>`, optional repository cache) and makes
+# WS/.bazelrc import it (appended once; the generator writes no .bazelrc, so without this the generated workspace's
+# Bazel server would use the default output user root under /private/var/tmp/_bazel_$USER).
+bazelrc_import() {
+  local ws="$1" line='try-import %workspace%/.e2e.bazelrc'
+  {
+    echo "startup --output_user_root=$OUR"
+    if [[ -n "$REPO_CACHE" ]]; then echo "common --repository_cache=$REPO_CACHE"; fi
+  } > "$ws/.e2e.bazelrc"
+  if ! grep -qxF "$line" "$ws/.bazelrc" 2> /dev/null; then
+    printf '%s\n' "$line" >> "$ws/.bazelrc"
+  fi
+}
+
+# run_scale: the scale scenario on the generated workspace $GEN/workspace (its .bazelrc is kept; the import of
+# .e2e.bazelrc is added, so Bazel runs under --output_user_root=<our> like the fixture copies).
 run_scale() {
   local ws out rc socket
   ws="$(cd "$GEN/workspace" && pwd -P)" || die "no workspace in $GEN"
   [[ -f "$GEN/query/main.ndjson" ]] || die "no $GEN/query/main.ndjson (generate with --emit workspace,query-ndjson)"
+  bazelrc_import "$ws"
   out="$WORK/out/scale-$SCALE"
   RESULTS="${RESULTS:-$WORK/out/scale-$SCALE.tsv}"
   rm -rf "$out"; mkdir -p "$out"
@@ -241,7 +241,7 @@ run_scale() {
   launcher stop --project "$ws" > /dev/null 2>&1 || true
   rm -rf "$E2E_HOME/.cache/gleisdreieck/ws"
   rm -rf "$ws/.bazelbsp"
-  log "scale $SCALE: ensure (Bazel $USE_BAZEL_VERSION, engine $ENGINE_KIND) on $ws"
+  log "scale $SCALE: ensure (Bazel $USE_BAZEL_VERSION) on $ws"
   socket="$(ensure_daemon "$ws" "$out/ensure.json")" || { fail "scale $SCALE ensure" "$(head -c 300 "$out/ensure.json")"; return; }
   rc=0
   "$BIN/daemon-e2e" scale --socket "$socket" --workspace "$ws" --ndjson "$GEN/query/main.ndjson" --scale "$SCALE" \
@@ -267,6 +267,10 @@ if ((CLEAN)); then
     (cd "$d" && USE_BAZEL_VERSION="$(pinned "$d")" "$BAZEL" clean --expunge > /dev/null 2>&1) || true
     (cd "$d" && USE_BAZEL_VERSION="$(pinned "$d")" "$BAZEL" shutdown > /dev/null 2>&1) || true
   done
+  if [[ -n "$GEN" && -d "$GEN/workspace" ]]; then
+    log "shutdown in $GEN/workspace"
+    (cd "$GEN/workspace" && USE_BAZEL_VERSION="$(pinned "$GEN/workspace")" "$BAZEL" shutdown > /dev/null 2>&1) || true
+  fi
   chmod -R u+w "$WORK" 2> /dev/null || true
   rm -rf "$WORK"
 fi

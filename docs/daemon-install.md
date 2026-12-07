@@ -228,15 +228,36 @@ running daemon.
 ## Separate query server (`queryServer`)
 
 By default (`queryServer = auto`, which means `main`), the daemon indexes with **your** Bazel server, the one your
-builds use. That keeps memory and disk use low. The cost: after a full index, every later Bazel command you run has
-to check more loaded packages and pays a small extra delay. On the synthetic 100 000-target benchmark this was about
-0.1 s per command (`docs/reports/wp27-scale-benchmarks.md`). It grows with the repository.
+builds use. That needs no second Bazel process and no second copy of external repositories. The cost: after a full
+index, your Bazel server keeps every package of the repository loaded, and Bazel checks all of them (and every file
+their globs match) before **each** command. So every Bazel command in that workspace starts later. This includes your
+terminal builds, IDE builds and tests, and the daemon's own index updates. The delay lasts until the Bazel server
+restarts (`bazel shutdown`, or its idle timeout) and comes back after the next full index.
+
+Measured on the synthetic benchmark repositories (Apple M1 Max, Bazel 8.2.0; `docs/DESIGN-v3-daemon.md` §17.4):
+
+| | `main` (default) | `separate` |
+|---|---|---|
+| Extra time per Bazel command after a full index, 100 000 targets | about 0.1 s | none |
+| Same, 1 000 000 targets (3.8 million source files) | **about 2.5 s** | none |
+| Full index, 1 000 000 targets | 78–99 s | 46–56 s |
+| Index updated after you save a BUILD file | about 2.5 s | about 0.3 s |
+| Extra memory | about 1.7 GB more heap in your Bazel server | a second Bazel server while indexing; it exits 10 minutes after the last index query |
+
+The delay grows with the number of source files, so real repositories can be slower.
 
 With `queryServer = separate`, set in the plugin settings or in `daemon.toml` `[settings] query_server`, indexing runs
-on a second Bazel server with its own output base under the daemon's state directory. Your builds then pay nothing.
-The price is a second JVM (heap capped by `qob_heap_mib`, by default the smaller of 25 % of RAM and 8 GiB), a second
-copy of fetched external repositories, and more disk. Use it in very large repositories if your own Bazel commands feel
-slower after indexing.
+on a second Bazel server with its own output base under the daemon's state directory. Your builds then pay nothing,
+and index updates are faster. The price is a second JVM while indexing (heap capped by `qob_heap_mib`, by default the
+smaller of 25 % of RAM and 8 GiB), repository rules running a second time for external repositories (downloads are
+shared through the repository cache), and more disk, counted against `disk_budget_gb`. **Use it in large repositories
+(more than about 200 000 targets) if your own Bazel commands feel slower after indexing.**
+
+If you stay on `main`, Bazel's own `--watchfs` option (file-system events instead of scanning) removed most of the
+delay in our synthetic test without globs (from 0.7–1.0 s to about 0.1 s). It is not yet measured on the larger
+benchmark. Put it in your workspace or user `.bazelrc` as `common --watchfs`, so that your commands and the daemon's
+commands use the same setting. Commands that switch between with and without it make Bazel re-scan. See Bazel's
+documentation for the option's limits on your platform. The daemon never adds it on its own.
 
 ## Files and directories
 

@@ -76,13 +76,14 @@ pub fn package_list_query(pattern: &str) -> Invocation {
     }
 }
 
-/// Packages of an `--output=package` stdout: trimmed, without empty lines, `@@//`/`//` prefixes removed for the
-/// main repository (`@@repo//pkg` kept for others), sorted and deduplicated.
+/// Packages of an `--output=package` stdout: trimmed, `@@//`/`//` prefixes removed for the main repository
+/// (`@@repo//pkg` kept for others), sorted and deduplicated. Bazel prints the main repository's root package as an
+/// **empty line**, so an empty line is the root package `""` (an empty stdout is no package at all).
 pub fn parse_package_list(stdout: &str) -> Vec<String> {
     let mut v: Vec<String> = stdout
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("Loading:") && !l.starts_with("INFO:"))
+        .filter(|l| !l.starts_with("Loading:") && !l.starts_with("INFO:"))
         .map(|l| {
             let l = l.strip_prefix("@@//").or_else(|| l.strip_prefix("@//")).unwrap_or(l);
             l.strip_prefix("//").unwrap_or(l).to_string()
@@ -252,10 +253,16 @@ mod tests {
         let inv = package_list_query("//...");
         assert_eq!(inv.argv(), vec!["query", "--output=package", "--keep_going", "--order_output=no", "--", "//..."]);
         assert_eq!(
-            parse_package_list("b\n\na/x\n//c\n@@//d\n@@ext+//e\na/x\nLoading: 3 packages\n"),
+            parse_package_list("b\na/x\n//c\n@@//d\n@@ext+//e\na/x\nLoading: 3 packages\n"),
             vec!["@@ext+//e", "a/x", "b", "c", "d"]
         );
         assert!(parse_package_list("").is_empty());
+        // The root package is an empty line (Bazel 7–9, `od -c` of ws-minimal: "\nlib\n…"), wherever it is printed.
+        assert_eq!(parse_package_list("\nlib\ntests\n"), vec!["", "lib", "tests"]);
+        assert_eq!(parse_package_list("lib\n\ntests\n"), vec!["", "lib", "tests"]);
+        assert_eq!(parse_package_list("\n"), vec![""]);
+        assert_eq!(parse_package_list("//\n@@//\n"), vec![""]);
+        assert_eq!(parse_package_list("@@ext+//\n"), vec!["@@ext+//"]);
     }
 
     #[test]

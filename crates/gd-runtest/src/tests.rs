@@ -607,6 +607,36 @@ fn invalid_entries_are_dropped_individually() {
     assert!(!configs::is_valid(&nul));
 }
 
+/// Regression (WP31): `manual` / `no-ide` tests must not land in the daemon's project-scope tier; the filter is
+/// v2.1's tag regex `^((?!manual|no-ide).)*$`, which matches substrings of the tag list.
+#[test]
+fn v21_scope_tags_follow_the_sync_query_regex() {
+    let ok = |tags: &[&str], allow_manual: bool| configs::v21_scope_tags_allowed(&s(tags), allow_manual);
+    assert!(ok(&[], false) && ok(&["local", "requires-network"], false) && ok(&["exclusive"], false));
+    for bad in [&["manual"][..], &["no-ide"], &["x", "manual-only"], &["no-ide-please"], &["notmanual"]] {
+        assert!(!ok(bad, false), "{bad:?}");
+    }
+    // `allow_manual_targets_sync: true` drops only `manual` from the regex.
+    assert!(ok(&["manual"], true) && ok(&["manual-only"], true) && !ok(&["no-ide"], true));
+    // `.` matches no Java line terminator, so such a tag fails the whole-value match.
+    for t in ["a\nb", "a\rb", "a\u{85}b", "a\u{2028}b", "a\u{2029}b"] {
+        assert!(!ok(&[t], false) && !ok(&[t], true), "{t:?}");
+    }
+    assert!(ok(&["a\tb", "Manual", "no_ide"], false), "case- and spelling-exact");
+
+    // Used as the daemon's tier: excluded tests rank after every in-scope target.
+    let mut manual = target("//a:manual_test", "sh_test", &[]);
+    manual.tags = s(&["manual"]);
+    let mut no_ide = target("//a:hidden_test", "sh_test", &[]);
+    no_ide.tags = s(&["no-ide-x"]);
+    let targets = [manual, no_ide, target("//z:ok_test", "sh_test", &[]), target("//z:bin", "sh_binary", &[])];
+    let tier = |t: &TargetSummary| u32::from(!configs::v21_scope_tags_allowed(&t.tags, false));
+    let prefs = configs::Prefs { max: 3, ..configs::Prefs::default() };
+    let list = configs::export_from_tiered(targets.iter(), &common(), &prefs, 3, &tier);
+    let names: Vec<&str> = list.iter().skip(3).map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["test //z:ok_test", "run //z:bin", "test //a:hidden_test"]);
+}
+
 // ------------------------------------------------------------------------------------------------ script
 
 #[test]

@@ -816,10 +816,20 @@ mod daemon_mode {
     }
 
     fn world<'a>(env: &'a mut Env, path: &str, text: &'a str, route: &crate::daemon::Route) -> SdkWorld<'a> {
+        world_with(env, path, text, route, Budget::NONE)
+    }
+
+    fn world_with<'a>(
+        env: &'a mut Env,
+        path: &str,
+        text: &'a str,
+        route: &crate::daemon::Route,
+        budget: Budget,
+    ) -> SdkWorld<'a> {
         let facts = Facts { remote: Some(route.clone()), ..Facts::default() };
         let shared =
             Shared { docs: &env.docs, build_index: &env.bi, cache: &mut env.cache, builtins: empty_builtins() };
-        SdkWorld::new(path, text, facts, shared, &env.fs, Budget::NONE)
+        SdkWorld::new(path, text, facts, shared, &env.fs, budget)
     }
 
     #[test]
@@ -885,8 +895,14 @@ mod daemon_mode {
         drop(w);
         let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
         let got = w.resolve_label("//zzz:missing", false);
-        assert!(matches!(got, Resolved::Unresolved(_)), "{got:?} {:?}", peer.requests());
+        // `Missing` says "no target, no indexed file"; without a file-view answer (no probe budget) it is no error.
+        assert_eq!(got, Resolved::Unknown, "{:?}", peer.requests());
         assert_eq!(w.remote().unwrap().spent().1, 1);
+        drop(w);
+        // With a probe, the file view confirms that nothing named so exists.
+        let w = world_with(&mut env, "/ws/app/x.bzl", &text, &r, Budget::PROVIDER);
+        let got = w.resolve_label("//zzz:missing", false);
+        assert!(matches!(got, Resolved::Unresolved(_)), "{got:?}");
         drop(w);
         for _ in 0..3 {
             let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
@@ -896,6 +912,30 @@ mod daemon_mode {
                 "the daemon's unknown is never an error"
             );
         }
+    }
+
+    /// The daemon's `Missing` for an extensionless name (`LICENSE` in `data`, a file created after the last query)
+    /// says nothing about the disk: never "no such file" without the file view (regression, WP19 verifier).
+    #[test]
+    fn missing_in_the_index_is_not_a_missing_file() {
+        let peer = daemon();
+        let r = route(peer.clone());
+        let mut env = huge();
+        env.fs.add("a/b/missing", "");
+        let text = String::new();
+        // Without probes: unknown (before: `remote_file` said "no file", so a file-only resolution was the error
+        // "/ws/a/b/missing does not exist", and `remote_resolve` turned `Missing` into an error by itself).
+        for _ in 0..4 {
+            let w = world(&mut env, "/ws/app/x.bzl", &text, &r);
+            assert_eq!(w.is_file("/ws/a/b/missing"), None);
+            assert_eq!(w.resolve_label("//a/b:missing", true), Resolved::Unknown);
+            assert_eq!(w.resolve_label(":missing", true), Resolved::Unknown);
+        }
+        assert!(peer.methods().iter().any(|m| m == "label.resolve"), "the daemon was asked");
+        // With a probe: the file on disk wins.
+        let w = world_with(&mut env, "/ws/app/x.bzl", &text, &r, Budget::PROVIDER);
+        assert_eq!(w.resolve_label("//a/b:missing", false), Resolved::File("/ws/a/b/missing".into()));
+        assert_eq!(w.resolve_label("//a/b:missing", true), Resolved::File("/ws/a/b/missing".into()));
     }
 
     #[test]
@@ -940,4 +980,126 @@ mod daemon_mode {
         crate::daemon::unregister_route("/ws-facts");
         assert!(Facts::of(&engine, Some("/ws-facts")).remote.is_none());
     }
+
+    /// Daemon mode without the in-WASM BUILD index (its warm-up is skipped for daemon roots, gate G2-1): `load()`
+    /// completion lists the daemon's `.bzl` files (`label.complete` mode `Bzl`), `:` relative to the own package.
+    #[test]
+    fn bzl_labels_come_from_the_daemon_without_a_local_build_index() {
+        let peer = ScriptedPeer::default();
+        peer.on_typed::<gd_proto::methods::LabelComplete>(|p| {
+            assert_eq!(p.mode, gd_proto::CompleteModeWire::Bzl);
+            let all = ["//a/b:defs.bzl", "//a/b:more.bzl", "//tools:rules.bzl"];
+            Ok(gd_proto::CompletionsWire {
+                items: all
+                    .iter()
+                    .filter(|l| l.starts_with(&p.prefix))
+                    .map(|l| gd_proto::CompletionWire {
+                        text: (*l).to_string(),
+                        kind: gd_proto::CompletionKindWire::BzlFile,
+                        detail: None,
+                    })
+                    .collect(),
+                complete: true,
+            })
+        });
+        let r = route(peer.clone());
+        let mut env = Env::new(MemFs::new("/ws", &["MODULE.bazel", "a/b/BUILD", "a/b/defs.bzl"]));
+        let text = String::new();
+        let w = world(&mut env, "/ws/a/b/BUILD", &text, &r);
+        assert_eq!(w.bzl_labels("//", 10), ["//a/b:defs.bzl", "//a/b:more.bzl", "//tools:rules.bzl"]);
+        drop(w);
+        let w = world(&mut env, "/ws/a/b/BUILD", &text, &r);
+        assert_eq!(w.bzl_labels(":d", 10), [":defs.bzl"]);
+        let asked: Vec<String> = peer
+            .requests()
+            .into_iter()
+            .filter(|q| q.method == "label.complete")
+            .map(|q| q.params["prefix"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(asked, ["//", "//a/b:d"]);
+        drop(w);
+        // A loaded local BUILD index still answers locally (fallback roots, roots warmed before the switch).
+        let mut env = Env::new(MemFs::new("/ws", &["MODULE.bazel", "a/b/BUILD", "a/b/defs.bzl"])).warm();
+        let w = world(&mut env, "/ws/a/b/BUILD", &text, &r);
+        assert_eq!(w.bzl_labels("//", 10), ["//a/b:defs.bzl"]);
+        assert_eq!(peer.requests().iter().filter(|q| q.method == "label.complete").count(), 2);
+    }
+}
+
+// ------------------------------------------------------------------ editor listings and the project walk (gate F-1)
+
+#[test]
+fn find_cost_needs_a_cheap_project_wide_measurement() {
+    let root = "/ws-cost";
+    // Nothing measured: editor calls do not walk the project.
+    assert_eq!(FindCost::of(root), None);
+    assert!(!FindCost::editor_ok(root));
+    // A fast package listing is no measure of a full walk.
+    FindCost::note(root, "lib/**", 1, false);
+    assert!(!FindCost::editor_ok(root));
+    // The warm-up's project-wide glob decides.
+    FindCost::note(root, "**/BUILD", 3, false);
+    assert!(FindCost::editor_ok(root));
+    // A slow package listing raises the cost; a cheap one does not lower it again.
+    FindCost::note(root, "lib/**", EDITOR_FIND_MAX_MS + 1, false);
+    FindCost::note(root, "x/**", 0, false);
+    assert!(!FindCost::editor_ok(root));
+    // A later cheap project walk (e.g. the host's project index is ready) re-enables listings.
+    FindCost::note(root, "**/*.bzl", 2, false);
+    assert!(FindCost::editor_ok(root));
+    // A truncated project-wide glob = a large project, however fast it came back (it stopped at its limit).
+    FindCost::note(root, "**/*.bazel", 1, true);
+    assert_eq!(FindCost::of(root), Some(u64::MAX));
+    assert!(!FindCost::editor_ok(root));
+    // A slow project walk (R1M: ≈ 1.5 s, past the 500 ms hard deadline of editor calls).
+    FindCost::note(root, "**/BUILD", 1500, false);
+    assert!(!FindCost::editor_ok(root));
+    // Closing the project forgets it.
+    let mut cache = WorldCache::default();
+    cache.forget_root(root);
+    assert_eq!(FindCost::of(root), None);
+    // In-memory file systems are always cheap.
+    assert!(MemFs::new("/m", &[]).editor_find_ok());
+}
+
+/// The crash loop of the v3 release gate (F-1): the first diagnostics call of a new instance (after activation,
+/// after a reopen) listed its package with `find_files`, which the host answers by walking the whole project, and
+/// was killed at the 500 ms hard deadline. A project's editor calls now list only after the warm-up measured its walk.
+#[test]
+fn editor_globs_wait_for_a_measured_cheap_project_walk() {
+    let root = "/project";
+    let mock = openidea_plugin::mock::MockHost::install().with_capabilities(&["project.read"]);
+    mock.add_file("MODULE.bazel", "");
+    mock.add_file("lib/BUILD", "");
+    mock.add_file("lib/a.cc", "");
+    let doc = "/project/lib/BUILD";
+    let fs = ProjectFs::of_path(doc).unwrap();
+    let docs = DocCache::default();
+    let mut bi = BuildIndex::default();
+    let glob_with = |bi: &BuildIndex, cache: &mut WorldCache| {
+        let shared = Shared { docs: &docs, build_index: bi, cache, builtins: empty_builtins() };
+        let w = SdkWorld::new(doc, "", Facts::default(), shared, &fs, Budget::PROVIDER);
+        let r = (w.glob("/project/lib", &spec(&["*.cc"])), w.package_files("/project/lib", 10));
+        (r, w.budget_left().finds)
+    };
+    // A fresh instance: no measurement → unknown, no `find_files` spent, nothing cached.
+    let mut cache = WorldCache::default();
+    let ((g, files), finds_left) = glob_with(&bi, &mut cache);
+    assert_eq!((g, files), (None, Vec::<String>::new()));
+    assert_eq!(finds_left, Budget::PROVIDER.finds);
+    assert_eq!(FindCost::of(root), None);
+    // The warm-up (a timer call, 5 s budget) measures the walk through the same `ProjectFs`.
+    while !bi.warm_step(root, &fs, None) {}
+    assert!(FindCost::of(root).is_some_and(|ms| ms <= EDITOR_FIND_MAX_MS));
+    let ((g, files), _) = glob_with(&bi, &mut cache);
+    assert_eq!(g, Some(vec!["a.cc".to_string()]));
+    assert_eq!(files, ["a.cc"]);
+    // A project whose walk is slow (or too large to list): editor globs stay unknown.
+    FindCost::note(root, "**/BUILD", 1500, false);
+    let mut cache = WorldCache::default();
+    let ((g, _), finds_left) = glob_with(&bi, &mut cache);
+    assert_eq!(g, None);
+    assert_eq!(finds_left, Budget::PROVIDER.finds);
+    FindCost::note(root, "**/BUILD", 1, true);
+    assert_eq!(glob_with(&bi, &mut cache).0.0, None);
 }

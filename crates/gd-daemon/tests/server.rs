@@ -447,6 +447,46 @@ fn inflight_cancel_deadline_panic_and_coalescing() {
     }
 }
 
+/// Editor-class requests overtake queued non-editor ones (a provider call must not wait behind a run-configuration
+/// list or a search while the pool is busy, §4.7/S-18).
+#[test]
+fn editor_requests_overtake_queued_non_editor_requests() {
+    let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let mut table = HandlerTable::new();
+    table.register::<methods::JobList, _>(|cx, _| {
+        while cx.token.check().is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(vec![])
+    });
+    let o = order.clone();
+    table.register::<methods::DiagnosticsGet, _>(move |_, _| {
+        o.lock().unwrap().push("command");
+        Ok(Default::default())
+    });
+    let o = order.clone();
+    table.register::<methods::FileOwners, _>(move |_, _| {
+        o.lock().unwrap().push("editor");
+        Ok(vec![])
+    });
+    let limits = Limits { pool_threads: 1, ..Default::default() };
+    let t = TestServer::start(ServerOptions { table, limits, ..Default::default() });
+    let (mut c, _) = t.client(ClientKind::Test);
+    let blocker = c.send::<methods::JobList>(&Default::default()).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let cmd = c.send::<methods::DiagnosticsGet>(&Default::default()).unwrap();
+    let cmd2 = c.send::<methods::DiagnosticsGet>(&Default::default()).unwrap();
+    // A long deadline: the editor class's own (tens of ms) would expire while the blocker holds the only thread.
+    let ed = c.send_with::<methods::FileOwners>(&Default::default(), 5000, 0).unwrap();
+    let ed2 = c.send_with::<methods::FileOwners>(&Default::default(), 5000, 0).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    c.call::<methods::Cancel>(&methods::CancelParams { ids: vec![blocker] }).unwrap();
+    for id in [blocker, cmd, cmd2, ed, ed2] {
+        c.wait_reply(id, Duration::from_secs(5)).unwrap();
+    }
+    assert_eq!(*order.lock().unwrap(), ["editor", "editor", "command", "command"]);
+}
+
 #[test]
 fn shutdown_respects_busy_jobs_unless_forced() {
     let rec = Arc::new(Recorder::default());
@@ -564,7 +604,8 @@ fn global_byte_budgets_hold_with_32_sessions() {
             key: None,
         });
     }
-    let st = t.server().stats().unwrap();
+    // The dispatcher answers after the 96 000 queued pushes (seconds in a debug build on a loaded machine).
+    let st = (0..12).find_map(|_| t.server().stats()).expect("dispatcher stats");
     assert!(st.outbox_bytes <= 1 << 20, "{st:?}");
     assert!(st.outbox_peak <= (1 << 20) + 2048, "{st:?}");
     assert!(st.events_dropped > 0);
@@ -811,6 +852,188 @@ fn queued_request_payloads_count_against_the_rx_bound() {
     assert!(
         common::wait_until(Duration::from_secs(5), || t.server().conn_bytes().0 < 4096),
         "budget released: {:?}",
+        t.server().conn_bytes()
+    );
+}
+
+/// Blocks the dispatcher thread in `root.open` for `delay` (an extension callback runs there).
+struct SlowRootOpen {
+    delay: Duration,
+}
+
+impl Extension for SlowRootOpen {
+    fn on_root_open(&self, _: u64, _: &RootOpen, _: Option<&RootOpen>, _: &mut gd_proto::RootState) {
+        std::thread::sleep(self.delay);
+    }
+}
+
+/// Editor handlers that report the thread they ran on (`path`) and whether the session had opened the root named in
+/// the request (`in_scope`).
+fn editor_table() -> HandlerTable {
+    let mut table = HandlerTable::new();
+    table.register::<methods::JobList, _>(|cx, _| {
+        while cx.token.check().is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(vec![])
+    });
+    table.register::<methods::FileOwners, _>(|cx, p| {
+        let root = p.paths.first().cloned().unwrap_or_default();
+        Ok(vec![gd_proto::OwnersWire {
+            path: std::thread::current().name().unwrap_or("").to_string(),
+            in_scope: cx.root(&root).is_some(),
+            ..Default::default()
+        }])
+    });
+    // A handler that runs past its deadline unless it checks the token.
+    table.register::<methods::FileExecutables, _>(|cx, _| {
+        loop {
+            cx.token.check().map_err(gd_daemon::server::table::store_error)?;
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    });
+    table
+}
+
+fn owners(c: &mut Client, path: &str) -> gd_proto::OwnersWire {
+    let q = methods::OwnersParams { paths: vec![path.into()], executables: false };
+    c.call::<methods::FileOwners>(&q).unwrap().into_iter().next().unwrap()
+}
+
+/// §4.5, §1.4, §17.3 (gate F-2): an editor-class request with the class deadline is answered by the connection's
+/// reader — not behind a blocked pool or a busy dispatcher (each thread hand-off cost up to 15 ms of wake-up latency
+/// while Bazel saturated the cores during T2).
+#[test]
+fn editor_requests_bypass_a_busy_pool_and_dispatcher() {
+    let ext: Arc<dyn Extension> = Arc::new(SlowRootOpen { delay: Duration::from_millis(1500) });
+    let limits = Limits { pool_threads: 1, ..Default::default() };
+    let t =
+        TestServer::start(ServerOptions { table: editor_table(), limits, extensions: vec![ext], ..Default::default() });
+    let (mut c, _) = t.client(ClientKind::Plugin);
+    let (mut other, _) = t.client(ClientKind::Plugin);
+    // The only pool thread is busy until cancelled; the dispatcher sleeps in the other session's root.open.
+    let blocker = c.send::<methods::JobList>(&Default::default()).unwrap();
+    let open = other.send::<methods::RootOpenM>(&root_open(&t.ws_str(), true)).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let t0 = Instant::now();
+    let o = owners(&mut c, "x");
+    let dt = t0.elapsed();
+    assert!(o.path.starts_with("gd-conn-r"), "ran on {:?}", o.path);
+    assert!(dt < Duration::from_millis(500), "editor request waited for the dispatcher or the pool: {dt:?}");
+    // The deadline still applies on the fast path (5 ms from receipt).
+    let t0 = Instant::now();
+    let e = c.call::<methods::FileExecutables>(&Default::default());
+    assert_eq!(err_code(e), ErrorCode::Deadline);
+    assert!(t0.elapsed() < Duration::from_millis(500));
+    // Requests with a long deadline keep the pool path (the reader must not stop reading for long).
+    let id = c.send_with::<methods::FileOwners>(&methods::OwnersParams::default(), 5000, 0).unwrap();
+    other.wait_reply(open, Duration::from_secs(5)).unwrap();
+    c.call::<methods::Cancel>(&methods::CancelParams { ids: vec![blocker] }).unwrap();
+    let f = c.wait_reply(id, Duration::from_secs(5)).unwrap();
+    let (_, r) = Client::decode::<methods::FileOwners>(&f).unwrap();
+    assert!(r[0].path.starts_with("gd-query-"), "ran on {:?}", r[0].path);
+    c.wait_reply(blocker, Duration::from_secs(5)).unwrap();
+    // Both paths count in the daemon-side latency table (status).
+    let st = c.call::<methods::Status>(&methods::RootRef::default()).unwrap();
+    let ed = st.daemon.latency.iter().find(|l| l.class == "editor").expect("editor latency");
+    assert_eq!(ed.count, 3);
+    assert_eq!(ed.buckets.iter().sum::<u64>(), 3);
+    assert_eq!(ed.over_5ms, 1, "{ed:?}"); // the deadline reply
+    // The long one waited in the dispatcher's inbox (outside "dispatch → written").
+    assert!(ed.inbox_max_us >= 1_000_000, "{ed:?}");
+    assert!(st.daemon.latency.iter().any(|l| l.class == "command"), "{:?}", st.daemon.latency);
+}
+
+/// Gate round 2 (R1M T2: editor replies with 1–3 ms `write` stages): the `Ack` of a fast-path request goes out with
+/// its reply on the answering thread — the writer thread is not woken for it (a woken writer writing the `Ack` alone
+/// made the reply wait for the writer) — and every reply of a quiet connection is written by the reader itself.
+#[test]
+fn fast_path_acks_ride_with_the_reply_not_the_writer_thread() {
+    let mut table = HandlerTable::new();
+    // Long enough for a woken writer to take the `Ack` before the reply is ready.
+    table.register::<methods::FileOwners, _>(|_, _| {
+        std::thread::sleep(Duration::from_millis(1));
+        Ok(vec![gd_proto::OwnersWire::default()])
+    });
+    let t = TestServer::start(ServerOptions { table, ..Default::default() });
+    let (mut c, _) = t.client(ClientKind::Plugin);
+    owners(&mut c, "warm-up");
+    let before = t.server().stats().unwrap().reply_writes;
+    for i in 0..100 {
+        owners(&mut c, &format!("f{i}"));
+    }
+    assert!(common::wait_until(Duration::from_secs(5), || {
+        let _ = c.pump(Duration::from_millis(10));
+        c.last_ack == c.written
+    }));
+    let after = t.server().stats().unwrap().reply_writes;
+    assert_eq!(after.writer_acks - before.writer_acks, 0, "{before:?} → {after:?}");
+    assert_eq!(after.editor_handoff - before.editor_handoff, 0, "{before:?} → {after:?}");
+    assert_eq!(after.editor_inline - before.editor_inline, 100, "{before:?} → {after:?}");
+}
+
+/// The fast path keeps the order of a connection's requests where it matters: an editor request pipelined after
+/// `root.open` sees that root's consent although the dispatcher is still busy with the `root.open`.
+#[test]
+fn pipelined_editor_request_after_root_open_sees_the_root() {
+    let ext: Arc<dyn Extension> = Arc::new(SlowRootOpen { delay: Duration::from_millis(300) });
+    let t = TestServer::start(ServerOptions { table: editor_table(), extensions: vec![ext], ..Default::default() });
+    let (mut c, _) = t.client(ClientKind::Plugin);
+    let ws = t.ws_str();
+    let open = c.send::<methods::RootOpenM>(&root_open(&ws, true)).unwrap();
+    let q = methods::OwnersParams { paths: vec![ws.clone()], executables: false };
+    let id = c.send::<methods::FileOwners>(&q).unwrap();
+    c.wait_reply(open, Duration::from_secs(5)).unwrap();
+    let f = c.wait_reply(id, Duration::from_secs(5)).unwrap();
+    let (_, r) = Client::decode::<methods::FileOwners>(&f).unwrap();
+    assert!(r[0].in_scope, "the editor request overtook root.open");
+    // Once the dispatcher is done, editor requests take the fast path again.
+    let o = owners(&mut c, &ws);
+    assert!(o.in_scope && o.path.starts_with("gd-conn-r"), "{o:?}");
+}
+
+/// Replies written on the fast path stay whole frames when the socket takes only part of one (a client that is
+/// slow to read): the rest goes to the writer thread before any other frame, interleaved with pool replies and acks.
+#[test]
+fn fast_path_replies_stay_whole_when_the_socket_is_full() {
+    let mut table = HandlerTable::new();
+    table.register::<methods::FileOwners, _>(|_, p| {
+        let n = p.paths.first().map_or(0, |s| s.len());
+        Ok(vec![gd_proto::OwnersWire { path: "o".repeat(14 * 1024 + n), ..Default::default() }])
+    });
+    table.register::<methods::DaemonLog, _>(|_, p| {
+        Ok(gd_proto::TextPage { text: "l".repeat(60 * 1024), next: p.after_offset, eof: true })
+    });
+    let t = TestServer::start(ServerOptions { table, ..Default::default() });
+    let (mut c, _) = t.client(ClientKind::Plugin);
+    let mut ids = Vec::new();
+    for i in 0..40u64 {
+        let q = methods::OwnersParams { paths: vec!["p".repeat(i as usize)], executables: false };
+        ids.push((i, true, c.send::<methods::FileOwners>(&q).unwrap()));
+        if i % 4 == 0 {
+            let q = methods::LogParams { after_offset: i, ..Default::default() };
+            ids.push((i, false, c.send::<methods::DaemonLog>(&q).unwrap()));
+        }
+    }
+    // Do not read for a while: ~1 MiB of replies against socket buffers of a few KiB.
+    std::thread::sleep(Duration::from_millis(300));
+    for (i, editor, id) in ids {
+        let f = c.wait_reply(id, Duration::from_secs(10)).unwrap();
+        if editor {
+            let (_, r) = Client::decode::<methods::FileOwners>(&f).unwrap();
+            assert_eq!(r[0].path.len(), 14 * 1024 + i as usize);
+        } else {
+            let (_, r) = Client::decode::<methods::DaemonLog>(&f).unwrap();
+            assert_eq!((r.text.len(), r.next), (60 * 1024, i));
+        }
+    }
+    assert!(common::wait_until(Duration::from_secs(5), || {
+        let _ = c.pump(Duration::from_millis(10));
+        c.last_ack == c.written
+    }));
+    assert!(
+        common::wait_until(Duration::from_secs(5), || t.server().conn_bytes().0 < 4096),
+        "{:?}",
         t.server().conn_bytes()
     );
 }

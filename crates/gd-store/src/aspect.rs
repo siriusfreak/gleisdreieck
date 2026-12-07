@@ -23,7 +23,21 @@ const CHECKPOINT: usize = 4096;
 const MIN_COMPACT: u64 = 1024;
 
 fn loc(seg: usize, off: u64) -> u64 {
-    ((seg as u64) << 48) | (off & ((1 << 48) - 1))
+    ((seg as u64 & SEG_MASK) << 48) | (off & ((1 << 48) - 1))
+}
+
+/// Flag bit of a location (the top bit of the segment number): the record promotes a rule that is neither a test nor
+/// a binary by its rule class to executable (`executable_info`, v2.1 `index_from_graph`), so
+/// [`crate::Snapshot::iter_runnable`] finds the few such targets without reading every record. A binary without the
+/// flag sees segment ≥ 32768 there, i.e. a missing record, never a corrupt one. Records indexed before the flag
+/// existed get it when the next sync re-puts them.
+const EXEC_FLAG: u64 = 1 << 63;
+/// Segment number bits below the flag.
+const SEG_MASK: u64 = (1 << 15) - 1;
+
+fn exec_flag(s: &InfoSummary) -> u64 {
+    let (test, binary) = gd_index::guess_kind(&s.kind);
+    if !s.kind.is_empty() && s.executable && !test && !binary { EXEC_FLAG } else { 0 }
 }
 
 fn label_hash(label: &str) -> u64 {
@@ -52,6 +66,28 @@ impl AspectView {
         self.loc_of(label_hash(label)).is_some()
     }
 
+    /// Whether `label`'s record promotes a non-test, non-binary rule to executable (no record read).
+    pub(crate) fn promotes_executable(&self, label: &str) -> bool {
+        self.loc_of(label_hash(label)).is_some_and(|l| l & EXEC_FLAG != 0)
+    }
+
+    /// Labels whose records promote a non-test, non-binary rule to executable (flagged locations only are read).
+    pub(crate) fn promoted_labels(&self) -> Result<Vec<String>, StoreError> {
+        let mut out = Vec::new();
+        for (&h, &l) in self.sorted.iter().map(|(h, l)| (h, l)).chain(self.tail.iter()) {
+            // A sorted entry superseded by the tail is stale.
+            if l & EXEC_FLAG == 0 || self.loc_of(h) != Some(l) {
+                continue;
+            }
+            if let Some(s) = read_summary(&self.files, l)? {
+                out.push(s.label);
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
     pub(crate) fn get(&self, label: &str) -> Result<Option<InfoSummary>, StoreError> {
         let Some(l) = self.loc_of(label_hash(label)) else { return Ok(None) };
         let s = read_summary(&self.files, l)?;
@@ -59,8 +95,58 @@ impl AspectView {
     }
 }
 
+/// The v2.1 index entry of an aspect record (`gd_sync::index_from_graph`'s `summary_of`, without BUILD file: the
+/// store keeps the query's location). Merged over the T1 summary with [`gd_index::query::merge_summary`], it gives
+/// the summary the v2.1 engine serves after a sync: `executable_info` promotes a non-test rule to executable, the
+/// aspect's `tags`, `srcs` (workspace sources only), `langs` (rule tables, JVM/Kotlin, Python, Go providers, then
+/// source extensions), `main_class`/`test_class` and the Python main file of runnable main-repository targets.
+pub(crate) fn summary_of_aspect(s: &InfoSummary) -> gd_index::TargetSummary {
+    use gd_index::{IndexSource, Lang, TargetSummary};
+    let mut t = TargetSummary::new(&s.label, &s.kind, IndexSource::Aspect);
+    t.is_executable = t.is_executable || (s.executable && !t.is_test);
+    t.tags = s.tags.clone();
+    t.srcs = s.srcs.iter().filter_map(gd_sync::paths::Place::workspace_rel).map(str::to_string).collect();
+    let mut langs = gd_index::langs_for_kind(&s.kind);
+    let mut add = |l: Lang| {
+        if !langs.contains(&l) {
+            langs.push(l);
+        }
+    };
+    if let Some(j) = &s.jvm
+        && (j.kotlin || !j.jars.is_empty() || j.main_class.is_some() || j.test_class.is_some())
+    {
+        if j.kotlin {
+            add(Lang::Kotlin);
+        }
+        add(Lang::Java);
+    }
+    if s.python.is_some() {
+        add(Lang::Python);
+    }
+    if s.go.is_some() {
+        add(Lang::Go);
+    }
+    for f in &t.srcs {
+        if let Some(l) = gd_index::lang_of_file(f) {
+            add(l);
+        }
+    }
+    t.langs = langs;
+    if let Some(j) = &s.jvm {
+        t.main_class = j.main_class.clone();
+        t.test_class = j.test_class.clone();
+    }
+    if let Some(py) = &s.python
+        && t.is_runnable()
+        && !t.external
+    {
+        t.main_file = py.main_file.clone();
+    }
+    t
+}
+
 fn read_summary(files: &[Arc<File>], l: u64) -> Result<Option<InfoSummary>, StoreError> {
-    let (seg, off) = (usize::try_from(l >> 48).unwrap_or(0), l & ((1 << 48) - 1));
+    let (seg, off) = (usize::try_from((l >> 48) & SEG_MASK).unwrap_or(0), l & ((1 << 48) - 1));
     let Some(f) = files.get(seg) else { return Ok(None) };
     let mut head = [0u8; 12];
     read_exact_at(f, &mut head, off).map_err(|e| StoreError::Io(e.to_string()))?;
@@ -151,7 +237,7 @@ impl AspectStore {
                 match p.split_first() {
                     Some((0, json)) => {
                         if let Ok(s) = serde_json::from_slice::<InfoSummary>(json) {
-                            pending.push((label_hash(&s.label), loc(si, pos)));
+                            pending.push((label_hash(&s.label), loc(si, pos) | exec_flag(&s)));
                         }
                     }
                     Some((1, rest)) => {
@@ -236,7 +322,7 @@ impl AspectStore {
             let mut p = vec![0u8];
             serde_json::to_writer(&mut p, s).map_err(|e| StoreError::Io(e.to_string()))?;
             let fr = frame(&p);
-            new.push((label_hash(&s.label), loc(si, off)));
+            new.push((label_hash(&s.label), loc(si, off) | exec_flag(s)));
             off += fr.len() as u64;
             buf.extend_from_slice(&fr);
         }
@@ -326,22 +412,30 @@ impl AspectStore {
         self.next_n += 1;
         let path = self.dir.join(&name);
         let mut out: Vec<(u64, u64)> = Vec::with_capacity(merged.len());
-        let mut body = Vec::new();
+        // Streamed to the new segment: the live records are never held together (T2 peak, §17.3).
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, File::create(&path).map_err(|e| io_at(&path, e))?);
+        let mut len = 0u64;
+        let mut p = Vec::new();
         for &(h, l) in &merged {
             if let Some(s) = read_summary(&self.files, l)? {
-                let mut p = vec![0u8];
+                p.clear();
+                p.push(0u8);
                 serde_json::to_writer(&mut p, &s).map_err(|e| StoreError::Io(e.to_string()))?;
-                out.push((h, loc(0, body.len() as u64)));
-                body.extend_from_slice(&frame(&p));
+                out.push((h, loc(0, len) | exec_flag(&s)));
+                let fr = frame(&p);
+                w.write_all(&fr).map_err(|e| io_at(&path, e))?;
+                len += fr.len() as u64;
             }
         }
+        drop(merged);
         let mut m = W::new();
         m.u8(1);
         m.var(self.aspect_gen);
-        body.extend_from_slice(&frame(&m.0));
+        let fr = frame(&m.0);
+        w.write_all(&fr).map_err(|e| io_at(&path, e))?;
+        len += fr.len() as u64;
         {
-            let mut f = File::create(&path).map_err(|e| io_at(&path, e))?;
-            f.write_all(&body).map_err(|e| io_at(&path, e))?;
+            let f = w.into_inner().map_err(|e| io_at(&path, e.into_error()))?;
             crate::fsutil::fsync(&f).map_err(|e| io_at(&path, e))?;
         }
         fail("aspect.compact")?;
@@ -349,10 +443,10 @@ impl AspectStore {
         let old_segs = std::mem::replace(&mut self.entry.segments, vec![name]);
         self.pending_delete.extend(old_segs);
         self.files = vec![Arc::new(f)];
-        self.lens = vec![body.len() as u64];
+        self.lens = vec![len];
         self.total = out.len() as u64;
         out.sort_unstable();
-        self.write_idx(&out, &[body.len() as u64])?;
+        self.write_idx(&out, &[len])?;
         self.sorted = Arc::new(out);
         self.tail = Arc::new(HashMap::new());
         self.entry.aspect_gen = self.aspect_gen;

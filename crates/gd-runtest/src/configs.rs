@@ -84,6 +84,20 @@ pub fn for_target(t: &gd_index::TargetSummary, common: &gd_bazel_cli::Common, pr
     })
 }
 
+/// Whether v2.1's sync query would keep a target with `tags` (`gd_bazel_cli::builders::quick_sync_expression`:
+/// `attr("tags", "^((?!manual|no-ide).)*$", …)`, only `no-ide` with `allow_manual_targets_sync`). Bazel matches the
+/// Java regex against the formatted list `[a, b]`, so a tag that merely *contains* `manual` / `no-ide` (e.g.
+/// `manual-only`) excludes the target, and so does any tag holding a Java line terminator (`.` does not match it).
+///
+/// The v2.1 index never holds an excluded target, so its run configurations never list one; the daemon indexes
+/// everything and must apply this to its project-scope tier (docs/DESIGN-v3-daemon.md §5.10, "scope first").
+pub fn v21_scope_tags_allowed(tags: &[String], allow_manual: bool) -> bool {
+    const LINE_TERMINATORS: [char; 5] = ['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+    !tags.iter().any(|t| {
+        t.contains("no-ide") || (!allow_manual && t.contains("manual")) || t.contains(LINE_TERMINATORS.as_slice())
+    })
+}
+
 /// The three ad-hoc configurations (args are passed at `start_run`).
 pub fn adhoc() -> Vec<ConfigSpec> {
     vec![

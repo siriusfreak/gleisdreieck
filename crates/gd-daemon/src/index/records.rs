@@ -221,8 +221,9 @@ impl RecordReader {
         }
         let same = self.cur.as_ref().is_some_and(|c| c.repo == key.0 && c.pkg == key.1);
         if !same {
-            if let Some(c) = self.cur.take() {
+            if let Some(mut c) = self.cur.take() {
                 self.closed.insert((c.repo.clone(), c.pkg.clone()));
+                rule_srcs_to_deps(&mut c);
                 self.ready.push(c);
             }
             if self.closed.contains(&key) {
@@ -261,12 +262,49 @@ impl RecordReader {
             }
         }
         let mut out = std::mem::take(&mut self.ready);
-        if let Some(c) = self.cur.take() {
+        if let Some(mut c) = self.cur.take() {
             self.closed.insert((c.repo.clone(), c.pkg.clone()));
+            rule_srcs_to_deps(&mut c);
             out.push(c);
         }
-        out.extend(std::mem::take(&mut self.all).into_values());
+        out.extend(std::mem::take(&mut self.all).into_values().map(|mut p| {
+            rule_srcs_to_deps(&mut p);
+            p
+        }));
         out
+    }
+}
+
+/// v2.1 `TargetIndex::from_query`: a `srcs` label that names a rule is a dependency, not a file.
+/// [`TargetRecord::from_query`] sees one target at a time and turns every `srcs` label into a path; with the whole
+/// package at hand, a path equal to `<pkg>/<rule name>` of the same package is moved back to `deps`
+/// ([`EdgeKind::Other`](gd_index::EdgeKind::Other), ahead of the attribute edges as in v2.1). Rules of other packages
+/// named in `srcs` need the store's cross-package join (WP21).
+pub fn rule_srcs_to_deps(p: &mut PkgTargets) {
+    let dir = if p.pkg.is_empty() { String::new() } else { format!("{}/", p.pkg) };
+    let rules: HashSet<String> = p.targets.iter().map(|t| format!("{dir}{}", t.name)).collect();
+    if !p.targets.iter().any(|t| t.srcs.iter().any(|s| rules.contains(s))) {
+        return;
+    }
+    let repo = if p.repo.is_empty() { String::new() } else { format!("@@{}", p.repo) };
+    for t in &mut p.targets {
+        if !t.srcs.iter().any(|s| rules.contains(s)) {
+            continue;
+        }
+        let mut moved: Vec<(String, gd_index::EdgeKind)> = Vec::new();
+        t.srcs.retain(|s| {
+            if !rules.contains(s) {
+                return true;
+            }
+            let name = s.get(dir.len()..).unwrap_or(s);
+            let label = format!("{repo}//{}:{name}", p.pkg);
+            if !moved.iter().any(|(l, _)| *l == label) && !t.deps.iter().any(|(l, _)| *l == label) {
+                moved.push((label, gd_index::EdgeKind::Other));
+            }
+            false
+        });
+        moved.append(&mut t.deps);
+        t.deps = moved;
     }
 }
 
@@ -412,6 +450,72 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].repo, "ext+");
         assert_eq!(r.targets, 3);
+    }
+
+    fn rule_with(label: &str, srcs: &[&str], deps: &[&str]) -> String {
+        let list = |v: &[&str]| v.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(",");
+        format!(
+            "{{\"type\":\"RULE\",\"rule\":{{\"name\":\"{label}\",\"ruleClass\":\"filegroup\",\"attribute\":[\
+             {{\"name\":\"srcs\",\"type\":\"LABEL_LIST\",\"stringListValue\":[{}]}},\
+             {{\"name\":\"deps\",\"type\":\"LABEL_LIST\",\"stringListValue\":[{}]}}]}}}}\n",
+            list(srcs),
+            list(deps)
+        )
+    }
+
+    /// v2.1 parity (ws-minimal `//lib:greetings`, `srcs = [":greetings_0", ":greetings_1"]`): `srcs` naming rules of
+    /// the package are deps, not files; real files and other packages' labels stay files.
+    #[test]
+    fn rule_srcs_become_deps_streaming_and_buffered() {
+        let text = [
+            rule_with("@@//lib:greetings", &["@@//lib:greetings_0", ":greetings_1", "a.txt", "//other:x"], &["//d:d"]),
+            rule_with("@@//lib:greetings_0", &["g0.txt"], &[]),
+            rule_with("@@//lib:greetings_1", &[], &[]),
+            rule_with("@@//:root", &[":lib_gen", "root.txt"], &["//:lib_gen"]),
+            rule_with("@@//:lib_gen", &[], &[]),
+            rule_with("@@ext+//p:e", &[":f", "@@ext+//p:g.c"], &[]),
+            rule_with("@@ext+//p:f", &[], &[]),
+        ]
+        .concat();
+        for buffered in [false, true] {
+            let mut r = if buffered {
+                RecordReader::buffered(IndexFormat::Json, "/ws")
+            } else {
+                RecordReader::streaming(IndexFormat::Json, "/ws")
+            };
+            for c in text.as_bytes().chunks(11) {
+                r.feed(c);
+            }
+            let mut out = r.take_ready();
+            out.extend(r.finish());
+            let t = |pkg: &str, name: &str| {
+                out.iter()
+                    .find(|p| p.pkg == pkg)
+                    .and_then(|p| p.targets.iter().find(|t| t.name == name))
+                    .cloned()
+                    .unwrap()
+            };
+            let g = t("lib", "greetings");
+            assert_eq!(g.srcs, vec!["lib/a.txt".to_string(), "other/x".to_string()], "buffered={buffered}");
+            let deps: Vec<(&str, gd_index::EdgeKind)> = g.deps.iter().map(|(l, k)| (l.as_str(), *k)).collect();
+            assert_eq!(
+                deps,
+                vec![
+                    ("//lib:greetings_0", gd_index::EdgeKind::Other),
+                    ("//lib:greetings_1", gd_index::EdgeKind::Other),
+                    ("//d:d", gd_index::EdgeKind::Compile),
+                ]
+            );
+            assert_eq!(t("lib", "greetings_0").srcs, vec!["lib/g0.txt".to_string()]);
+            // Root package; a label already in `deps` is not duplicated.
+            let root = t("", "root");
+            assert_eq!(root.srcs, vec!["root.txt".to_string()]);
+            assert_eq!(root.deps.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), vec!["//:lib_gen"]);
+            // External repository.
+            let e = t("p", "e");
+            assert_eq!(e.srcs, vec!["p/g.c".to_string()]);
+            assert_eq!(e.deps, vec![("@@ext+//p:f".to_string(), gd_index::EdgeKind::Other)]);
+        }
     }
 
     #[test]

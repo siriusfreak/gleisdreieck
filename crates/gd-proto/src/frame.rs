@@ -19,6 +19,11 @@ pub const HEADER_LEN: usize = 16;
 pub const MAX_FRAME: usize = 1 << 20;
 /// Maximum payload of a [`MAX_FRAME`] frame.
 pub const MAX_PAYLOAD: usize = MAX_FRAME - HEADER_LEN;
+/// Credit (§4.6): unacknowledged bytes a client may have on the wire (a write blocks after 7–8 KiB unread, so 4 KiB
+/// is safe; docs/reports/v3-spike.md).
+pub const MAX_UNACKED: u32 = 4096;
+/// The daemon acks a partial frame at least every this many bytes (§4.6); a credit below it could stall.
+pub const ACK_EVERY: u32 = 2048;
 /// Flag bit 0: reserved for compression (not in v1; the receiver passes it through).
 pub const FLAG_COMPRESSED: u8 = 1;
 /// Flag bit 1: editor-class reply (the daemon sends these first at frame boundaries).

@@ -4,6 +4,9 @@
 //! (`file.owners`, `label.resolve`, as the plugin's providers send them) runs on a second connection, then the
 //! search/owners suite of the WP27 bench. Appends measurements to a results TSV (`bench report` reads it).
 //!
+//! Memory is sampled as the macOS physical footprint (§1.4 rule 2; RSS next to it, RSS alone on Linux); the daemon
+//! share of the first T1 comes from the daemon log (rule 3, `bench::share_measurements`).
+//!
 //! The editor probe counts calls whose round trip exceeds the plugin's fixed 8 ms editor read budget (§6.0, D25):
 //! such a call would make the provider answer *unknown* — the daemon-side bound of "late editor results".
 
@@ -119,12 +122,13 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
     s.call::<m::RootOpenM>(&open)?;
     let stats = s.wait_t1(&ws, timeout)?;
     let t1 = t.elapsed().as_secs_f64();
-    let (rss_t1, disk_t1) = sampler.stop();
+    let t1_peaks = sampler.stop();
     println!(
-        "T1: {} targets, {} packages in {t1:.1} s; peak RSS {:.0} MiB",
+        "T1: {} targets, {} packages in {t1:.1} s; peak {} MiB, peak RSS {:.0} MiB",
         stats.targets,
         stats.packages,
-        rss_t1 as f64 / 1024.0
+        t1_peaks.mem.map_or("?".to_string(), |(b, k)| format!("{k} {:.0}", b as f64 / (1u64 << 20) as f64)),
+        t1_peaks.rss_kib as f64 / 1024.0
     );
     ms.push(Measurement::new(
         "e2e_t1_first_index",
@@ -133,20 +137,24 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
         "s",
         &note("root.open -> t1_complete (T0 + full T1, main lane)"),
     ));
-    ms.push(Measurement::new(
-        "e2e_t1_peak_rss",
+    // The first T1 has no old generation to serve and no T2 shard: lower bounds of the §1.4 peak rows.
+    ms.extend(bench::memory_measurements(
+        &t1_peaks,
+        "footprint_peak:bound",
+        "rss_peak:bound",
         &scale,
-        rss_t1 as f64 / 1024.0,
-        "MiB",
-        &note("daemon process tree during the first T1"),
+        &note("daemon process during the first T1"),
     ));
     ms.push(Measurement::new(
         "disk_peak_t1:bound",
         &scale,
-        disk_t1 as f64 / 1e6,
+        t1_peaks.disk_bytes as f64 / 1e6,
         "MB",
-        &note("index dir during the first T1"),
+        &note("index dir during the first T1 (1 s samples)"),
     ));
+    if let Ok(log) = std::fs::read_to_string(state.join("log/daemon.log")) {
+        ms.extend(bench::share_measurements(&log, &scale, &note("daemon log of the first T1")));
+    }
     ms.push(Measurement::new(
         "index_disk",
         &scale,
@@ -177,17 +185,18 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
         let t2 = t.elapsed().as_secs_f64();
         stop.store(true, Ordering::Relaxed);
         let p = probe.join().map_err(|_| "editor probe panicked".to_string())?;
-        let (rss_t2, _) = sampler.stop();
+        let t2_peaks = sampler.stop();
         let fin = fin?;
         let scope = s.events.iter().rev().find_map(|f| match &f.ev {
             gd_proto::Event::Output { text, .. } => text.lines().find(|l| l.contains("] scope: ")).map(str::to_string),
             _ => None,
         });
         println!(
-            "T2: ok={} {:?} in {t2:.1} s; peak RSS {:.0} MiB; {}",
+            "T2: ok={} {:?} in {t2:.1} s; peak {} MiB, peak RSS {:.0} MiB; {}",
             fin.ok,
             fin.outcome,
-            rss_t2 as f64 / 1024.0,
+            t2_peaks.mem.map_or("?".to_string(), |(b, k)| format!("{k} {:.0}", b as f64 / (1u64 << 20) as f64)),
+            t2_peaks.rss_kib as f64 / 1024.0,
             scope.as_deref().unwrap_or("")
         );
         println!(
@@ -210,13 +219,38 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
             "s",
             &note(&format!("sync.start Full -> JobFinished; {outcome}")),
         ));
-        ms.push(Measurement::new(
+        ms.extend(bench::memory_measurements(
+            &t2_peaks,
+            "t2_full_e2e_peak",
             "t2_full_e2e_peak_rss",
             &scale,
-            rss_t2 as f64 / 1024.0,
-            "MiB",
-            &note("daemon process tree during T2"),
+            &note("daemon process during T2"),
         ));
+        // Lower bounds of the §1.4 peak rows (no full T1 re-index runs next to this T2).
+        ms.extend(bench::memory_measurements(
+            &t2_peaks,
+            "footprint_peak:bound",
+            "rss_peak:bound",
+            &scale,
+            &note("daemon process during T2"),
+        ));
+        if fin.ok && bench::Scale::parse(&scale) == Ok(bench::Scale::Small(100_000)) {
+            // §1.4 "T2: full-scope sync of R100k (scope = closure)": the whole workspace is the scope here.
+            ms.push(Measurement::new(
+                "t2_full_r100k",
+                &scale,
+                t2,
+                "s",
+                &note(&format!("whole-workspace sync; {outcome}")),
+            ));
+            ms.extend(bench::memory_measurements(
+                &t2_peaks,
+                "t2_full_r100k_peak",
+                "t2_full_r100k_peak_rss",
+                &scale,
+                &note("daemon process during the whole-workspace T2"),
+            ));
+        }
         let pn = format!("{} editor calls during T2, errors {:?}", p.hist.len(), p.errors);
         ms.push(Measurement::new("editor_during_t2_p99", &scale, p.hist.pct_ms(99.0), "ms", &note(&pn)));
         ms.push(Measurement::new("editor_during_t2_max", &scale, p.hist.pct_ms(100.0), "ms", &note(&pn)));
@@ -241,17 +275,8 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
         println!("{}: {:.3} {} ({})", x.id, x.value, x.unit, x.note);
         ms.push(x);
     }
-    let (avg, _, cpu) = bench::sample_idle(pid, 10.0, Duration::from_millis(100));
-    ms.push(Measurement::new(
-        "rss_steady",
-        &scale,
-        avg as f64 / 1024.0,
-        "MiB",
-        &note("average over 10 s after the suite"),
-    ));
-    if let Some(cpu) = cpu {
-        ms.push(Measurement::new("idle_cpu", &scale, cpu, "%", &note("10 s, no jobs, one idle client")));
-    }
+    let st = bench::sample_idle(pid, 10.0, Duration::from_millis(100));
+    ms.extend(bench::idle_measurements(&st, &scale, &note("10 s after the suite, no jobs, one idle client")));
     bench::append_results(&out, &ms)?;
     Ok(0)
 }

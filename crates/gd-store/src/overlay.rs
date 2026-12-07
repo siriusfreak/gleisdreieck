@@ -182,11 +182,86 @@ impl std::fmt::Debug for Overlay {
     }
 }
 
-fn sorted_targets(repo: &str, pkg: &str, mut v: Vec<TargetRecord>) -> Vec<OvTarget> {
+fn sorted_targets(repo: &str, pkg: &str, mut v: Vec<TargetRecord>, rules: &RuleLookup<'_>) -> Vec<OvTarget> {
     v.reverse();
     v.sort_by(|a, b| a.name.cmp(&b.name));
     v.dedup_by(|a, b| a.name == b.name);
-    v.into_iter().map(|t| OvTarget::new(repo, pkg, t)).collect()
+    let own: BTreeSet<String> = v.iter().map(|t| t.name.clone()).collect();
+    v.into_iter()
+        .map(|t| {
+            let hash = target_hash(&t);
+            let mut o = OvTarget::new(repo, pkg, rules.srcs_to_edges(repo, pkg, &own, t));
+            // The hash stays the query record's (S-6 diffs compare it with fresh query records).
+            o.hash = hash;
+            o
+        })
+        .collect()
+}
+
+/// Rules a `srcs` path may name while applying an overlay entry: the bases and the overlay's full packages.
+pub(crate) struct RuleLookup<'a> {
+    bases: &'a Bases,
+    pkgs: &'a BTreeMap<(String, String), Arc<OvPkg>>,
+}
+
+impl RuleLookup<'_> {
+    /// Whether `name` is a rule of package `(repo, pkg)`; `None` when no such package is known.
+    fn rule_in(&self, repo: &str, pkg: &str, own_pkg: &str, own: &BTreeSet<String>, name: &str) -> Option<bool> {
+        if pkg == own_pkg {
+            return Some(own.contains(name));
+        }
+        if let Some(p) = self.pkgs.get(&(repo.to_string(), pkg.to_string())) {
+            return match &p.body {
+                OvBody::Deleted => None,
+                OvBody::Full { targets, .. } => {
+                    Some(targets.binary_search_by(|t| t.rec.name.as_str().cmp(name)).is_ok())
+                }
+                OvBody::Patch { upserts, removes, base: (bi, pid), .. } => Some(
+                    upserts.binary_search_by(|t| t.rec.name.as_str().cmp(name)).is_ok()
+                        || (!removes.contains(name)
+                            && self.bases.list.get(*bi).and_then(|b| b.find_target(*pid, name)).is_some()),
+                ),
+            };
+        }
+        let (bi, pid) = self.bases.find_pkg(repo, pkg)?;
+        Some(self.bases.list.get(bi).and_then(|b| b.find_target(pid, name)).is_some())
+    }
+
+    /// v2.1 `TargetIndex::from_query`: a `srcs` path that names a rule (of the target's own package or of the
+    /// package the path lies in: the deepest known package above it) is an `Other` edge, not a file — as the base
+    /// build's files pass decides.
+    fn srcs_to_edges(&self, repo: &str, pkg: &str, own: &BTreeSet<String>, mut t: TargetRecord) -> TargetRecord {
+        if t.srcs.is_empty() {
+            return t;
+        }
+        let mut moved: Vec<(String, EdgeKind)> = Vec::new();
+        t.srcs.retain(|s| {
+            let mut split = s.len();
+            loop {
+                let (dir, name) = match s.get(..split).and_then(|p| p.rfind('/')) {
+                    Some(i) => (s.get(..i).unwrap_or(""), s.get(i + 1..).unwrap_or("")),
+                    None => ("", s.as_str()),
+                };
+                match self.rule_in(repo, dir, pkg, own, name) {
+                    Some(true) => {
+                        let label = crate::record::display(repo, dir, name);
+                        if !moved.iter().any(|(l, _)| *l == label) && !t.deps.iter().any(|(l, _)| *l == label) {
+                            moved.push((label, EdgeKind::Other));
+                        }
+                        return false;
+                    }
+                    Some(false) => return true,
+                    None if dir.is_empty() => return true,
+                    None => split = dir.len(),
+                }
+            }
+        });
+        if !moved.is_empty() {
+            moved.append(&mut t.deps);
+            t.deps = moved;
+        }
+        t
+    }
 }
 
 fn default_meta(repo: &str, pkg: &str) -> PkgMeta {
@@ -206,13 +281,14 @@ impl Overlay {
         let key = (repo.to_string(), pkg.to_string());
         let old = self.pkgs.get(&key).cloned();
         let base = bases.find_pkg(repo, pkg);
+        let rules = RuleLookup { bases, pkgs: &self.pkgs };
         let body = match &e.op {
             LogOp::Replace(p) => {
-                OvBody::Full { meta: PkgMeta::of(p), targets: sorted_targets(repo, pkg, p.targets.clone()) }
+                OvBody::Full { meta: PkgMeta::of(p), targets: sorted_targets(repo, pkg, p.targets.clone(), &rules) }
             }
             LogOp::Delete { .. } => OvBody::Deleted,
             LogOp::Patch { meta, upserts, removes, .. } => {
-                let ups = sorted_targets(repo, pkg, upserts.clone());
+                let ups = sorted_targets(repo, pkg, upserts.clone(), &rules);
                 let rem: BTreeSet<String> = removes.iter().cloned().collect();
                 match old.as_ref().map(|o| &o.body) {
                     Some(OvBody::Full { meta: m0, targets }) => {

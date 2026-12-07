@@ -75,6 +75,58 @@ fn walk_of(ws: &std::path::Path) -> t0_walk::WalkResult {
     })
 }
 
+/// Release gate round 2 (F-9): the walk keeps only the entries its rules look at and hands work out depth first. Every
+/// directory is still visited and counted, whatever the thread count; plain source files are counted, never kept;
+/// symlinked BUILD files and repository markers still count.
+#[test]
+fn t0_walk_entry_filter_and_queue() {
+    let ws = tmp("wide");
+    write(&ws, "MODULE.bazel", "");
+    write(&ws, "BUILD.bazel", "");
+    for i in 0..12 {
+        for j in 0..6 {
+            let d = format!("p{i}/q{j}/r");
+            write(&ws, &format!("{d}/BUILD"), &format!("lib(name = \"t{i}_{j}\")\n"));
+            for k in 0..5 {
+                write(&ws, &format!("{d}/f{k}.go"), "");
+            }
+            write(&ws, &format!("p{i}/q{j}/notes.txt"), "");
+        }
+    }
+    write(&ws, "real/BUILD.real", "lib(name = \"via_link\")\n");
+    std::os::unix::fs::symlink(ws.join("real/BUILD.real"), ws.join("real/BUILD")).unwrap();
+    write(&ws, "sub/MODULE.real", "");
+    write(&ws, "sub/BUILD", "");
+    std::os::unix::fs::symlink(ws.join("sub/MODULE.real"), ws.join("sub/MODULE.bazel")).unwrap();
+    let run = |threads| {
+        t0_walk::walk(&WalkConfig {
+            workspace: ws.clone(),
+            skip_abs: Vec::new(),
+            threads,
+            background: false,
+            hints: true,
+        })
+    };
+    let w = run(16);
+    assert_eq!(w.packages.len(), 1 + 12 * 6 + 1, "{:?}", w.packages.iter().map(|p| &p.pkg).collect::<Vec<_>>());
+    assert!(w.packages.iter().any(|p| p.pkg == "real" && p.hints.iter().any(|h| h.name == "via_link")));
+    assert_eq!(w.nested_repos, vec!["sub".to_string()]);
+    // root + real + sub + p* + p*/q* + p*/q*/r
+    assert_eq!(w.dirs, 3 + 12 + 12 * 6 * 2);
+    // Every entry is counted, including the plain files the walk does not keep.
+    // root: 2 files + 14 dirs; real: 2; sub: 3; per p/q: the q entry, r + notes.txt, BUILD + 5 sources.
+    assert_eq!(w.entries, 16 + 2 + 3 + 12 * 6 * (1 + 2 + 6));
+    assert!(w.errors.is_empty(), "{:?}", w.errors);
+    for threads in [1, 2, 3] {
+        let o = run(threads);
+        assert_eq!(
+            (o.packages, o.dirs, o.entries, o.nested_repos),
+            (w.packages.clone(), w.dirs, w.entries, w.nested_repos.clone())
+        );
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 #[test]
 fn t0_walk_rules() {
     let ws = workspace();
@@ -335,4 +387,64 @@ fn lazy_window_coalesces() {
 fn attrs_hash_names_the_attribute_list() {
     assert_ne!(attrs_hash(), 0);
     assert_eq!(attrs_hash(), attrs_hash());
+}
+
+/// Bazel's `//...` package list also names packages T0 skips (the plugin's `.bazelbsp/config` after a sync); the
+/// full T1 drops them.
+#[test]
+fn t1_package_list_skips_t0_skipped_directories() {
+    use super::t1_full::t0_skipped_package;
+    for p in [".bazelbsp", ".bazelbsp/config", "a/.bazelbsp/x", ".git/x", "bazel-out/k8"] {
+        assert!(t0_skipped_package(p), "{p}");
+    }
+    for p in ["", "a", "dir.bazelbsp", "a/bazel-x", "x.git", "bazelbsp"] {
+        assert!(!t0_skipped_package(p), "{p}");
+    }
+}
+
+/// Diagnostic (Ref, F-9 of the v3 release gate): the T0 walk of `GD_WALK_WS` at background QoS vs default QoS,
+/// interleaved, `GD_WALK_RUNS` (default 4) runs each, `GD_WALK_THREADS` workers (default 0 = all cores). Prints one
+/// line per run and the medians.
+#[test]
+#[ignore = "diagnostic: needs GD_WALK_WS (a generated R1M workspace)"]
+#[allow(clippy::print_stdout)]
+fn walk_qos_ab() {
+    let Ok(ws) = std::env::var("GD_WALK_WS") else { return };
+    let runs: usize = std::env::var("GD_WALK_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let mut times: [Vec<u64>; 2] = [Vec::new(), Vec::new()];
+    for i in 0..runs * 2 {
+        let background = i % 2 == 0;
+        let w = t0_walk::walk(&WalkConfig {
+            workspace: PathBuf::from(&ws),
+            skip_abs: Vec::new(),
+            threads: std::env::var("GD_WALK_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            background,
+            hints: true,
+        });
+        println!("walk background={background}: {} ms, {} packages", w.walk_ms, w.packages.len());
+        times[usize::from(!background)].push(w.walk_ms);
+    }
+    for (name, v) in ["background", "default"].iter().zip(times.iter_mut()) {
+        v.sort_unstable();
+        println!("median {name}: {} ms", v[v.len() / 2]);
+    }
+}
+
+#[test]
+fn next_shard_skips_the_finishing_one_and_waits_for_it_at_the_end() {
+    // Pipelining (release gate F-4): when shard 1 ends, shard 2 is submitted before shard 1 is marked done; after the
+    // last shard nothing is submitted until it is marked done (then the commit follows).
+    let plan = t1_full::T1Job {
+        shards: vec![vec!["a".into()], vec!["b".into()], vec!["c".into()], vec!["d".into()]],
+        done: vec![0],
+        dropped: vec![2],
+        ..Default::default()
+    };
+    assert_eq!(plan.next_undone(None), Some((1, false)));
+    assert_eq!(plan.next_undone(Some(1)), Some((3, true)), "the dropped shard 2 is skipped; 3 is the last");
+    let plan = t1_full::T1Job { done: vec![0, 1], ..plan };
+    assert_eq!(plan.next_undone(Some(3)), None, "the finishing last shard is marked done before the commit");
+    assert_eq!(plan.next_undone(None), Some((3, true)));
+    let plan = t1_full::T1Job { done: vec![0, 1, 3], ..plan };
+    assert_eq!(plan.next_undone(None), None);
 }

@@ -209,8 +209,9 @@ pub fn on_adopt(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
     link(p, root).v3 = v3;
     let has_client = link(p, root).client.is_some();
     if has_client {
-        // Reconnected from `activate` before adoption: send the window's settings.
-        if mode(p, root) == Mode::Daemon {
+        // Reconnected from `activate` before adoption: send the window's settings. The local engine the router just
+        // opened stands aside (connected or still connecting, gate G2-1).
+        if !matches!(mode(p, root), Mode::Fallback(_)) {
             bootstrap::close_local(p, root, ctx);
         }
         send_root_update(p, root, &mut budget);
@@ -219,7 +220,29 @@ pub fn on_adopt(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
     }
     pump(p, root, ctx, &mut budget, 0);
     if !matches!(mode(p, root), Mode::Fallback(_)) {
+        list_warm_roots(p);
         want_tick(p, root, ctx, TICK_FAST_MS);
+    }
+}
+
+/// The warm-up's first step lists the open Bazel projects (`events::on_warm_timer`) and would queue this root again
+/// when adoption ran before it (gate G2-1: 150–400 ms of BUILD-index globs right after the switch). Adoption lists them
+/// in its place, without the roots whose local engine stands aside for the daemon.
+fn list_warm_roots(p: &mut Gleisdreieck) {
+    if p.warm.started {
+        return;
+    }
+    p.warm.started = true;
+    let roots: Vec<String> = host::projects()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|pr| pr.root().ok())
+        .map(|r| crate::run::norm_root(&r))
+        .collect();
+    for r in roots {
+        if crate::events::is_bazel_root(p, &r) && !bootstrap::defers_local_warm(p, &r) && !p.warm.roots.contains(&r) {
+            p.warm.roots.push(r);
+        }
     }
 }
 
@@ -234,6 +257,8 @@ fn send_root_update(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) {
 pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32> {
     let _m = meter::enter("tick");
     p.roots.get(root)?.daemon.as_ref()?;
+    // At most one deferred host storage write per tick (5–60 ms each; see `bootstrap::flush_stores`).
+    bootstrap::flush_stores(false);
     let mut budget = IpcBudget::tick();
     let now = sys::now_ms();
     match mode(p, root) {
@@ -254,7 +279,18 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32
                 }
             }
         }
-        Mode::Ensuring { .. } => tick_ensuring(p, root, ctx, &mut budget, now),
+        Mode::Ensuring { since_ms } => {
+            let l = link(p, root);
+            if l.local_closed
+                && l.client.is_none()
+                && l.v3.engine == EngineSetting::Auto
+                && now.saturating_sub(since_ms) >= bootstrap::LOCAL_GRACE_MS
+            {
+                // `ensure` keeps failing: the local engine serves the root meanwhile (closed again on connect).
+                bootstrap::open_local(p, root, ctx);
+            }
+            tick_ensuring(p, root, ctx, &mut budget, now);
+        }
         Mode::Reconnecting { .. } => {
             if link(p, root).client.is_none() && now >= link(p, root).next_ms {
                 if bootstrap::try_connect(p, root, &mut budget) {
@@ -368,7 +404,8 @@ pub fn next_delay(p: &Gleisdreieck, root: &str) -> Option<u32> {
                 Some(TICK_FAST_MS)
             } else if l.busy {
                 Some(TICK_BUSY_MS)
-            } else if now.saturating_sub(l.last_busy_ms) < AFTER_BUSY_MS {
+            } else if now.saturating_sub(l.last_busy_ms) < AFTER_BUSY_MS || bootstrap::stores_pending() {
+                // Queued storage writes (the resume token) are flushed before the tick stops.
                 Some(TICK_SLOW_MS)
             } else {
                 None
@@ -502,7 +539,7 @@ fn on_hello(p: &mut Gleisdreieck, client: &Client, payload: &[u8], ctx: &Invocat
         c.meta.g = c.meta.g.max(reply.generation);
         c.meta.e = c.meta.e.max(reply.ev);
         c.key = key.clone();
-        bootstrap::store_resume(
+        bootstrap::store_resume_later(
             &key,
             &gd_proto::Resume { session: reply.session, token: reply.resume_token.clone(), after: c.last_seen },
         );
@@ -600,9 +637,15 @@ fn on_poll(p: &mut Gleisdreieck, client: &Client, payload: &[u8], ctx: &Invocati
             c.caches.evict_all(0);
         }
         let d = events::apply_page(&mut c.caches, &decoded.frames, &roots);
+        let before = c.last_seen;
         c.last_seen = c.last_seen.max(page.next).max(decoded.max_seq);
-        if let Some(h) = c.hello.as_ref() {
-            bootstrap::store_resume(
+        // Host storage is written only when the resume point moved: the periodic liveness poll (≥ 1 s, §6.5) mostly
+        // returns empty pages. The write itself is deferred and coalesced (≤ one per 10 s, gate G2-2): while T2 runs,
+        // every tick drains new events, and a `storage.set` per tick (5–60 ms) delayed the editor calls behind it.
+        if c.last_seen != before
+            && let Some(h) = c.hello.as_ref()
+        {
+            bootstrap::store_resume_later(
                 &c.key,
                 &gd_proto::Resume { session: h.session, token: h.resume_token.clone(), after: c.last_seen },
             );
@@ -886,6 +929,7 @@ pub fn on_files_changed(p: &mut Gleisdreieck, root: &str, paths: &[String], ctx:
 /// `ProjectClosed(root)`: `root.close`, drop the root's link (and the client when no root uses it).
 pub fn on_project_closed(p: &mut Gleisdreieck, root: &str) {
     let _m = meter::enter("project_closed");
+    bootstrap::flush_stores(true);
     let mut budget = IpcBudget::tick();
     if let Some(client) = p.roots.get(root).and_then(|u| u.daemon.as_ref()).and_then(|l| l.client.clone()) {
         client.with(|c| {

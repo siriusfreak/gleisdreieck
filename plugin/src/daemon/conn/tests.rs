@@ -85,6 +85,21 @@ fn credit_from_hello_limits_and_partial_frames() {
     assert_eq!(peer.requests().len(), 1);
 }
 
+/// A daemon offering more than 4 KiB of credit (or the `WireLimits` default 0) never lifts the §6.0 bound.
+#[test]
+fn credit_from_hello_never_exceeds_4_kib() {
+    let (mut c, peer) = conn_pair();
+    c.set_max_unacked(0);
+    assert_eq!(c.credit(), DEFAULT_MAX_UNACKED, "0 = the default");
+    c.set_max_unacked(1 << 20);
+    assert_eq!(c.credit(), DEFAULT_MAX_UNACKED, "clamped to 4 KiB");
+    let mut b = IpcBudget::tick();
+    assert!(c.enqueue(request_frame(1, 64 * 1024)));
+    c.flush(&mut b);
+    assert_eq!(peer.stats().bytes_written, DEFAULT_MAX_UNACKED);
+    assert!(peer.stats().max_unacked <= DEFAULT_MAX_UNACKED);
+}
+
 #[test]
 fn editor_requests_only_within_credit_and_size() {
     let (mut c, peer) = conn_pair();

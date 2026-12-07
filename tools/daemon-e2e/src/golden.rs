@@ -5,6 +5,7 @@
 //! | Golden | Daemon source | Normalisation (both sides) |
 //! |---|---|---|
 //! | `query/index.json` | `target.search ""` (every target) ∩ project-view scope → `target.info` + `graph.edges{Deps, depth 1}` | targets by label; dependency lists sorted (v2.1 keeps attribute order, the daemon's edges are sorted) |
+//! | `outputBase/index.json` targets + `query/index.json` deps (after the sync) | as above | as above; main repository only; deps stay T1's ([`after_sync_index`]) |
 //! | `outputBase/files/*.golden` | the model files the sync wrote | `$WORKSPACE`, `$EXEC_ROOT`, `$OUTPUT_BASE` |
 //! | `outputBase/aspect.txt` | files below `.bazelbsp/` | as gd-cli: `<rel> <bytes> <fnv1a64>` |
 //! | `outputBase/runconfigs.json` | `runconfigs.list` | runs dir → `$DATA`; the golden is the in-scope prefix (§4.9 #35 "scope first"), extras must be out of scope |
@@ -14,6 +15,13 @@
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// Native rule classes that Bazel's `attr("tags", <regex>, …)` query function drops when their `tags` are unset
+/// (Bazel 8.2.0, probed with `kind(rule, //p:all) - attr("tags", "^((?!manual|no-ide).)*$", kind(rule, //p:all))`
+/// over one rule of each native class; `toolchain_type`, `environment_group`, `label_flag`, `label_setting`,
+/// `alias`, `filegroup`, `genrule`, `test_suite` are kept).
+pub const ATTR_TAGS_UNSET_KINDS: &[&str] =
+    &["config_setting", "constraint_setting", "constraint_value", "environment", "platform", "toolchain"];
 
 /// Placeholder replacement, longest source first, both macOS spellings of a path (`/private/tmp/x` and `/tmp/x`).
 #[derive(Debug, Clone, Default)]
@@ -122,6 +130,15 @@ impl Scope {
         !tags.iter().any(|t| t.contains("manual") || t.contains("no-ide"))
     }
 
+    /// The target survives v2.1's quick-sync filter `attr("tags", "^((?!manual|no-ide).)*$", kind(rule, …))`.
+    /// Besides [`Self::tags_allowed`], Bazel's `attr()` drops rules of [`ATTR_TAGS_UNSET_KINDS`] whose `tags` are not
+    /// set (measured on Bazel 8.2.0: a `config_setting` with `tags = ["x"]` is kept, one without is dropped). The
+    /// daemon's T1 indexes every rule (label resolution and completion of `select()` keys need them), so the
+    /// comparison with the v2.1 goldens applies the same filter on the daemon side.
+    pub fn v21_query_keeps(kind: &str, tags: &[String]) -> bool {
+        Self::tags_allowed(tags) && !(tags.is_empty() && ATTR_TAGS_UNSET_KINDS.contains(&kind))
+    }
+
     /// The label (`//pkg:name`) is a main-repository target in scope.
     pub fn contains_label(&self, label: &str) -> bool {
         label
@@ -206,6 +223,18 @@ pub fn main_repo_only(v: &Value) -> Value {
         .map(|(k, l)| (k.clone(), l.clone()))
         .collect();
     canonical_index(&json!({ "deps": Value::Object(deps), "targets": targets }))
+}
+
+/// The expected index after a sync: the targets of the `outputBase` golden (summaries with the aspect merged in,
+/// `Snapshot::summary` = "hot + cold (+ aspect if any)", §5.6.7) with the dependency lists of the `query` golden.
+/// `graph.edges` pages the T1 graph (`deps.csr` + overlay, §5.6.6); aspect records do not add edges and no method
+/// exposes the aspect's dependency lists, so the aspect-only edges of v2.1's `outputBase` index (implicit toolchain
+/// deps such as `current_cc_toolchain`/`malloc`, pip aliases resolved to their `pip_<py>_<pkg>` repositories) cannot
+/// be served in daemon mode by design. Both goldens are reduced to the main repository.
+pub fn after_sync_index(query: &Value, output_base: &Value) -> Value {
+    let q = main_repo_only(query);
+    let o = main_repo_only(output_base);
+    json!({ "deps": q["deps"].clone(), "targets": o["targets"].clone() })
 }
 
 /// Builds the daemon's `index.json` from summaries and per-label direct dependencies.
@@ -444,6 +473,13 @@ mod tests {
         // v2.1's tag regex matches substrings of the tag list.
         assert!(!Scope::tags_allowed(&["x".into(), "manual-only".into()]));
         assert!(!Scope::tags_allowed(&["no-ide-please".into()]));
+        // Bazel's attr() drops untagged configuration rules (ws-minimal's root package), keeps tagged ones.
+        assert!(!Scope::v21_query_keeps("config_setting", &[]));
+        assert!(!Scope::v21_query_keeps("constraint_value", &[]));
+        assert!(Scope::v21_query_keeps("config_setting", &["x".into()]));
+        assert!(!Scope::v21_query_keeps("config_setting", &["manual".into()]));
+        assert!(Scope::v21_query_keeps("filegroup", &[]) && Scope::v21_query_keeps("alias", &[]));
+        assert!(!Scope::v21_query_keeps("java_library", &["no-ide".into()]));
         let s = Scope::parse("directories:\n  java/\n  -java/gen\ntargets:\n  //x:y\n");
         assert!(s.contains_pkg("java/a") && !s.contains_pkg("java/gen/b") && !s.contains_pkg("go"));
     }
@@ -486,6 +522,33 @@ mod tests {
         }
         deps.insert("//go:library".into(), Vec::new()); // empty lists are dropped
         assert_eq!(index_json(&sums, &deps), golden);
+    }
+
+    #[test]
+    fn after_sync_index_takes_aspect_summaries_and_t1_deps() {
+        let load = |ws: &str, kind: &str| -> Value {
+            let p = repo().join(format!("fixtures/{ws}/expected/{kind}/index.json"));
+            serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+        };
+        let (q, o) = (load("ws-multilang", "query"), load("ws-multilang", "outputBase"));
+        let want = after_sync_index(&q, &o);
+        // Dependencies: exactly T1's (no aspect-only implicit toolchain deps, pip aliases unresolved).
+        assert_eq!(want["deps"], main_repo_only(&q)["deps"]);
+        let text = pretty(&want);
+        assert!(!text.contains("current_cc_toolchain") && !text.contains("pip_312_"), "{text}");
+        assert!(text.contains("@@rules_python++pip+pip//pytest:pkg"));
+        // Targets: the aspect-merged summaries of the main repository.
+        assert_eq!(want["targets"], main_repo_only(&o)["targets"]);
+        let kt = want["targets"].as_array().unwrap().iter().find(|t| t["label"] == "//kotlin:test").unwrap();
+        assert_eq!(kt["main_class"], "com.google.testing.junit.runner.BazelTestRunner");
+        assert_eq!(kt["source"], "Aspect");
+        assert!(want["targets"].as_array().unwrap().iter().all(|t| t["external"] == false));
+        // ws-minimal: the summaries differ from T1 (executables), the deps do not.
+        let (q, o) = (load("ws-minimal", "query"), load("ws-minimal", "outputBase"));
+        let want = after_sync_index(&q, &o);
+        assert_eq!(want["deps"], main_repo_only(&q)["deps"]);
+        let words = want["targets"].as_array().unwrap().iter().find(|t| t["label"] == "//lib:words").unwrap();
+        assert_eq!(words["is_executable"], true);
     }
 
     #[test]

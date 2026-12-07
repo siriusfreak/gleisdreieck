@@ -52,6 +52,7 @@ impl H {
         meter::reset();
         ROUTES.with(|r| r.borrow_mut().clear());
         let net = TestNet::install();
+        bootstrap::forget_pending_stores();
         let mut p = Gleisdreieck { caps: CapSet::from_capabilities(&caps(extra_caps)), ..Default::default() };
         p.roots.insert(ROOT.to_string(), ProjectUi { adopted: true, ..Default::default() });
         H { host, net, p, now: T0 }
@@ -448,7 +449,13 @@ fn instance_rebuild_reconnects_on_the_first_tick() {
     h.listen();
     h.adopt();
     assert_eq!(h.mode(), Mode::Daemon);
-    // The instance goes away (idle reclaim): a fresh plugin state, same host storage.
+    // The ticks after the connection write the roots list and the resume token (deferred, one per tick).
+    for _ in 0..2 {
+        h.advance(bootstrap::STORE_FLUSH_GAP_MS);
+        h.tick();
+    }
+    // The instance goes away (idle reclaim): a fresh plugin state, same host storage, nothing queued.
+    bootstrap::forget_pending_stores();
     let mut fresh = Gleisdreieck { caps: h.p.caps.clone(), ..Default::default() };
     ROUTES.with(|r| r.borrow_mut().clear());
     on_activate(&mut fresh);
@@ -780,7 +787,41 @@ fn events_are_drained_into_effects() {
     assert_eq!(next_delay(&h.p, ROOT), Some(TICK_SLOW_MS));
     h.advance(31_000);
     h.tick();
+    // Queued storage writes (resume token, roots) keep the slow tick until they are written, one per gap.
+    while bootstrap::stores_pending() {
+        assert_eq!(next_delay(&h.p, ROOT), Some(TICK_SLOW_MS));
+        h.advance(bootstrap::STORE_FLUSH_GAP_MS);
+        h.tick();
+    }
     assert_eq!(next_delay(&h.p, ROOT), None, "idle: the tick stops so the instance can be reclaimed");
+}
+
+/// Empty liveness polls leave the stored resume token alone; a page that moves the resume point stores it.
+#[test]
+fn the_resume_token_is_stored_only_when_the_resume_point_moves() {
+    let mut h = H::new(&[IPC]);
+    h.listen();
+    h.adopt();
+    let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
+    assert!(!key.is_empty() && bootstrap::stored_resume(&key).is_some());
+    let sentinel = gd_proto::Resume { session: 999, token: "sentinel".into(), after: 0 };
+    bootstrap::store_resume(&key, &sentinel);
+    let polls = |h: &H| h.peer().requests().iter().filter(|r| r.method == "events.poll").count();
+    let before = polls(&h);
+    for _ in 0..3 {
+        h.advance(1500);
+        h.tick();
+    }
+    assert!(polls(&h) > before, "liveness polls were sent");
+    assert_eq!(bootstrap::stored_resume(&key).unwrap().token, "sentinel", "empty pages write nothing");
+    h.peer().queue_event(Some(ROOT), gd_proto::Event::FileNotes { unsynced: vec![] });
+    for _ in 0..3 {
+        h.advance(1500);
+        h.tick();
+    }
+    let stored = bootstrap::stored_resume(&key).unwrap();
+    assert_ne!(stored.token, "sentinel");
+    assert!(stored.after > 0);
 }
 
 #[test]
@@ -956,4 +997,149 @@ fn a_file_change_on_a_dead_idle_connection_rearms_the_tick() {
     assert!(h.host.timers().contains_key(&crate::events::tick_timer(ROOT)), "the reconnect must be scheduled");
     h.tick();
     assert!(matches!(h.mode(), Mode::Reconnecting { .. }), "{:?}", h.mode());
+}
+
+// ------------------------------------------------------------------------------ gate G2-1 / G2-2: the plugin's one thread
+
+/// Adoption that heads for the daemon closes the local engine at once and takes the root out of the BUILD-index
+/// warm-up (workspace-wide globs of 50–500 ms that delayed the editor calls queued behind them); a fallback brings both
+/// back.
+#[test]
+fn the_daemon_path_stands_the_local_engine_and_warm_up_aside_until_a_fallback() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.p.warm.roots = vec![ROOT.to_string(), "/other".to_string()];
+    h.p.warm.done = false;
+    h.net.script_ensure(EnsureScript::Exit {
+        polls: 1,
+        stdout: r#"{"ok":false,"code":"no_workspace"}"#.into(),
+        status: 3,
+        listen: None,
+    });
+    h.adopt();
+    assert!(matches!(h.mode(), Mode::Ensuring { .. }));
+    assert!(link(&mut h.p, ROOT).local_closed, "no local engine work while the daemon is being reached");
+    assert!(is_daemon(&h.p, ROOT), "the root's tick runs no local engine tick");
+    assert_eq!(h.p.warm.roots, ["/other"], "only this root leaves the warm-up");
+    assert!(h.p.warm.started, "the warm-up's project listing will not queue it again");
+    assert!(bootstrap::defers_local_warm(&h.p, ROOT));
+    assert!(!h.host.timers().contains_key(crate::events::WARM_TIMER));
+    h.tick(); // ensure started
+    h.tick(); // still running
+    h.tick(); // no_workspace → fallback
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NoWorkspace));
+    assert!(!link(&mut h.p, ROOT).local_closed);
+    assert!(!bootstrap::defers_local_warm(&h.p, ROOT));
+    assert_eq!(h.p.warm.roots, ["/other", ROOT], "the fallback root is warmed up again");
+    assert!(!h.p.warm.is_done());
+    assert!(h.host.timers().contains_key(crate::events::WARM_TIMER), "the warm-up timer is armed");
+}
+
+/// A root whose `ensure` keeps failing gets its local engine back after the grace period (still `Ensuring`); the
+/// connection closes it again.
+#[test]
+fn a_root_still_ensuring_after_the_grace_period_gets_its_local_engine_back() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.set_factory(daemon_peer);
+    h.adopt();
+    h.tick();
+    h.tick();
+    assert!(matches!(h.mode(), Mode::Ensuring { .. }));
+    assert!(link(&mut h.p, ROOT).local_closed);
+    h.advance(bootstrap::LOCAL_GRACE_MS);
+    h.tick();
+    assert!(matches!(h.mode(), Mode::Ensuring { .. }), "ensure keeps retrying");
+    assert!(!link(&mut h.p, ROOT).local_closed);
+    assert!(!is_daemon(&h.p, ROOT), "jobs run locally meanwhile");
+    assert!(h.p.warm.roots.iter().any(|r| r == ROOT));
+    // The daemon comes up: the local engine stands aside again.
+    h.listen();
+    for _ in 0..4 {
+        h.advance(2000);
+        h.tick();
+    }
+    assert_eq!(h.mode(), Mode::Daemon);
+    assert!(link(&mut h.p, ROOT).local_closed);
+    assert!(h.p.warm.roots.is_empty());
+}
+
+/// The first warm-up step runs before any window call: roots that adoption will most likely give to the daemon are
+/// left alone there too (router hook `events::on_warm_timer`).
+#[test]
+fn unadopted_roots_defer_the_warm_up_when_the_daemon_is_likely() {
+    let h = H::new(&[IPC]);
+    let mut p = Gleisdreieck { caps: h.p.caps.clone(), ..Default::default() };
+    assert!(bootstrap::defers_local_warm(&p, "/ws"));
+    assert!(!bootstrap::defers_local_warm(&p, "C:\\ws"));
+    h.host.set_setting("engine", "\"inIde\"");
+    assert!(!bootstrap::defers_local_warm(&p, "/ws"));
+    h.host.set_setting("engine", "\"auto\"");
+    p.caps = CapSet::from_capabilities(&caps(&[]));
+    assert!(!bootstrap::defers_local_warm(&p, "/ws"), "no ipc grant: in-IDE engine");
+}
+
+/// The connect tick writes no host storage (each `storage.set` is 5–60 ms on the plugin's thread): the roots list and
+/// the resume token are written by later ticks, one per tick and at most one per `STORE_FLUSH_GAP_MS`, and the tick
+/// keeps running until they are.
+#[test]
+fn the_connection_defers_its_storage_writes_to_later_ticks() {
+    let mut h = H::new(&[IPC]);
+    h.listen();
+    let before = h.host.storage();
+    h.adopt();
+    assert_eq!(h.mode(), Mode::Daemon);
+    assert_eq!(h.host.storage(), before, "adoption and handshake wrote nothing");
+    let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
+    assert!(bootstrap::stored_resume(&key).is_some(), "queued values are read back");
+    assert_eq!(bootstrap::persisted_roots(), [ROOT]);
+    let mut writes = Vec::new();
+    for _ in 0..6 {
+        h.advance(bootstrap::STORE_FLUSH_GAP_MS / 2);
+        let was = h.host.storage();
+        assert!(next_delay(&h.p, ROOT).is_some() || !bootstrap::stores_pending(), "ticks run until flushed");
+        h.tick();
+        let now = h.host.storage();
+        writes.push(now.iter().filter(|(k, v)| was.get(*k) != Some(v)).count());
+    }
+    assert!(writes.iter().all(|n| *n <= 1), "one write per tick: {writes:?}");
+    assert!(!bootstrap::stores_pending());
+    let stored = h.host.storage();
+    assert!(stored.keys().any(|k| k == "v3/daemon/roots"));
+    assert!(stored.keys().any(|k| k.ends_with("/resume")));
+    // A rebuilt instance (nothing queued survives) finds both.
+    bootstrap::forget_pending_stores();
+    assert_eq!(bootstrap::persisted_roots(), [ROOT]);
+    assert!(bootstrap::stored_resume(&key).is_some());
+}
+
+/// While events stream in (T2), the resume token moves every tick but is written at most once per
+/// `STORE_FLUSH_GAP_MS`; when the stream stops the newest point is written.
+#[test]
+fn a_stream_of_events_writes_the_resume_token_at_most_every_two_seconds() {
+    let mut h = H::new(&[IPC]);
+    h.listen();
+    h.adopt();
+    let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
+    let resume_key = format!("v3/daemon/{key}/resume");
+    let mut changes = 0;
+    let mut last = h.host.storage().get(&resume_key).cloned();
+    for i in 0..24 {
+        h.peer().queue_event(Some(ROOT), gd_proto::Event::FileNotes { unsynced: vec![format!("f{i}")] });
+        h.advance(250);
+        h.tick();
+        let now = h.host.storage().get(&resume_key).cloned();
+        if now != last {
+            changes += 1;
+            last = now;
+        }
+    }
+    // 6 s of ticks every 250 ms: one resume write instead of one per tick.
+    assert_eq!(changes, 1, "{changes} resume writes in 6 s");
+    for _ in 0..3 {
+        h.advance(bootstrap::STORE_FLUSH_GAP_MS);
+        h.tick();
+    }
+    let seen = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.last_seen);
+    assert_eq!(bootstrap::stored_resume(&key).unwrap().after, seen);
+    bootstrap::forget_pending_stores();
+    assert_eq!(bootstrap::stored_resume(&key).unwrap().after, seen, "written to host storage");
 }

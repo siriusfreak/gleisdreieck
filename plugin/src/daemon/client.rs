@@ -217,6 +217,13 @@ impl Core {
             || self.conn.as_ref().is_some_and(|c| c.queued() > 0 || c.credit() == 0)
     }
 
+    /// Whether the daemon may still send something on this connection: a reply to a pending request, or an `Ack` for
+    /// written bytes. The plugin never asks for pushed events (§4.1), so without either a read can only return empty
+    /// (or EOF, which the next request or health ping detects).
+    pub fn expects_bytes(&self) -> bool {
+        !self.pending.is_empty() || self.conn.as_ref().is_some_and(|c| c.unacked() > 0)
+    }
+
     /// Bytes of stashed replies.
     pub fn stashed_bytes(&self) -> usize {
         self.ready_bytes
@@ -346,6 +353,13 @@ impl Core {
     /// [`Core::collect`] that waits up to `wait_ms` (within the budget) for more bytes even without `want` (ticks
     /// give a just-sent `events.poll` "reads of 0–2 ms").
     pub fn collect_with(&mut self, budget: &mut IpcBudget, want: Option<u64>, wait_ms: u32) -> bool {
+        if want.is_none() && wait_ms == 0 && !self.expects_bytes() {
+            // Nothing can arrive (no request pending, every written byte acked): skip the host `read`. Even with
+            // timeout 0 it is not free — the host waits on a timer for it, ≈ 3–14 ms seen on the real nightly while
+            // Bazel loads the machine — and editor calls start with this collect (gate items 2/9).
+            self.drain_decoder();
+            return false;
+        }
         let mut empties = 0u32;
         loop {
             self.drain_decoder();

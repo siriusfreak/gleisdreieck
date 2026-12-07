@@ -5,6 +5,7 @@
 //! the outbox budgets, parks CLI long polls and expires detached sessions.
 
 use super::conn::Conn;
+use super::latency::{CLASS_NAMES, Stamp, class_index};
 use super::pool::{Pool, RxHold, Work, reply_error};
 use super::session::{RootConsent, Session, Waiter, daemon_serves};
 use super::table::HandlerTable;
@@ -26,7 +27,9 @@ use std::time::{Duration, Instant};
 /// Messages to the dispatcher.
 pub(crate) enum Msg {
     Open(Arc<Conn>),
-    Frame(u64, Frame),
+    /// A request frame, when the reader decoded it, and whether it is a session-changing built-in the reader's
+    /// editor fast path waits for ([`ordered_builtin`]).
+    Frame(u64, Frame, Instant, bool),
     Closed(u64),
     Emit(Route, Option<String>, Event),
     Stats(SyncSender<ServerStats>),
@@ -96,24 +99,9 @@ pub(crate) struct Dispatcher {
     notified_settings: BTreeSet<u64>,
     class_counts: [u64; 9],
     minute: Instant,
+    /// The path stamps of the request being answered on this thread (replies sent while it is handled carry them).
+    cur: Option<Stamp>,
 }
-
-fn class_index(c: CallClass) -> usize {
-    match c {
-        CallClass::Session => 0,
-        CallClass::Editor => 1,
-        CallClass::Interactive => 2,
-        CallClass::Search => 3,
-        CallClass::Export => 4,
-        CallClass::Command => 5,
-        CallClass::Mcp => 6,
-        CallClass::Job => 7,
-        CallClass::Poll => 8,
-    }
-}
-
-const CLASS_NAMES: [&str; 9] =
-    ["session", "editor", "interactive", "search", "export", "command", "mcp", "job", "poll"];
 
 /// Session-class methods built into the dispatcher.
 fn builtin(name: &str) -> bool {
@@ -131,6 +119,12 @@ fn builtin(name: &str) -> bool {
     )
 }
 
+/// Built-ins that change what later requests of the connection see (session, roots, consent): an editor-class
+/// request after one of them waits for the dispatcher instead of taking the reader's fast path.
+pub(crate) fn ordered_builtin(name: &str) -> bool {
+    builtin(name) && !matches!(name, "ping" | "cancel" | "events.poll")
+}
+
 /// Constant-time string comparison (resume tokens).
 fn token_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -140,8 +134,8 @@ fn token_eq(a: &str, b: &str) -> bool {
 pub(crate) fn register_builtins(table: &mut HandlerTable) {
     if !table.contains(methods::Status::NAME) {
         table.register::<methods::Status, _>(|cx, p| {
-            let root = (!p.root.is_empty()).then_some(p.root.as_str());
-            Ok(cx.shared.status(root))
+            let root = (!p.root.is_empty()).then(|| cx.shared.roots.known_root(&p.root));
+            Ok(cx.shared.status_with_latency(root.as_deref()))
         });
     }
     if !table.contains(methods::IndexStatsM::NAME) {
@@ -177,8 +171,13 @@ impl Dispatcher {
             notified_settings: BTreeSet::new(),
             class_counts: [0; 9],
             minute: Instant::now(),
+            cur: None,
         };
-        std::thread::Builder::new().name("gd-dispatch".into()).spawn(move || d.run(rx))?;
+        std::thread::Builder::new().name("gd-dispatch".into()).spawn(move || {
+            // The request path (reader → dispatcher → pool → writer) runs at one elevated QoS (S-18).
+            crate::sys::set_interactive_qos();
+            d.run(rx)
+        })?;
         Ok(tx)
     }
 
@@ -187,6 +186,9 @@ impl Dispatcher {
             let wait = self.next_wake();
             match rx.recv_timeout(wait) {
                 Ok(Msg::Stop(done)) => {
+                    if let Some(l) = self.shared.latency.take_window() {
+                        crate::lifecycle::log::line(&l);
+                    }
                     for e in self.conns.values() {
                         e.conn.close("daemon stopping");
                     }
@@ -224,7 +226,13 @@ impl Dispatcher {
             Msg::Open(c) => {
                 self.conns.insert(c.id, ConnEntry { conn: c, session: None });
             }
-            Msg::Frame(cid, f) => self.on_frame(cid, f),
+            Msg::Frame(cid, f, read, ordered) => {
+                self.on_frame(cid, f, read);
+                self.cur = None;
+                if ordered && let Some(e) = self.conns.get(&cid) {
+                    e.conn.ordered_done();
+                }
+            }
             Msg::Closed(cid) => self.on_closed(cid),
             Msg::Emit(route, root, ev) => self.emit(route, root, ev),
             Msg::Stats(tx) => {
@@ -248,6 +256,7 @@ impl Dispatcher {
             outbox_bytes: self.outbox_total,
             outbox_peak: self.outbox_peak,
             events_dropped: self.dropped,
+            reply_writes: self.shared.latency.writes(),
         }
     }
 
@@ -258,7 +267,8 @@ impl Dispatcher {
 
     // -------------------------------------------------------------------------------------------- requests
 
-    fn on_frame(&mut self, cid: u64, f: Frame) {
+    fn on_frame(&mut self, cid: u64, f: Frame, read: Instant) {
+        let dispatched = Instant::now();
         let Some(entry) = self.conns.get(&cid) else { return };
         let conn = entry.conn.clone();
         let session = entry.session;
@@ -279,6 +289,7 @@ impl Dispatcher {
         if let Some(c) = info.and_then(|i| self.class_counts.get_mut(class_index(i.class))) {
             *c += 1;
         }
+        self.cur = info.map(|i| Stamp::dispatcher(i.class, i.name, read, dispatched));
         let Some(sid) = session else {
             if req.m == methods::HelloM::NAME {
                 self.on_hello(&conn, id, &req);
@@ -299,8 +310,8 @@ impl Dispatcher {
         let Some(s) = self.sessions.get(&sid) else { return };
         let class = info.class;
         let deadline_ms = gd_proto::server_deadline_ms(class, req.d);
-        let now = Instant::now();
-        let deadline = now + Duration::from_millis(u64::from(if deadline_ms == 0 { 60_000 } else { deadline_ms }));
+        let deadline =
+            dispatched + Duration::from_millis(u64::from(if deadline_ms == 0 { 60_000 } else { deadline_ms }));
         let token = Arc::new(CancelToken::with_deadline(deadline));
         if !s.shared.begin(id, token.clone(), self.shared.limits.max_inflight) {
             let e = RpcError::new(ErrorCode::Busy, "too many requests in flight").retry(20);
@@ -317,7 +328,10 @@ impl Dispatcher {
             payload: f.payload,
             token,
             deadline,
+            read,
+            dispatched,
         };
+        self.cur = None;
         self.pool.submit(work, &self.shared);
     }
 
@@ -326,7 +340,7 @@ impl Dispatcher {
             Some(s) => self.shared.meta(&s.shared),
             None => gd_proto::ReplyMeta { g: self.shared.state.generation(), ..Default::default() },
         };
-        reply_error(conn, id, info.map_or(CallClass::Session, |i| i.class), meta, &e);
+        reply_error(conn, id, info.map_or(CallClass::Session, |i| i.class), meta, &e, self.cur);
     }
 
     fn reply<M: Method>(&self, conn: &Conn, id: u64, sid: u64, x: u32, reply: &M::Reply) {
@@ -337,11 +351,11 @@ impl Dispatcher {
         let mut out = Vec::new();
         match gd_proto::encode_reply::<M>(id, meta, x, reply, &mut out) {
             Ok(_) => {
-                conn.send(out, M::CLASS == CallClass::Editor);
+                conn.send_reply(out, M::CLASS == CallClass::Editor, self.cur);
             }
             Err(e) => {
                 let err = RpcError::new(ErrorCode::TooLarge, format!("{}: {e}", M::NAME));
-                reply_error(conn, id, M::CLASS, meta, &err);
+                reply_error(conn, id, M::CLASS, meta, &err, self.cur);
             }
         }
     }
@@ -380,11 +394,7 @@ impl Dispatcher {
             conn.close_after_flush("protocol mismatch");
             return;
         }
-        if h.client.kind == ClientKind::Plugin
-            && PROTO.major == 0
-            && !h.client.build_id.is_empty()
-            && h.client.build_id != BUILD_ID
-        {
+        if h.client.kind == ClientKind::Plugin && !gd_proto::build_id_compatible(PROTO, &h.client.build_id, BUILD_ID) {
             let msg = format!("plugin build {} does not match daemon build {BUILD_ID} (proto 0.x)", h.client.build_id);
             self.error(conn, id, info, None, RpcError::new(ErrorCode::Version, msg));
             conn.close_after_flush("build id mismatch");
@@ -404,6 +414,7 @@ impl Dispatcher {
                     && let Some(e) = self.conns.get_mut(&old)
                 {
                     e.session = None;
+                    e.conn.set_session(None);
                     e.conn.close("session resumed on another connection");
                 }
                 if let Some(s) = self.sessions.get_mut(&sid) {
@@ -437,6 +448,7 @@ impl Dispatcher {
         if let Some(e) = self.conns.get_mut(&conn.id) {
             e.session = Some(sid);
         }
+        conn.set_session(self.sessions.get(&sid).map(|s| s.shared.clone()));
         self.shared.roots.set_session(sid, None);
         self.update_session_count();
         let Some(s) = self.sessions.get(&sid) else { return };
@@ -703,7 +715,10 @@ impl Dispatcher {
         let Some(s) = self.sessions.get(&sid) else { return };
         let page = s.outbox.page(w.after, w.max_bytes);
         if let Some(c) = self.conns.get(&w.conn).map(|e| e.conn.clone()) {
+            // A parked long poll is not the request being handled now (and its wait is not latency).
+            let cur = self.cur.take();
             self.reply::<methods::EventsPollM>(&c, w.id, sid, 0, &page);
+            self.cur = cur;
         }
     }
 
@@ -802,6 +817,10 @@ impl Dispatcher {
         }
         if now.duration_since(self.minute) >= Duration::from_secs(60) {
             self.minute = now;
+            let fast = self.shared.latency.take_arrivals();
+            for (c, f) in self.class_counts.iter_mut().zip(fast) {
+                *c += f;
+            }
             let counts: Vec<String> = CLASS_NAMES
                 .iter()
                 .zip(self.class_counts)
@@ -810,6 +829,9 @@ impl Dispatcher {
                 .collect();
             if !counts.is_empty() {
                 crate::lifecycle::log::line(&format!("requests/min: {}", counts.join(" ")));
+            }
+            if let Some(l) = self.shared.latency.take_window() {
+                crate::lifecycle::log::line(&l);
             }
             self.class_counts = [0; 9];
             self.shared.cursors.sweep();

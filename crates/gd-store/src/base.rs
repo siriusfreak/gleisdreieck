@@ -5,7 +5,7 @@
 use crate::build::{BaseHeader, ID_BITS, ID_MASK, NONE};
 use crate::cache::{BlockCache, PagedFile};
 use crate::codec::{R, edge_kind_of, le_u32, le_u64, state_of};
-use crate::fsutil::{read_all, remove_dir};
+use crate::fsutil::{io_at, read_all, remove_dir};
 use crate::record::{build_file_of, display, key_display, parse_key, push_key};
 use crate::{FORMAT, PkgState, StoreError, TargetRecord};
 use gd_index::{EdgeKind, TargetFlags};
@@ -228,6 +228,32 @@ fn load_strings(path: &Path) -> Result<Vec<String>, StoreError> {
     Ok(v)
 }
 
+/// `targets.hot` decoded in chunks (the file is not held next to its rows while a commit opens the new base).
+fn load_target_rows(path: &Path, n: usize) -> Result<Vec<TargetRow>, StoreError> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| io_at(path, e))?;
+    let mut rows = Vec::with_capacity(n);
+    let mut buf = vec![0u8; TargetRow::SIZE * 4096];
+    let mut have = 0usize;
+    loop {
+        let got = f.read(buf.get_mut(have..).unwrap_or(&mut [])).map_err(|e| io_at(path, e))?;
+        have += got;
+        let whole = have - have % TargetRow::SIZE;
+        rows.extend(
+            buf.get(..whole).unwrap_or(&[]).as_chunks::<{ TargetRow::SIZE }>().0.iter().map(|c| TargetRow::decode(c)),
+        );
+        buf.copy_within(whole..have, 0);
+        have -= whole;
+        if got == 0 {
+            break;
+        }
+    }
+    if have != 0 {
+        return Err(StoreError::Corrupt(format!("{}: size", path.display())));
+    }
+    Ok(rows)
+}
+
 fn load_u32s(path: &Path) -> Result<Vec<u32>, StoreError> {
     Ok(read_all(path)?.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
 }
@@ -263,9 +289,7 @@ impl Base {
         for _ in 0..np {
             rows.push(PkgRow::decode(r.take(PkgRow::SIZE)?));
         }
-        let hot = read_all(&dir.join("targets.hot"))?;
-        let trows: Vec<TargetRow> =
-            hot.as_chunks::<{ TargetRow::SIZE }>().0.iter().map(|c| TargetRow::decode(c)).collect();
+        let trows = load_target_rows(&dir.join("targets.hot"), h.n_targets as usize)?;
         if trows.len() != h.n_targets as usize {
             return Err(StoreError::Corrupt(format!("{}: targets.hot size", dir.display())));
         }
@@ -581,6 +605,12 @@ impl Base {
         display(self.repo(), self.pkg_path(self.trow(tid).pkg), self.name(tid))
     }
 
+    /// Repository-relative path of a target's label (`<pkg>/<name>`), the path a `srcs` entry naming it has.
+    pub(crate) fn target_path(&self, tid: u32) -> String {
+        let pkg = self.pkg_path(self.trow(tid).pkg);
+        if pkg.is_empty() { self.name(tid).to_string() } else { format!("{pkg}/{}", self.name(tid)) }
+    }
+
     /// Display label of any node (target or ext).
     pub(crate) fn node_label(&self, id: u32) -> String {
         if id < self.h.n_targets { self.label(id) } else { key_display(self.ext_key(id - self.h.n_targets)) }
@@ -622,9 +652,20 @@ impl Base {
 
     /// The record of a target, as it would be re-queried (deps in CSR order).
     pub(crate) fn record(&self, tid: u32) -> Result<TargetRecord, StoreError> {
-        let c = self.cold(tid)?;
+        let mut c = self.cold(tid)?;
         let row = self.trow(tid);
-        let deps = self.deps(tid)?.into_iter().map(|(d, k)| (self.node_label(d), k)).collect();
+        let raw = self.deps(tid)?;
+        // A `srcs` path naming a rule of this base became an `Other` edge at build time (the files pass): it is not a
+        // source of the target (v2.1 `TargetIndex::from_query`).
+        if !c.srcs.is_empty() && raw.iter().any(|&(d, k)| k == EdgeKind::Other && d < self.h.n_targets) {
+            let rule_paths: Vec<String> = raw
+                .iter()
+                .filter(|&&(d, k)| k == EdgeKind::Other && d < self.h.n_targets)
+                .map(|&(d, _)| self.target_path(d))
+                .collect();
+            c.srcs.retain(|s| !rule_paths.contains(s));
+        }
+        let deps = raw.into_iter().map(|(d, k)| (self.node_label(d), k)).collect();
         Ok(TargetRecord {
             name: self.name(tid).to_string(),
             kind: self.kind(tid).to_string(),

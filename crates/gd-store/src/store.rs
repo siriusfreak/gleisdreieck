@@ -43,6 +43,10 @@ pub(crate) struct Inner {
     last_compaction: Option<Instant>,
     /// Bytes of the current overlay log (replayed in full at open; compaction trigger).
     log_len: u64,
+    /// Set when a MANIFEST commit failed after its rename: the disk may name files (a new overlay log, new bases)
+    /// that this writer's state does not, so every later mutation would be lost or overwrite newer state. The writer
+    /// refuses all mutations until the store is reopened (reads keep the last published snapshot).
+    poisoned: Option<String>,
 }
 
 impl std::fmt::Debug for Inner {
@@ -212,6 +216,7 @@ impl Inner {
             dir_seq: AtomicU64::new(max_no),
             last_compaction: None,
             log_len: valid,
+            poisoned: None,
         };
         s.publish();
         Ok(s)
@@ -233,6 +238,31 @@ impl Inner {
         self.snap.clone()
     }
 
+    /// `Err` once the writer is poisoned (see [`Inner::poisoned`]).
+    fn usable(&self) -> Result<(), StoreError> {
+        match &self.poisoned {
+            Some(why) => Err(StoreError::Io(format!("store writer unusable until reopened: {why}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// Commits `m` as the MANIFEST. A failure before the rename leaves the old MANIFEST (and this writer) intact;
+    /// a failure after it (`MANIFEST.tmp` gone: the directory fsync failed, or the process state is behind the disk)
+    /// poisons the writer.
+    fn commit_manifest(&mut self, m: &Manifest) -> Result<(), StoreError> {
+        let r = m.commit(&self.dir);
+        if let Err(e) = &r
+            && !self.dir.join("MANIFEST.tmp").exists()
+        {
+            self.poisoned = Some(format!("MANIFEST commit failed after its rename: {e:?}"));
+        }
+        r
+    }
+
+    pub(crate) fn is_poisoned(&self) -> bool {
+        self.poisoned.is_some()
+    }
+
     fn next_no(&self) -> u64 {
         self.dir_seq.fetch_add(1, Ordering::SeqCst) + 1
     }
@@ -242,6 +272,7 @@ impl Inner {
     }
 
     pub(crate) fn begin_base(&self, meta: BaseMeta, resume: Option<BuildResume>) -> Result<BaseBuilder, StoreError> {
+        self.usable()?;
         let parent = self.repo_dir(&meta.repo);
         std::fs::create_dir_all(&parent).map_err(|e| io_at(&parent, e))?;
         if resume.is_none() {
@@ -262,6 +293,7 @@ impl Inner {
     }
 
     pub(crate) fn commit_base(&mut self, b: BaseBuilder) -> Result<Generation, StoreError> {
+        self.usable()?;
         let b = b.b;
         let repo = b.repo.clone();
         let number = b.number;
@@ -371,8 +403,17 @@ impl Inner {
         let log_len = std::fs::metadata(&log_path).map_or(0, |x| x.len());
         m.overlay_len = log_len;
         m.dir_seq = self.dir_seq.load(Ordering::SeqCst);
-        m.commit(&self.dir)?;
-        // Committed: switch over.
+        self.commit_manifest(&m)?;
+        // Committed: switch over. Opening the new log is the last fallible step: failing there leaves the writer
+        // appending to a log the MANIFEST no longer names, so it poisons the writer.
+        let overlay = match OpenOptions::new().append(true).read(true).open(&log_path) {
+            Ok(f) => f,
+            Err(e) => {
+                let e = io_at(&log_path, e);
+                self.poisoned = Some(format!("new overlay log not opened after the MANIFEST commit: {e:?}"));
+                return Err(e);
+            }
+        };
         self.m = m;
         for r in retired {
             r.retire();
@@ -381,7 +422,7 @@ impl Inner {
         if let Some(d) = remove {
             let _ = remove_dir(&d);
         }
-        self.overlay = OpenOptions::new().append(true).read(true).open(&log_path).map_err(|e| io_at(&log_path, e))?;
+        self.overlay = overlay;
         self.log_len = log_len;
         self.bases = bases;
         let mut ov = Overlay::default();
@@ -453,6 +494,7 @@ impl Inner {
     }
 
     pub(crate) fn apply(&mut self, deltas: Vec<DeltaEntry>) -> Result<Generation, StoreError> {
+        self.usable()?;
         if deltas.is_empty() {
             return Ok(self.generation);
         }
@@ -478,9 +520,12 @@ impl Inner {
             .and_then(|()| crate::fsutil::fdatasync(&self.overlay))
             .map_err(|e| io_at(&self.dir, e));
         if let Err(e) = written {
-            // A partial frame would end the replay at open and hide every later append: cut it off again.
-            let _ = self.overlay.set_len(self.log_len);
-            let _ = crate::fsutil::fdatasync(&self.overlay);
+            // A partial frame would end the replay at open and hide every later append: cut it off again. When that
+            // fails too, later appends would land behind the partial frame (lost at replay): poison the writer.
+            let cut = self.overlay.set_len(self.log_len).and_then(|()| crate::fsutil::fdatasync(&self.overlay));
+            if let Err(c) = cut {
+                self.poisoned = Some(format!("overlay log not cut back after a failed append: {c}"));
+            }
             return Err(e);
         }
         self.log_len += bytes.len() as u64;
@@ -492,10 +537,11 @@ impl Inner {
     }
 
     pub(crate) fn put_aspect(&mut self, batch: Vec<gd_sync::reduce::InfoSummary>) -> Result<u64, StoreError> {
+        self.usable()?;
         if let Some(entry) = self.aspect.put(&batch)? {
             let mut m = self.m.clone();
             m.aspect = entry;
-            m.commit(&self.dir)?;
+            self.commit_manifest(&m)?;
             self.m = m;
             self.aspect.after_commit();
         }
@@ -504,12 +550,13 @@ impl Inner {
     }
 
     pub(crate) fn mark_all_stale(&mut self) -> Result<Generation, StoreError> {
+        self.usable()?;
         let mut m = self.m.clone();
         let generation = self.generation + 1;
         m.all_stale = true;
         m.stale_gen = generation;
         m.generation = generation;
-        m.commit(&self.dir)?;
+        self.commit_manifest(&m)?;
         self.m = m;
         self.generation = generation;
         self.publish();
@@ -517,7 +564,7 @@ impl Inner {
     }
 
     pub(crate) fn needs_compaction(&self) -> bool {
-        if self.open_builders.load(Ordering::SeqCst) > 0 || self.ov.is_empty() {
+        if self.poisoned.is_some() || self.open_builders.load(Ordering::SeqCst) > 0 || self.ov.is_empty() {
             return false;
         }
         let p = &self.cfg.compaction;
@@ -537,6 +584,7 @@ impl Inner {
     pub(crate) fn compact(&mut self, cancel: &CancelToken) -> Result<Generation, StoreError> {
         // S-5: never while a `BaseBuilder` is open; folding overlay edits into a compacted base would drop them from
         // the overlay, and the builder's later commit would then replace that base with older data.
+        self.usable()?;
         if self.ov.is_empty() || self.open_builders.load(Ordering::SeqCst) > 0 {
             return Ok(self.generation);
         }
@@ -584,11 +632,12 @@ impl Inner {
     }
 
     pub(crate) fn set_meta(&mut self, f: impl FnOnce(&mut ManifestMeta)) -> Result<(), StoreError> {
+        self.usable()?;
         let mut meta = self.m.meta();
         f(&mut meta);
         let mut m = self.m.clone();
         m.set_meta(meta);
-        m.commit(&self.dir)?;
+        self.commit_manifest(&m)?;
         self.m = m;
         Ok(())
     }

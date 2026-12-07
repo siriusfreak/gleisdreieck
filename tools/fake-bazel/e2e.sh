@@ -84,9 +84,9 @@ rc=0
 for ws in "${WSS[@]}"; do
   args=("${ws#ws-}" --no-cargo --force-disk --work "$WORK/$ws")
   if [[ "$ws" == ws-minimal ]]; then
-    args+=(--versions 7.5.0,9.3.3)
+    args+=(--versions "7.5.0,9.3.3")
   else
-    args+=(--only sync-outputBase,sync-query,build,runconfigs)
+    args+=(--only "sync-outputBase,sync-query,build,runconfigs")
   fi
   echo "== fake-bazel e2e: $ws" >&2
   log="$WORK/$ws-e2e.log"
@@ -97,7 +97,7 @@ for ws in "${WSS[@]}"; do
     CARGO_TARGET_DIR="$TARGET_DIR" \
     "$ROOT/scripts/e2e.sh" "${args[@]}" 2>&1 | tee "$log" >&2 || true
   while IFS= read -r line; do
-    name="${line#  FAILED: $ws }"
+    name="${line#  FAILED: "$ws" }"
     if [[ "$name" == sync-* ]] && verify_written "$ws" "${name#sync-}"; then
       echo "== PASS (paths) $ws $name: only meta.json hashes of path-bearing files differ; equal with the recording's paths" >&2
     else

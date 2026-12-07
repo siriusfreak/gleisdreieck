@@ -2,7 +2,8 @@
 
 Status: **design delta v3.1** (2026-12-06; revises v3.0 after the reviews
 [`review-v3-feasibility.md`](review-v3-feasibility.md), [`review-v3-scale.md`](review-v3-scale.md) and
-[`review-v3-engineering.md`](review-v3-engineering.md); every issue and its resolution is listed in §16). This document
+[`review-v3-engineering.md`](review-v3-engineering.md); every issue and its resolution is listed in §16), with the
+**v3.2 re-baseline** of the §1.4 budgets from the measured implementation (2026-12-07, §17). This document
 extends [`DESIGN.md`](DESIGN.md) v2.1; it does not replace it.
 Where this document says nothing, v2.1 holds. Where a v3 section names a v2.1 section as **superseded in daemon
 mode**, v2.1 still holds **unchanged in fallback mode** (§7).
@@ -73,47 +74,74 @@ is not on a local filesystem: `$XDG_RUNTIME_DIR/gleisdreieck/`, a second optiona
 Typical T2 scope on R1M/R5M: 20 000–200 000 targets. External repositories: 0–200, 10²–10⁵ targets each, indexed on
 demand. Synthetic workspaces are produced by the WP27 generator (§12.3).
 
-### 1.4 Budgets (acceptance numbers; **provisional** until U-33 is measured, S-12)
+### 1.4 Budgets (acceptance numbers; **re-baselined in v3.2**, 2026-12-07, §17)
 
-Every number below is **provisional**: all of them trace back to synthetic workspaces. The architect re-baselines them
-once U-33 (one real open-source monorepo) and U-44 (main-server per-command tax with globs) are measured, and before the
-M4 gate. Each number has an acceptance **kind** (E-17): **CI** = verifiable on a hosted runner against `fake-bazel`
-(WP27b) and generator output, at most R100k, asserted at 3×; **Ref** = measured on the reference machine (a named
-self-hosted runner or a documented manual run whose `scripts/perf-daemon.sh` report is checked into `docs/reports/`),
-asserted at 1×. Workspaces for Ref numbers use the generator's `--profile realistic` (§12.3: sources, globs, a 100 k-target
-macro package, `select()`, external repos), never the bare profile.
+The v3.1 numbers were provisional (S-12). v3.2 (§17) re-baselines them from the Ref runs on the reference machine
+(§16.6-2: Apple M1 Max, 10 cores, 64 GiB RAM, APFS SSD, macOS) with Bazel 8.2.0 on the synthetic `--profile realistic`
+workspaces, which remain the gating numbers (§16.6-3). The real-monorepo check (U-33/U-44) is still open and only
+informs the rows marked **Bazel**. Each number has an acceptance **kind** (E-17 as amended by §16.6-2): **CI** = run
+locally against `fake-bazel` (WP27b) and generator output, at most R100k, asserted at 3×; **Ref** = measured on the
+reference machine with real Bazel, report from `scripts/perf-daemon.sh` / `scripts/e2e-daemon.sh` checked into
+`docs/reports/`, asserted at 1×; **INFO** = reported, not gating. Ref workspaces use the generator's
+`--profile realistic` (§12.3), never the bare profile. R5M rows that need a 5 M-target Bazel load are INFO: R5M is
+stretch acceptance for the store and T1, and its realistic workspace (≈ 20 M files) is not generated for the gate.
 
-Daemon process (excluding Bazel's own JVM). Reference machine: 10-core Apple Silicon or 8-core x86-64 Linux, 32 GiB RAM,
-SSD (product-owner decision: which concrete machine, §16.5).
+Each row also has a **bound** (v3.2, §17.1):
+- **ours**: time or memory spent in daemon code. Gated strictly. A miss is a defect in our code. It is not
+  re-baselined without a new design decision.
+- **Bazel** / **FS**: dominated by Bazel's own loading/analysis or by the filesystem. These rows are **guards**, set at
+  the measured worst case plus a margin. They catch regressions in how we drive Bazel (more or larger commands, lost
+  overlap, wrong flags), not Bazel's own speed. The daemon's share of a Bazel-bound row is a separate **ours** row.
 
-| Metric | R1M | R5M | Kind |
-|---|---|---|---|
-| RSS steady (index open, idle, block cache warm) | ≤ 256 MiB | ≤ 768 MiB | Ref |
-| RSS peak (full T1 re-index **with the old generation still served**, edge arrays included, plus one T2 shard in flight) | ≤ 512 MiB | ≤ 1.5 GiB | Ref |
-| Index on disk (T0+T1, without aspect records) | ≤ 400 MB | ≤ 2 GB | Ref |
-| On-disk peak during a full T1 rebuild (old base + new base + runs; S-17) | ≤ 1.2 GB | ≤ 6 GB | Ref |
-| Index open after restart (MANIFEST + resident arrays) | ≤ 1 s | ≤ 3 s | Ref |
-| T0 walk (packages, BUILD files, `load()` edges) | ≤ 3 s | ≤ 15 s | Ref |
-| T1 full in `qob`, Bazel warm, `streamed_jsonproto` (WP29 `streamed_proto`) | ≤ 35 s (≤ 18 s) | ≤ 175 s (≤ 90 s) | Ref |
-| T1 full in `qob`, Bazel cold (first `qob` start excluded, U-41) | ≤ 70 s | ≤ 6 min, in the background | Ref |
-| **Tax on the user's main Bazel server**: per-command overhead added by the daemon after a full T1 (R-3 method, S-1) | ≤ 50 ms | ≤ 50 ms | Ref |
-| T1 incremental, one BUILD file changed → `IndexChanged`, main lock free or `qob` (S-3, E-22) | ≤ 1 s after the 2 s debounce (U-45) | ≤ 2 s (`qob`) | Ref |
-| T1 incremental, `.bzl` loaded by 100 packages | ≤ 3 s after debounce | same | Ref |
-| T1 incremental, save of a 100 000-target macro package (S-6) | ≤ 5 s; overlay growth ≤ 2 MB per save; no full compaction | same | Ref |
-| `target.search`, 50 hits, query mix of 1–12 bytes (daemon side) | p50 ≤ 5 ms, p99 ≤ 10 ms | p50 ≤ 15 ms, p99 ≤ 30 ms | Ref |
-| `file.owners`, `label.resolve`, `package.lookup` (daemon side) | ≤ 1 ms cached block, ≤ 5 ms cold | same | Ref |
-| `label.complete`, `tree.children` page | ≤ 5 ms | ≤ 5 ms | Ref |
-| `graph.edges` rdeps depth 1, ≤ 500 rows | ≤ 10 ms | ≤ 20 ms | Ref |
-| Editor-class request while a T1 build **and** a T2 shard run (Bazel saturating the cores; S-18) | p99 ≤ 3 ms | p99 ≤ 5 ms | Ref |
-| T3 one file, closure already analysed, no T2 shard running: request → `AnalysisReady` | ≤ 1.5 s | ≤ 1.5 s | Ref |
-| T2: 20 000-target scope in R1M-realistic, closure measured and reported (S-2) | ≤ 3 ms wall time per **closure** target warm; daemon peak ≤ 512 MiB | — | Ref |
-| T2: full-scope sync of R100k (scope = closure) | ≤ 60 s; daemon peak ≤ 512 MiB | — | CI (fake-bazel) + Ref |
-| P0 job (IDE build) waiting behind background work | ≤ 500 ms + one T1 shard; behind a T2 shard ≤ 5 s + interrupt (§5.3.2) | same | CI |
-| Idle CPU (no clients, no jobs) | ≤ 0.1 % average; no busy wake-ups | same | Ref |
+Measurement rules (v3.2):
+1. A Ref run starts on a quiet machine: 1-minute load average ≤ 2, no other Bazel server busy. A value measured under
+   load counts only if it passes. All v3.2 evidence was taken under load 5–52 from concurrent work, so the guards are
+   conservative.
+2. Memory on macOS is the **physical footprint** (`proc_pid_rusage` `ri_phys_footprint`; peak
+   `ri_lifetime_max_phys_footprint`), the figure macOS itself uses for memory pressure. `ps` RSS also counts freed
+   allocator pages that macOS reclaims lazily. RSS is reported and must stay ≤ 1.25 × the budget. On Linux the budget
+   applies to RSS.
+3. **Daemon share** of a Bazel-bound job = its end-to-end wall time minus the wall time of its Bazel commands (from
+   the daemon log).
+4. **Main tax** = the R-3 method (S-1): a one-package `bazel query` on the user's main server after a full T1, minus
+   the same probe on an idle graph (3 warm-ups; baseline = the lower of before-T1 and after-`qob`; WP27 `bench tax`).
 
-Bazel-side expectations (not ours, reported in the status tooltip): loading-only heap ≈ 0.6 GB synthetic / 1.5–3 GB real
-at 1 M; ×5 at 5 M (scale-millions §8). With `qob` and `--nokeep_state_after_build` the retained heap after a full T1
-is ≈ 72 MB synthetic (S-1, R-4). Policy in §5.3.5–5.3.6.
+Daemon process (excluding Bazel's own JVM):
+
+| Metric | R1M | R5M | Kind | Bound |
+|---|---|---|---|---|
+| Memory steady (index open, idle, block cache warm; also after T2/T3 jobs have finished) | ≤ 256 MiB | ≤ 768 MiB | Ref | ours |
+| Memory peak (full T1 re-index **with the old generation still served**, edge arrays included, plus one T2 shard in flight) | ≤ 512 MiB | ≤ 1.5 GiB | Ref | ours |
+| Index on disk (T0+T1, without aspect records) | ≤ 400 MB | ≤ 2 GB | Ref | ours |
+| On-disk peak during a full T1 rebuild (old base + new base + runs; S-17) | ≤ 1.2 GB | ≤ 6 GB | Ref | ours |
+| Index open after restart (MANIFEST + resident arrays) | ≤ 1 s | ≤ 3 s | Ref | ours |
+| T0 walk (packages, BUILD files, `load()` edges) | ≤ 3 s | ≤ 15 s | Ref | FS |
+| Reconciliation (daemon start, first `root.open`, `vcs-changed`; §5.5.1 strategy of v3.2, U-43) on the realistic checkout (3.8 M files at R1M) | ≤ 1 s | ≤ 5 s | Ref | ours |
+| T1 full, end-to-end (package list → MANIFEST commit), `qob`, Bazel warm, `streamed_proto` | ≤ 55 s | ≤ 275 s (INFO) | Ref | Bazel |
+| T1 full, end-to-end, `qob`, Bazel cold (first `qob` start excluded, U-41) | ≤ 70 s | ≤ 6 min, in the background (INFO) | Ref | Bazel |
+| T1 full, end-to-end, **`main` lane** (default, §16.6-4), cold or warm | ≤ 100 s | INFO | Ref | Bazel |
+| T1 full, **daemon share** (any lane) | ≤ 10 s | ≤ 50 s | Ref | ours |
+| T1 full, `streamed_proto` decoding, CPU time over all shards (WP29) | ≤ 2 s | ≤ 10 s | Ref | ours |
+| **Main tax** after a full T1 with `queryServer = separate` (`qob`) | ≤ 50 ms | ≤ 50 ms | Ref | ours |
+| **Main tax** after a full T1 with `queryServer = main` (default): reported in the status tooltip and `docs/daemon-install.md` (§5.3.6, §7.4); guard | ≤ 3.0 s | INFO | Ref | Bazel |
+| T1 incremental, one BUILD file changed → `IndexChanged`, after the 2 s debounce, main lock free (U-45) | `qob` ≤ 1 s; `main` ≤ 3.5 s (guard) | `qob` ≤ 2 s; `main` INFO | Ref | ours (`qob`) / Bazel (`main`) |
+| T1 incremental, `.bzl` loaded by 100 packages | `qob` ≤ 3 s after debounce; `main` INFO | same | Ref | ours (`qob`) |
+| T1 incremental, save of a 100 000-target macro package (S-6) | `qob` ≤ 5 s; overlay growth ≤ 2 MB per save; no full compaction; `main` INFO | same | Ref | ours (`qob`) |
+| `target.search`, 50 hits, query mix of 1–12 bytes (daemon side) | p50 ≤ 5 ms, p99 ≤ 10 ms | p50 ≤ 15 ms, p99 ≤ 30 ms | Ref | ours |
+| `file.owners`, `label.resolve`, `package.lookup` (daemon side) | ≤ 1 ms cached block, ≤ 5 ms cold | same | Ref | ours |
+| `label.complete`, `tree.children` page | ≤ 5 ms | ≤ 5 ms | Ref | ours |
+| `graph.edges` rdeps depth 1, ≤ 500 rows | ≤ 10 ms | ≤ 20 ms | Ref | ours |
+| Editor-class request while a T1 build **and** a T2 shard run (Bazel saturating the cores; S-18), daemon-side time from dispatch to reply written | p99 ≤ 3 ms | p99 ≤ 5 ms | Ref | ours |
+| T3 one file, closure already analysed, no T2 shard running: request → `AnalysisReady` | ≤ 1.5 s | ≤ 1.5 s | Ref | Bazel |
+| T2: 20 000-target scope in R1M-realistic, closure measured and reported (S-2) | ≤ 3 ms wall time per **closure** target warm; daemon peak ≤ 512 MiB | — | Ref | Bazel; memory ours |
+| T2: full-scope sync of R100k (scope = closure) | ≤ 60 s; daemon peak ≤ 512 MiB | — | CI (fake-bazel) + Ref | ours |
+| P0 job (IDE build) waiting behind background work | ≤ 500 ms + one T1 shard; behind a T2 shard ≤ 5 s + interrupt (§5.3.2) | same | CI | ours |
+| Idle CPU (no clients, no jobs) | ≤ 0.1 % average; no busy wake-ups | same | Ref | ours |
+
+Bazel-side figures (not ours; reported in the status tooltip): after a full T1 at R1M-realistic the user's main server
+retains ≈ 1.74 GB of heap (`queryServer = main`), against 26–27 MB in `qob` with `--nokeep_state_after_build` while the
+main server stays untouched (WP27, perf-daemon R1M). Real repositories may be 2–5× heavier (U-33). Policy in
+§5.3.5–5.3.6; the main-lane trade-off is spelled out for the product owner in §17.4.
 
 WASM plugin in daemon mode (all IPC waits measured with the monotonic clock, §6.0):
 
@@ -974,6 +1002,9 @@ SIGINT to the client's process group, SIGKILL after 5 s (§4.7). The journal rec
 
 #### 5.3.6 Query lane `qob` (separate output base)
 Setting `queryServer = auto | main | separate` (default `auto`; workspace-level, §3.8).
+**§16.6-4 supersedes the `auto` rule below: `auto` means `main` in every repository; `separate` is opt-in.** The
+measured cost of that default (the main tax, ≈ 2.4 s per Bazel command at R1M-realistic) and the trade-off are in
+§17.4; the status tooltip states it (§7.4).
 - `auto` = `separate` **before the first full T1** when the T0 package count is > 10 000 (≈ 200 k targets) or the last T1
   count was > 200 000 (S-1); otherwise `main`.
 - Every `qob` command: startup options `--output_base=<state>/qob --max_idle_secs=600
@@ -1108,13 +1139,15 @@ repo's spec hash from `MODULE.bazel.lock` and invalidated per repo (§5.5.2). `n
 2. **Reconciliation** (F-M9, S-8) runs (a) at daemon start, (b) on the first `root.open` of a root that had no session
    (the user may have switched branches with the IDE closed), (c) on `files.changed{reconcile: true}`, sent by the plugin
    for its `vcs-changed` event (`wit/events.wit:23`), for any burst over 2 000 paths and for watcher overflow, and (d)
-   every 10 min while idle at background priority (stat sweep only). Steps: when the index has a recorded commit and
-   git is present: `git rev-parse HEAD`, then `git diff --name-only -z <commit> HEAD -- <pathspecs>` plus `git status
-   --porcelain=v1 -z --untracked-files=normal -- <pathspecs>` with pathspecs `':(glob)**/BUILD'
-   ':(glob)**/BUILD.bazel' ':(glob)**/*.bzl' MODULE.bazel '*.MODULE.bazel' 'WORKSPACE*' .bazelrc .bazelversion` so the
-   index refresh is limited to those paths (U-43; target ≤ 3 s on a 1 M-file checkout). Without git or on any non-zero
-   git exit: stat sweep of all known BUILD/`.bzl` files (mtime + size vs. the package table; 250 000 stats ≈ 3 s) and a
-   T0 re-walk in the background for new packages. git hardening: §8.3.
+   every 10 min while idle at background priority (stat sweep only). Steps (v3.2; U-43 was false, §17.5): when the
+   index has a recorded commit and git is present: `git rev-parse HEAD`; if HEAD moved, `git diff --name-only -z
+   <commit> HEAD -- <pathspecs>` with pathspecs `':(glob)**/BUILD' ':(glob)**/BUILD.bazel' ':(glob)**/*.bzl'
+   MODULE.bazel '*.MODULE.bazel' 'WORKSPACE*' .bazelrc .bazelversion` (a tree diff: 17 ms at R1M). For the working
+   tree: when the repository has `core.fsmonitor = true` (git's builtin monitor), `git status --porcelain=v1 -z
+   --untracked-files=normal` **without** pathspecs, filtered in the daemon (0.33–0.54 s on 3.8 M files; magic
+   pathspecs bypass the untracked cache and took 8–15 s); otherwise a stat sweep of the known BUILD/`.bzl` files (mtime +
+   size vs. the package table; 51 506 files in 0.2 s at R1M) plus a background T0 re-walk for new packages. Without git
+   or on any non-zero git exit: the same stat sweep and re-walk. Budget: §1.4 "Reconciliation". git hardening: §8.3.
 3. **Explicit**: `sync.start{Reindex}` (command `index-rebuild`).
 
 #### 5.5.2 Affected packages (port of Query Sync `AffectedPackagesCalculator`; new pure module `gd_sync::affected`)
@@ -1711,6 +1744,7 @@ not want a background process set `engine = inIde`.
 | Bazel program changed (E-11, F-m5) | One status warning per root: "The daemon runs Bazel from <path> (changed since first use)." [Restart daemon]; the tooltip always shows the daemon's Bazel path. |
 | Analysis cache discarded (S-4) | "Your sync flags (<flag>) differ from your build flags; each analysis discards Bazel's analysis cache." [Open settings] |
 | Status tooltip line | "Engine: daemon 3.0.0 (pid 4242) · 1,203,442 targets · index gen 57" or "Engine: in-IDE (small-repo mode) — <reason>" |
+| Status tooltip, index server line (v3.2, §17.4; always in daemon mode) | `queryServer` resolves to `main` and the last T1 has ≤ 200 000 targets: "Index: uses your Bazel server (queryServer = main)." — `main` and more than 200 000 targets: "Index: uses your Bazel server (queryServer = main). With <n> targets loaded, every Bazel command in this workspace can start a few seconds later (about 2.5 s at 1 million targets). Set queryServer = separate to avoid this; indexing then runs a second Bazel server." — `separate`: "Index: separate Bazel server (queryServer = separate)." The value is the one the daemon resolved (`daemon.toml [settings]` wins over the IDE, §3.8). |
 
 ---
 
@@ -1747,7 +1781,8 @@ daemon's behaviour aligned with what the user enabled in the IDE; its inputs (`t
   is offered and `daemon.toml [env]` documented (E-34). Startup options are composed by the daemon only
   (`--noblock_for_lock`, `--output_base=<state>/qob`, `--max_idle_secs`, `--host_jvm_args=-Xmx…` for `qob`).
 - **git**: only `rev-parse HEAD`, `rev-parse --git-common-dir`, `diff --name-only -z --no-ext-diff --no-textconv
-  <commit> HEAD -- <pathspecs>`, `status --porcelain=v1 -z --untracked-files=normal -- <pathspecs>` (§5.5.1), each with
+  <commit> HEAD -- <pathspecs>`, `status --porcelain=v1 -z --untracked-files=normal --` with optional pathspecs (v3.2:
+  run without pathspecs, and only when `core.fsmonitor = true`, §5.5.1), each with
   `-c core.hooksPath=/dev/null`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `cwd = workspace` (E-31). fsmonitor
   (S-8): `-c core.fsmonitor=false` only when the repository's `core.fsmonitor` is a hook path (it would run a command);
   when it is boolean `true` (git's builtin daemon) it is allowed, because disabling it makes `status` lstat 4–20 M index
@@ -2057,11 +2092,13 @@ they need (§12.2). Every package owns its files exclusively; shared files belon
   and after random overlay deltas and after compaction; `TargetIndex` goldens byte-identical; failpoint test crashes at
   every step of commit, overlay rewrite and compaction and reopens successfully; an edit applied during a full base
   build survives the commit; a resumed build after a crash equals an uninterrupted one; format test round-trips every
-  `EdgeKind` at the maximum id; `rdeps` of an ext label work. (Ref, R1M-realistic NDJSON) build ≤ 20 s with peak RSS
-  ≤ 512 MiB **with an old snapshot served**, open ≤ 1 s, steady RSS ≤ 256 MiB, search p50 ≤ 5 / p99 ≤ 10 ms over a
+  `EdgeKind` at the maximum id; `rdeps` of an ext label work. (Ref, R1M-realistic NDJSON; memory as defined in §1.4
+  rule 2, v3.2) build ≤ 20 s with peak memory ≤ 512 MiB (RSS ≤ 640 MiB) **with an old snapshot served**, open ≤ 1 s,
+  steady memory ≤ 256 MiB, search p50 ≤ 5 / p99 ≤ 10 ms over a
   1–12-byte query mix, owners/resolve ≤ 5 ms cold, tree page ≤ 5 ms, `Patch` of one 100 000-target package ≤ 200 ms
-  and ≤ 2 MB of overlay; (Ref, R5M) build ≤ 120 s, peak ≤ 1.5 GiB with an old snapshot served, search p99 ≤ 30 ms,
-  steady ≤ 768 MiB, compaction time reported (decides §5.6.4 partitioning).
+  and ≤ 2 MB of overlay; (Ref, R5M) build ≤ 120 s, peak ≤ 1.5 GiB (RSS ≤ 1.9 GiB) with an old snapshot served,
+  search p99 ≤ 30 ms on a quiet machine, steady ≤ 768 MiB, compaction time reported (decides §5.6.4 partitioning; a
+  clean run above 54 s, 90 % of the trigger, makes partitioning a planned item, §17.3).
 
 #### WP22 — Daemon core and launcher (`crates/gd-daemon/src/{main.rs,config.rs,sys/**,server/**,lifecycle/**,security/**,query/handlers.rs skeleton}`, `tools/gd-launcher/**`) — L
 - **Depends on**: WP19, WP20.
@@ -2107,11 +2144,13 @@ they need (§12.2). Every package owns its files exclusively; shared files belon
   against `fake-bazel`: a broken package is flagged `PKG_FAILED` without halving; an interrupted shard's records are
   not duplicated; restart mid-T1 resumes from `build-<g>`; an edit during a full T1 survives; a 3 MiB query line is
   parsed, a 65 MiB one marks `too_large`; worktree seeding copies and deltas (M5). (Ref, real Bazel 8.2.0 on
-  R1M-realistic) T0 ≤ 3 s; full T1 in `qob` ≤ 35 s warm, ≤ 70 s cold, results equal to one unsharded `//...` query
-  (labels, kinds, srcs, deps); main-server tax after full T1 ≤ 50 ms; one BUILD edit → `IndexChanged{[pkg]}` ≤ 1 s
-  after debounce with the main lock free (U-45); a `.bzl` loaded by 100 packages ≤ 3 s; a save of the 100 000-target
-  package ≤ 5 s, overlay growth ≤ 2 MB, no full compaction; a P1 delta completes while a terminal `bazel build` holds
-  the main lock (`qob`); reconciliation `git status` with pathspecs ≤ 3 s on a 1 M-file checkout (U-43).
+  R1M-realistic; v3.2 numbers, §1.4/§17) T0 ≤ 3 s; full T1 end-to-end in `qob` ≤ 55 s warm and ≤ 70 s cold, on `main`
+  ≤ 100 s, daemon share ≤ 10 s on every lane; results equal to one unsharded `//...` query (labels, kinds, srcs, deps);
+  main tax after a full T1 ≤ 50 ms with `qob`, and with `main` reported with guard ≤ 3.0 s; one BUILD edit →
+  `IndexChanged{[pkg]}` after debounce with the main lock free (U-45) ≤ 1 s in `qob`, ≤ 3.5 s on `main`; a `.bzl` loaded
+  by 100 packages ≤ 3 s (`qob`); a save of the 100 000-target package ≤ 5 s (`qob`), overlay growth ≤ 2 MB, no full
+  compaction; a P1 delta completes while a terminal `bazel build` holds the main lock (`qob`); reconciliation with the
+  §5.5.1 v3.2 strategy ≤ 1 s on the 3.8 M-file checkout (U-43 false; `git status` with pathspecs is not used).
 
 #### WP24a — Engine seams and shared pieces — split in three independent packages (E-4)
 - **WP24a-1 — `Limits`, guards, `TooLarge`** (`crates/gd-engine/src/limits.rs` + additive edits) — S. Depends on none;
@@ -2140,8 +2179,10 @@ they need (§12.2). Every package owns its files exclusively; shared files belon
   daemon mid-T2 → restart offers Resume and continues at the shard; fallback-written model file → switch → daemon
   rewrite succeeds, and the reverse; a configuration-affecting `sync_flags` entry downgrades `analysisOnOpen = auto`.
   (CI + Ref) R100k full-scope sync ≤ 60 s, daemon peak ≤ 512 MiB. (Ref) 20 000-target scope in R1M-realistic: closure
-  reported, ≤ 3 ms per closure target warm; T3 on an analysed file ≤ 1.5 s; an interrupted and requeued T2 shard costs
-  ≤ 20 % of a fresh one (U-42).
+  reported, ≤ 3 ms per closure target warm; T3 on an analysed file ≤ 1.5 s. (CI, v3.2) a preempted T2 shard is requeued
+  as **the same shard** (same pattern file, head of P2), also after a daemon restart, and the remaining scope is not
+  re-cut. (Ref, INFO until a workspace with ≥ 10 s shards exists) cost of a requeued shard vs a fresh one, reported
+  (U-42; §17.5).
 
 #### WP25 — Plugin daemon client (`plugin/src/daemon/**`, `plugin/src/world.rs`; manifest/settings/commands deltas; router edits via WP19) — L
 - **Depends on**: WP19, WP20 (testkit).
@@ -2202,8 +2243,8 @@ they need (§12.2). Every package owns its files exclusively; shared files belon
 #### WP29 — Binary decoders (`crates/gd-bazel-cli/src/query_proto.rs`, `crates/gd-bep/src/proto.rs`) — M (M6)
 - **Tasks**: minimal protobuf varint/length-delimited reader (~300 lines, no crate) for `Target`/`Rule`/`Attribute`
   subsets of `build.proto` and the BEP events we use.
-- **Acceptance**: (CI) record-identical to the JSON paths on recorded fixtures; (Ref) ≥ 300 MB/s per core; R1M T1 in
-  `qob` ≤ 18 s warm.
+- **Acceptance**: (CI) record-identical to the JSON paths on recorded fixtures; (Ref) ≥ 300 MB/s per core; decoding of
+  an R1M full T1 ≤ 2 s CPU (v3.2; the v3.1 "R1M T1 in `qob` ≤ 18 s warm" is withdrawn as Bazel-bound, §17.2).
 
 #### WP30 — Windows (`crates/gd-daemon/src/sys/windows.rs`, launcher, plugin grant) — L (M7)
 - §3.10. **Gate**: H23, or the per-user secret file. Acceptance: daemon survives `taskkill /T` of the launcher's tree;
@@ -2258,12 +2299,15 @@ cargo xtask gen-scale --out <dir> --targets 1000000 [--profile bare|realistic (d
 - **bep-json**: a BEP JSON stream of an aspect build over the workspace, including the single-line `pattern` event
   (55 MB at 1 M), `namedSetOfFiles`/`targetCompleted` per target (BEP tail and S8 benchmarks). **infos** (E-32): the
   aspect output files (one JSON per target) the info pool reads.
-- Deterministic (`gd_core::testutil` rng), streaming output (generator memory ≤ 64 MiB at 5 M), ≤ 60 s for R1M on the
-  reference machine. Cost of a realistic workspace on disk (E-17; estimate, WP27 records the measured
-  value): ≈ 4 M files / ≈ 6 GB at R1M and ≈ 20 M files / ≈ 30 GB at R5M plus inodes accordingly — hence Ref only; CI uses ≤ R100k or `bare`/NDJSON.
+- Deterministic (`gd_core::testutil` rng), streaming output (generator memory ≤ 64 MiB at 5 M). Wall time on the
+  reference machine (v3.2, §17.2; bound FS): `--emit query-ndjson` alone ≤ 60 s at R1M and ≤ 3 min at R5M; the R1M
+  realistic workspace (`--emit workspace,query-ndjson`) ≤ 4 min, because APFS creates ≈ 22 000 files/s at best and the
+  workspace has 3.83 M files. Measured cost on disk (WP27): 3.83 M files / 1.82–1.86 GB at R1M (464 MB of BUILD/`.bzl`
+  content + 1.32 GB NDJSON; the v3.1 estimate was ≈ 6 GB); R5M ≈ 20 M files, not generated for the gate. Hence Ref
+  only; CI uses ≤ R100k or `bare`/NDJSON.
 
 ### 12.4 Consolidated acceptance numbers
-§1.4 is normative (provisional until re-baselined); each number is owned as follows: store numbers WP21; daemon request
+§1.4 is normative (re-baselined in v3.2, §17; the `perf-daemon.sh` row table follows it); each number is owned as follows: store numbers WP21; daemon request
 overhead, start/ensure WP22; scheduling and preemption WP22b; T0, T1 full/incremental, main-server tax WP23;
 T2/T3/heap WP24b; plugin latency, IPC discipline and memory WP25/WP26; Ref enforcement and reports WP27.
 
@@ -2333,9 +2377,9 @@ needed (the daemon reads the output base and large BEPs natively); **H6/H17** ma
 |---|---|---|---|
 | U-30 | A detached daemon survives window close and idle reclaim in the real IDE. **Confirmed by code** (every host kill targets `-pgid` of the launcher: `ide-core/src/process.rs:162-174, 305-315`, `api.rs:694-706, 1074, 1270`); runtime confirmation pending | WP19 spike, §13.3 items 2–4 | start the daemon outside the IDE (`install.sh --service`) |
 | U-31 | `File::try_lock` (flock) works on the user's home filesystem (NFS homes) | WP22 test on NFS if available | correctness no longer depends on it: local run/state dirs on non-local homes and host-id checks (§3.4) |
-| U-32 | `--noblock_for_lock` and a second `--output_base` behave as described on 7.5/8.2/9.3. **8.2.0 confirmed** for `--noblock_for_lock` (exit 9, no restart) and for `qob` with `--notrack_incremental_state --nokeep_state_after_build` (scale review R-4…R-6) | WP22b/WP23 on 7.5 and 9.3 | `queryServer = main` only |
-| U-33 | Real repositories are 2–5× the synthetic costs | measure on a large OSS monorepo (scale-millions §9 item 1) **before the M4 gate** | budgets re-baselined by the architect (§1.4 is provisional) |
-| U-34 | Query output with `--order_output=no` is grouped per package | WP23 | external sort already copes; only the lazy coalescer's streaming commit would wait for shard end |
+| U-32 | `--noblock_for_lock` and a second `--output_base` behave as described on 7.5/8.2/9.3. **Confirmed** on 8.2.0 (scale review R-4…R-6) and on 7.5.0 and 9.3.3 (WP22b verification: exit 9 with the holder's pid, server pid unchanged, `qob` queries) | — | `queryServer = main` only |
+| U-33 | Real repositories are 2–5× the synthetic costs. **Open** (v3.2): not run yet. §1.4 was re-baselined on the synthetic realistic profile, which gates (§16.6-3) | measure on a large OSS monorepo (`bazelbuild/bazel` at an 8.x tag, §16.6-3) before the release, informative | only **Bazel** guard rows and the tooltip figure change; **ours** rows never (§17.5) |
+| U-34 | Query output with `--order_output=no` is grouped per package. **True** for 8.2.0 `streamed_proto` at R1M (WP23: no package in two groups); split detection stays | — | external sort already copes; only the lazy coalescer's streaming commit would wait for shard end |
 | U-35 | ~~A host `read` returns at most one socket-buffer worth of bytes~~ **Confirmed** (≤ 8 KiB per read with macOS defaults; one read with `SO_SNDBUF` = 1 MiB; feasibility probe) | — | — (daemon sets `SO_SNDBUF`; decoder handles any split) |
 | U-36 | `EditorFocused` arrives early enough for prefetch before the first gutter/provider call | WP19 spike / WP31 | the provider's single blocking RPC (§6.4) |
 | U-37 | ~~`process.run-command` of the launcher is allowed from the window-bound tick~~ **Confirmed**: `process.*` checks only the capability (no window, interactive or trust gate; `wit_host.rs:2316-2338`); v3.1 uses `process.start` anyway | — | — |
@@ -2343,10 +2387,10 @@ needed (the daemon reads the output base and large BEPs natively); **H6/H17** ma
 | U-39 | Generated BUILD/.bzl edits by gazelle during sync are coalesced correctly by the 2 s debounce | WP23 | ignore BUILD changes during an S3–S9 window (v2.1 rule) |
 | U-40 | ~~The host re-requests gutter actions after an async fill~~ **False** (`lineMarkerGutter.ts:180-235`, `navigation.rs:196-208`): handled by a synchronous `file.owners` (§6.4); upstream H26 | — | — |
 | U-41 | The first `qob` start on a real bzlmod monorepo finishes in ≤ 5 min, and re-running repository rules there is acceptable | WP23 on a real repo | `queryServer = main` with the tax documented, or a shared `--repository_cache`/vendor dir recommendation |
-| U-42 | A SIGINT-interrupted aspect build keeps completed Skyframe analysis, so a requeued T2 shard is cheap | WP24b: interrupt at 50 %, rerun, compare "targets configured" | raise the P0 wait before interrupting T2 to 15 s and shrink shards |
-| U-43 | `git status -- <pathspec>` limits the index refresh to matching entries (≤ 3 s on a 1 M-file checkout) | WP23 | stat sweep only, plus `git diff` for HEAD moves |
-| U-44 | Main-server per-command overhead with a fully loaded **real** repo (globs) — decides the `qob` threshold | WP19 spike method, WP23 on a real repo | lower the `auto` threshold |
-| U-45 | Single-package query latency after one BUILD edit at R1M (Bazel re-checks the tree; 1.6 s measured only for `//...` at 100 k) | WP19 spike; evaluate `--watchfs` on daemon commands | restate the incremental budget as ≤ 2 s |
+| U-42 | A SIGINT-interrupted aspect build keeps completed Skyframe analysis, so a requeued T2 shard is cheap. **Unverified** (v3.2, §17.5): R100k shards run 3.4–3.7 s, under the 5 s preemption, so preemption never fired; a forced interrupt + resume was confounded by re-cutting the scope (a deviation, fixed by the v3.2 WP24b criterion). Impact bounded: adaptive sizing aims at 5 s shards, so a preemption costs at most about one shard | WP24b on a workspace with ≥ 10 s shards (INFO) | raise the P0 wait before interrupting T2 to 15 s and shrink shards, if a requeued shard costs more than a fresh one |
+| U-43 | `git status -- <pathspec>` limits the index refresh to matching entries (≤ 3 s on a 1 M-file checkout). **False** (WP23, confirmed by its verifier): 10.4–15 s on 3.83 M files, 8.3 s with the builtin fsmonitor (magic pathspecs bypass the untracked cache) | — | **applied** (v3.2, §5.5.1): `git diff` for HEAD moves; `git status` without pathspecs only with `core.fsmonitor = true`; otherwise stat sweep + background T0 re-walk; 0.16–0.54 s measured |
+| U-44 | Main-server per-command overhead with a fully loaded **real** repo (globs) — decides the `qob` threshold. **Measured on the synthetic realistic profile** (v3.2): +2.25–2.58 s at R1M, +119 ms at R100k, +0.66–1.0 s on bare 1 M (+0.09–0.13 s with `--watchfs`); real repo open with U-33 | WP19 spike method, WP23/WP31 on a real repo | §17.4: product-owner choice of the default lane |
+| U-45 | Single-package query latency after one BUILD edit at R1M (Bazel re-checks the tree; 1.6 s measured only for `//...` at 100 k). **Measured** (v3.2): edit → `IndexChanged` 0.19–0.31 s in `qob`, 2.51–2.60 s on `main` (R1M-realistic); bare 1 M on main 0.86–0.90 s, 0.16–0.18 s with `--watchfs` | `--watchfs` on R1M-realistic (WP27, INFO) | applied: ≤ 1 s kept for `qob`, `main` gated as a guard (≤ 3.5 s) |
 | U-46 | Homebrew links a formula's `bin/gleisdreieckd` next to another formula's launcher link and keeps the launcher's bytes untouched across upgrades (no relocation/re-signing) | WP28 | add lookup rule `D/../opt/gleisdreieck-daemon/libexec/gleisdreieck/gleisdreieckd` (Homebrew's stable `opt/` link) and install the engine in `libexec` |
 
 
@@ -2524,3 +2568,136 @@ trigger, **R** = rejected (reason given). The v3.0 text is kept outside the repo
 9. Windows: wait for H23.
 10. Defaults with visible cost: accepted as proposed (`disk_budget_gb = 10`, worktree seeding, `largeRepoTargets =
     100 000` on the analysis closure).
+
+---
+
+## 17. v3.2 re-baseline (2026-12-07)
+
+The architect re-baselined §1.4 after implementation, as §1.4 and §12.2 required. The evidence is the Ref runs on the
+reference machine (Apple M1 Max, 10 cores, 64 GiB, APFS SSD, macOS; Bazel 8.2.0 via bazelisk), recorded in
+[`reports/v3-implementation-verification.md`](reports/v3-implementation-verification.md) (WP21, WP23, WP24b, WP27,
+WP29, WP31 sections), [`reports/wp23-indexer.md`](reports/wp23-indexer.md),
+[`reports/wp27-scale-benchmarks.md`](reports/wp27-scale-benchmarks.md),
+[`reports/wp29-binary-decoders.md`](reports/wp29-binary-decoders.md), [`reports/wp24b-sync.md`](reports/wp24b-sync.md),
+[`reports/wp21-store.md`](reports/wp21-store.md), [`reports/wp31-integration.md`](reports/wp31-integration.md),
+[`reports/perf-daemon-R1M.md`](reports/perf-daemon-R1M.md), [`reports/perf-daemon-R5M.md`](reports/perf-daemon-R5M.md)
+and [`reports/v3-spike.md`](reports/v3-spike.md). Concurrent work kept the load average at 5–52 during every run, so
+every figure below is an upper bound. No real monorepo was measured (U-33 open), so the synthetic realistic profile
+gates, as §16.6-3 says.
+
+### 17.1 Principle
+1. **Split Bazel-bound time from our time.** Where Bazel or the filesystem dominates a row, the row becomes a
+   **guard**: the measured worst case plus a margin (≈ 10–20 %). It catches regressions in how we drive Bazel (more or
+   larger commands, lost overlap of parsing and querying, wrong flags), not Bazel's own speed. The daemon's part becomes
+   a separate row with bound **ours**.
+2. **Our budgets stay strict.** No **ours** row was loosened. Where our code misses, the miss stays an open defect
+   (§17.3).
+3. **Measure the right thing.** Memory on macOS is the physical footprint (§1.4 rule 2), and Ref runs start on a quiet
+   machine (§1.4 rule 1). The budgets themselves stay the same.
+
+### 17.2 Changed budgets (old → new)
+
+| § / row | v3.1 | v3.2 | Bound | Evidence (R1M-realistic unless noted) | Reason |
+|---|---|---|---|---|---|
+| §1.4 T1 full, `qob`, warm | ≤ 35 s | end-to-end ≤ 55 s (guard) + daemon share ≤ 10 s | Bazel + ours | 46.2–49.1 s end-to-end (WP23, verifier). Breakdown: package list 13.5 s + 17 shards 26.5 s of Bazel + store commit 7.7 s. Bazel shards alone 30.9 s (perf-daemon) | With `--nokeep_state_after_build` (S-1) the package list loads all 50 000 packages and every shard loads its packages again. Bazel alone is ≈ 40 s; the daemon's part is ≈ 8 s |
+| §1.4 T1 full, `streamed_proto` (WP29) | ≤ 18 s | withdrawn; decoding ≤ 2 s CPU (ours) | ours | bare 1 M: 21.1–26.7 s of Bazel; realistic: 87.9 s under load 20–52; decoding 0.5–2.0 s (JSON 4.9–7.9 s) | The binary format removes our decoding cost, but Bazel's package loading is the floor |
+| §1.4 T1 full R5M, warm / cold | ≤ 175 s (≤ 90 s) / ≤ 6 min | ≤ 275 s / ≤ 6 min, INFO; daemon share ≤ 50 s (ours) | Bazel + ours | never measured (no 5 M-target Bazel load) | 5 × the R1M guard. R5M is store and T1 stretch acceptance; the store side is gated by WP21's R5M rows |
+| §1.4 T1 full on `main` (new row) | — | ≤ 100 s (guard) | Bazel | 77.7 s, 79.2 s (WP23), 98.8 s (WP31, load 13–15); Bazel shards alone 55.5 s cold / 61.4 s warm | `main` is the default lane (§16.6-4) and had no row |
+| §1.4 main tax | ≤ 50 ms (one row) | `qob` ≤ 50 ms (ours); `main`: reported, guard ≤ 3.0 s | ours / Bazel | `main`: +2 248, +2 408, +2 411, +2 461, +2 582 ms (probe 67–126 ms → 2.48–2.54 s); `qob`: −56 to +16 ms; R100k `main` +119 ms | The tax on `main` is Bazel re-checking 50 000 loaded packages and 3.8 M glob inputs before each command. We cannot reduce it on `main`; we only decide whether to load the user's server (§17.4) |
+| §1.4 one BUILD edit → `IndexChanged` | ≤ 1 s (main lock free) | `qob` ≤ 1 s; `main` ≤ 3.5 s (guard) | ours / Bazel | `qob` 0.19–0.31 s; `main` 2.51–2.60 s | Every command on `main` pays the tax once |
+| §1.4 `.bzl` by 100 packages; save of the 100 000-target package | ≤ 3 s; ≤ 5 s | unchanged for `qob`; `main` INFO | ours | `qob` 0.30 s; 1.84–1.86 s | On `main` each adds one tax; not measured there |
+| §1.4 memory peak R1M / R5M | ≤ 512 MiB / ≤ 1.5 GiB "RSS" | same numbers, as **footprint**; RSS ≤ 1.25 × (640 MiB / 1.9 GiB) | ours | store build 410 MiB footprint / 612 MiB RSS (WP21); warm T1 with the old generation served 442–457 / 498–513 (WP23); cold T1 with T0 hint base 462 / 611; R5M 1 062 / 1 266 | macOS RSS counts freed allocator pages it reclaims lazily (up to 200 MiB here). Footprint is what the system charges the process. The budget is not raised |
+| §1.4 memory steady | "index open, idle, cache warm" | same, and explicitly also after T2/T3 jobs have finished | ours | 162–186 MiB RSS / 104–130 MiB footprint (WP23); 350 MiB RSS after T2 + model (WP31, footprint not taken) | Clarification; WP31's figure is an open item (§17.3) |
+| §1.4 editor-class request under T1 + T2 | p99 ≤ 3 / 5 ms | same; measured daemon-side (dispatch → reply written) | ours | 13.3 ms p99 client round trip at R1M, 4 `deadline` errors (WP31) | Round trips include the probe client's own scheduling under load. Stays an open item (§17.3) |
+| §1.4 reconciliation (new row, from U-43) | `git status` with pathspecs ≤ 3 s (§5.5.1, WP23) | ≤ 1 s R1M / ≤ 5 s R5M, v3.2 strategy | ours | pathspecs: 10.4–15 s (8.3 s with fsmonitor). New: 0.16 s (no git), 0.21–0.22 s (`git diff` + stat sweep of 51 506 files), 0.54 s (fsmonitor `git status`) | U-43 false (§17.5) |
+| §12.3 generator | ≤ 60 s for R1M | NDJSON alone ≤ 60 s R1M, ≤ 3 min R5M; R1M realistic workspace ≤ 4 min; memory ≤ 64 MiB at 5 M unchanged | FS | NDJSON R1M 12.1–15.3 s; R5M 64–101 s; realistic R1M 136.6–180 s (3.83 M files; APFS ≈ 22 000 files/s at best with 4 writer threads); memory 22–36 MiB | File creation on APFS, not our code. Disk estimate corrected: 1.82–1.86 GB, not ≈ 6 GB |
+| §12.1 WP24b U-42 criterion | requeued shard ≤ 20 % of a fresh one (Ref) | (CI) requeued as the same shard, scope not re-cut; (Ref, INFO) cost reported | ours | not shown: 3.4–3.7 s shards never preempted; a forced resume re-cut the scope into 5 shards (10.4 s vs 3.4 s) | §17.5 |
+
+Unchanged and passing (for the record): T0 2.34–2.41 s; cold `qob` T1 52.4–56.5 s; index on disk 314–375 MB; open
+57 ms (R5M 257 ms); search R1M p50/p99 1.1/4.4 ms; lookups ≤ 0.07 ms; T3 0.66–0.71 s; T2 20 000 scope 0.23–1.01 ms
+per closure target; T2 R100k 6.6–42.4 s, footprint 416–445 MiB; idle CPU ≤ 0.011 %; `ensure` and cold start.
+
+### 17.3 Kept strict: misses that remain open defects
+| Row | Measured | Owner | Next step |
+|---|---|---|---|
+| R5M `target.search` p99 ≤ 30 ms | 24.6 ms clean, 61 ms with the verifier's own builds running | WP21 | Re-run on a quiet machine for the release gate. 18 % headroom, so no budget change |
+| R5M compaction vs the 60 s partitioning trigger (§5.6.4) | 51.8 s clean, 58.8 s loaded | WP21 | Trigger unchanged. A clean Ref run above 54 s (90 %) makes package-range partitioning a planned item for the next release. Compaction is background work, not a user-facing budget |
+| Editor-class request during T1 + T2, p99 ≤ 3 ms (R1M) | 13.3 ms p99 / 45.8 ms max round trip; 54 of 1 820 calls over 8 ms; 4 `deadline` | WP22/WP23 | Add a daemon-side latency histogram (dispatch → written) to `status`/bench. Then fix contention on the read path if the daemon side misses |
+| Memory peak during T1/T2 and steady after T2 (R1M) | 523 / 543 / 350 MiB **RSS** (WP31; no footprint taken) | WP27 (meter), WP24b, WP21 | Re-measure as footprint. If it still misses: the T2 model step holds ≈ 3 KiB per scope target (WP24b), and aspect compaction holds all live records (WP21) |
+| On-disk peak during the first full T1 ≤ 1.2 GB | ≥ 1 583 MB (WP31, lower bound) | WP21/WP23 | Find what coexists at the peak (runs, new base, hint base) and release runs per merge pass |
+| Plugin: zero late editor results; first call after adoption | 2 of 788 calls ≥ 50 ms during T2; 80–122 ms first call | WP25/WP26 | Not re-baselined (plugin budgets, §1.4 second table) |
+
+### 17.4 The main-lane tax: the trade-off for the product owner
+**What it is.** With `queryServer = main` (the default, §16.6-4), the daemon's full T1 runs on the user's own Bazel
+server. Afterwards that server keeps every package of the repository loaded. Before each command, Bazel checks every
+loaded package and every file its globs matched. So **every** Bazel command in that workspace starts later: terminal
+builds, IDE builds and tests, run configurations, and the daemon's own index updates. The tax lasts until the Bazel
+server restarts (`bazel shutdown`, the server's idle timeout, a changed startup option). It comes back with the next
+full T1 on `main`: a new index format, a `MODULE.bazel`/`.bazelrc` change, a `.bzl` change that affects many packages,
+or *Rebuild Index*.
+
+**Measured** (synthetic realistic, Bazel 8.2.0; one-package query as the probe):
+
+| | `main` (default) | `separate` (`qob`, opt-in) |
+|---|---|---|
+| Extra time per Bazel command after a full index, R1M | **+2.25 to +2.58 s** (≈ 0.1 s → ≈ 2.5 s) | none measurable (−56 to +16 ms) |
+| Same, R100k | +0.12 s | none |
+| Bazel heap retained in the user's server after indexing | ≈ 1.74 GB | untouched (`qob` keeps 26–27 MB) |
+| Full index (T1) | 78–99 s | 46–49 s warm, 52–56 s cold |
+| One BUILD edit → index updated | 2.5–2.6 s | 0.2–0.3 s |
+| Extra processes | none | a second Bazel JVM while indexing; heap capped at `min(25 % RAM, 8 GiB)`; it exits 10 min after the last index query |
+| External repositories | fetched once | repository rules run a second time for `qob` (downloads shared through the repository cache). Time of the first `qob` start on a real bzlmod repository not measured (U-41) |
+| Disk | — | a second output base in the state directory, counted against `disk_budget_gb` |
+
+The tax grows with the number of source files under globs, not just with targets: 0.66–1.0 s on the bare 1 M
+workspace (no globs), 2.4 s on the realistic one (3.8 M files). Real repositories may be heavier (U-33/U-44 open).
+
+**Mitigation without `qob`.** Bazel's own `--watchfs` (file-system events instead of scanning). In the WP19 spike on
+the bare 1 M workspace it cut the tax from 0.66–1.0 s to 0.09–0.13 s, and a BUILD-edit query from 0.86–0.90 s to
+0.16–0.18 s. It is not measured on the realistic profile yet (follow-up 2). It belongs in `common --watchfs` in the
+workspace or user `.bazelrc`, so that the user's commands and the daemon's commands agree. Commands that alternate
+with and without it make Bazel re-scan. The daemon never adds `--watchfs` on its own: it changes change detection for
+all of the user's commands.
+
+**Options** (the decision is the product owner's; §16.6-4 stands until it changes):
+- **(a) Keep `main` as the default** (current). The cost is visible in the status tooltip (§7.4) and in
+  `docs/daemon-install.md`. Users of large repositories pay ≈ 2.5 s per Bazel command at 1 M targets until they opt
+  in to `separate`.
+- **(b) Restore the v3.1 `auto` rule: `separate` when T0 has more than 10 000 packages or the last T1 had more than
+  200 000 targets, `main` below.** At R100k the tax is 0.12 s, so small and medium repositories keep the cheaper
+  setup.
+- **(c) Keep `main` as the default, plus a one-time notification** per workspace once the last T1 has more than
+  200 000 targets: "Indexing loaded this repository into your Bazel server; each Bazel command now starts about <t> s
+  later. Use a separate query server?" [Use separate server] [Keep].
+
+**Architect's recommendation: (b).** At 1 M targets, (a) puts a multi-second delay on every build and test the user
+starts, including outside the IDE, where nothing explains it. The cost of `qob` is bounded and temporary: a second JVM
+that exits when idle, one more fetch of external repositories, and disk counted against the budget. Below the
+threshold (b) behaves like (a). If the product owner keeps (a), then (c) at least explains the delay where it happens.
+
+### 17.5 Unverified assumptions: status after v3.2
+| Id | Status | Consequence |
+|---|---|---|
+| U-32 | Confirmed on 7.5.0, 8.2.0 and 9.3.3 | — |
+| U-33 | Open. Not run; `bazelbuild/bazel` at an 8.x tag is the candidate (§16.6-3) | Run once before the release (informative). It can move only **Bazel** guards and the tooltip figure; a 2–5× heavier real repo makes the main tax larger and strengthens §17.4 (b) |
+| U-34 | True for 8.2.0 `streamed_proto` at R1M | Split detection stays as a safety net |
+| U-41 | Open (first `qob` start on a real bzlmod repo) | Measured with U-33. It matters only for `separate` |
+| U-42 | Unverified. R100k T2 shards ran 3.4–3.7 s, so the 5 s preemption never fired. A forced SIGINT at 60 % and resume took 10.4 s against 3.4 s fresh, because the resumed sync re-cut the rest of the scope into 5 shards of ≈ 2 s fixed cost each. That re-cut deviates from §5.3.2 ("requeue the same shard") | The 5 s rule stays. WP24b's criterion now requires the same-shard requeue (CI) and reports the cost (INFO). Adaptive sizing aims at 5 s shards, so a preemption costs at most about one shard. The §15 fallback (15 s, smaller shards) applies only if a requeued shard proves more expensive than a fresh one |
+| U-43 | **False**, confirmed twice: `git status` with the §5.5.1 pathspecs took 10.4–15 s on 3.83 M files (8.3 s with builtin fsmonitor; plain `git status` 32 s) | Replaced in §5.5.1/§8.3: `git diff` for HEAD moves (17 ms); `git status` without pathspecs only with `core.fsmonitor = true` (0.33–0.54 s); otherwise a stat sweep (0.21 s) plus a background T0 re-walk. New §1.4 row ≤ 1 s |
+| U-44 | Measured on the synthetic realistic profile (§17.4); real repository open with U-33 | §17.4 |
+| U-45 | Measured: `qob` 0.19–0.31 s; `main` 2.51–2.60 s at R1M-realistic; bare 1 M on `main` 0.86–0.90 s, with `--watchfs` 0.16–0.18 s | ≤ 1 s kept for `qob`; `main` is a guard |
+
+### 17.6 Follow-ups (owners; none of them changes a budget above)
+1. **WP25**: the status tooltip "Index:" line of §7.4, from the daemon's resolved `queryServer` and the last T1 count.
+   If `status`/`RootState` does not carry the resolved lane yet, WP20/WP22 add it as an additive field (§4.11) and
+   log it in `docs/IFACE-CHANGES.md`.
+2. **WP27**: `perf-daemon.sh`/`bench.rs` row table to v3.2 (bound column, `main` and `qob` rows, guards, daemon
+   share, decoding, reconciliation, generator rows). Memory sampled as footprint and RSS. A quiet-machine check at
+   start (load average ≤ 2, else mark the run INFO). `bench tax --watchfs` at R1M-realistic (INFO, for §17.4).
+3. **WP23** (optional, measured gain −13.5 s warm at R1M): reuse the last authoritative package list for a full T1
+   when T0's package set and the `.bazelrc`/`.bazelignore`/`REPO.bazel` inputs are unchanged. The warm guard then
+   tightens to ≈ 45 s in the next re-baseline.
+4. **WP24b**: requeue a preempted or resumed T2 shard as the same shard (§17.5 U-42).
+5. **WP31**: re-measure the R1M rows of §17.3 with the new meters on a quiet machine; run U-33/U-41/U-44 on the real
+   repository and append the results to `docs/reports/`.
+6. **Product owner**: decide §17.4 (a), (b) or (c). The result is recorded as §16.6-4 in a later revision.

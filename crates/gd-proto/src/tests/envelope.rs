@@ -221,3 +221,14 @@ fn methods_are_consistent_with_their_classes() {
     encode_request_named("ping", 3, &m::NoParams {}, 0, 0, &mut b).unwrap();
     assert_eq!(a, b);
 }
+
+#[test]
+fn build_id_rule_proto_0x() {
+    use crate::{BUILD_ID, ProtoVersion, build_id_compatible};
+    let p0 = ProtoVersion { major: 0, minor: 1 };
+    assert!(!BUILD_ID.is_empty());
+    assert!(build_id_compatible(p0, BUILD_ID, BUILD_ID));
+    assert!(build_id_compatible(p0, "", BUILD_ID));
+    assert!(!build_id_compatible(p0, "gleisdreieck-plugin-0.1.0", "0.1.0"));
+    assert!(build_id_compatible(ProtoVersion { major: 1, minor: 0 }, "a", "b"));
+}

@@ -6,7 +6,7 @@
 
 use crate::base::Base;
 use crate::snapshot::{Snapshot, offset_of};
-use crate::{CancelToken, StoreError, TargetId};
+use crate::{CancelToken, ScopeBits, StoreError, TargetId};
 use gd_index::query::{ci_find, match_range, normalize_query, rank_class};
 
 use gd_index::{KindFilter, Page, PageReq, SearchFilter, SearchHit, TargetFlags};
@@ -136,6 +136,8 @@ struct Scan<'a> {
     hidden: bool,
     /// `@@repo` (empty for the main repository).
     repo_at: String,
+    /// `in_scope_only`: the root's scope bits.
+    scope: Option<&'a ScopeBits>,
 }
 
 /// ASCII case-insensitive `hay.starts_with(needle)` (`needle` lowercase).
@@ -185,10 +187,11 @@ impl Scan<'_> {
             (k, _) => k.keeps("", TargetFlags(row.flags)),
         };
         ok && (!self.hidden || self.snap.base_visible(self.b, self.bi, t))
+            && self.scope.is_none_or(|s| s.contains(self.id(t)))
     }
 
     fn all_kept(&self) -> bool {
-        !self.hidden && *self.kind == KindFilter::Any
+        !self.hidden && *self.kind == KindFilter::Any && self.scope.is_none()
     }
 
     fn id(&self, t: u32) -> TargetId {
@@ -627,7 +630,26 @@ fn chunks(b: &Base, parts: usize) -> Vec<(u32, u32)> {
     out
 }
 
-fn threads() -> usize {
+/// Carries the caller's scheduling class to the search workers (§17.3 S-18). A worker thread does not inherit the
+/// QoS class of the thread that spawns it (macOS gives it `QOS_CLASS_DEFAULT`), so the scan of an interactive request
+/// competed with Bazel's default-QoS threads and its p99 grew while Bazel ran (release gate round 2: 14.2 ms at R1M).
+/// The store has no `unsafe`; the daemon installs this hook with [`set_worker_hook`].
+#[derive(Debug, Clone, Copy)]
+pub struct WorkerHook {
+    /// Runs on the calling thread before the workers start; returns the state to hand to them (e.g. its QoS class).
+    pub capture: fn() -> u64,
+    /// Runs first on every worker thread with the captured state.
+    pub apply: fn(u64),
+}
+
+static WORKER_HOOK: std::sync::OnceLock<WorkerHook> = std::sync::OnceLock::new();
+
+/// Installs the process-wide [`WorkerHook`] (once; later calls return `false` and change nothing).
+pub fn set_worker_hook(h: WorkerHook) -> bool {
+    WORKER_HOOK.set(h).is_ok()
+}
+
+pub(crate) fn threads() -> usize {
     #[cfg(test)]
     if let Some(n) = std::env::var("GD_STORE_SEARCH_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
         return n.max(1);
@@ -637,8 +659,8 @@ fn threads() -> usize {
 
 impl Snapshot {
     /// Ranked search (shared `gd_index::query::rank`; pages equal `TargetIndex::search` order). `cursor` = decimal
-    /// offset of the previous page's `next`; `limit = 0` → 50. `in_scope_only` is applied by the caller (the store
-    /// knows no project view).
+    /// offset of the previous page's `next`; `limit = 0` → 50. The store knows no project view: `in_scope_only` needs
+    /// the root's scope bits, see [`Snapshot::search_scoped`] (here it is ignored).
     pub fn search(
         &self,
         q: &str,
@@ -647,7 +669,23 @@ impl Snapshot {
         cursor: Option<&str>,
         t: &CancelToken,
     ) -> Result<Page<SearchHit>, StoreError> {
+        self.search_scoped(q, f, None, limit, cursor, t)
+    }
+
+    /// [`Snapshot::search`] honouring `f.in_scope_only` with the root's scope bits ([`Snapshot::scope_bits`]):
+    /// out-of-scope targets are filtered inside the scan, so pages are full and `total` counts in-scope hits only.
+    /// `scope` is ignored when `in_scope_only` is false; `in_scope_only` without `scope` filters nothing.
+    pub fn search_scoped(
+        &self,
+        q: &str,
+        f: &SearchFilter,
+        scope: Option<&ScopeBits>,
+        limit: usize,
+        cursor: Option<&str>,
+        t: &CancelToken,
+    ) -> Result<Page<SearchHit>, StoreError> {
         t.check()?;
+        let scope = if f.in_scope_only { scope } else { None };
         let qn = normalize_query(q);
         let limit = if limit == 0 { DEFAULT_LIMIT } else { limit };
         let offset = offset_of(&PageReq { cursor: cursor.map(str::to_string), limit: 0 });
@@ -702,6 +740,7 @@ impl Snapshot {
                     kind_id,
                     hidden: self.ov.base_override.keys().any(|(x, _)| *x == bi),
                     repo_at: if b.repo().is_empty() { String::new() } else { format!("@@{}", b.repo()) },
+                    scope,
                 };
                 if qn.is_empty() {
                     let mut top = TopK::new(k);
@@ -763,15 +802,26 @@ impl Snapshot {
                 let results: Vec<Result<(Vec<Cand>, u64), StoreError>> = if workers <= 1 {
                     vec![work(&scan)]
                 } else {
+                    // `workers − 1` helpers plus the calling thread: the caller keeps its own priority and pulls work
+                    // items until none are left, so a helper the scheduler holds back delays at most its current item.
+                    let hook = WORKER_HOOK.get().map(|h| (h.apply, (h.capture)()));
                     std::thread::scope(|s| {
-                        let hs: Vec<_> = (0..workers)
+                        let hs: Vec<_> = (1..workers)
                             .map(|_| {
                                 let (scan, work) = (&scan, &work);
-                                s.spawn(move || work(scan))
+                                s.spawn(move || {
+                                    if let Some((apply, state)) = hook {
+                                        apply(state);
+                                    }
+                                    work(scan)
+                                })
                             })
                             .collect();
-                        hs.into_iter()
-                            .map(|h| h.join().unwrap_or_else(|_| Err(StoreError::Io("search thread panicked".into()))))
+                        let mine = work(&scan);
+                        std::iter::once(mine)
+                            .chain(hs.into_iter().map(|h| {
+                                h.join().unwrap_or_else(|_| Err(StoreError::Io("search thread panicked".into())))
+                            }))
                             .collect()
                     })
                 };
@@ -788,6 +838,9 @@ impl Snapshot {
                 }
                 for (i, ot) in p.targets().iter().enumerate() {
                     let id = TargetId(p.id_of(i));
+                    if scope.is_some_and(|s| !s.contains(id)) {
+                        continue;
+                    }
                     let Some((kind, flags)) = self.kind_flags(id) else { continue };
                     if !f.kind.keeps(&kind, flags) {
                         continue;

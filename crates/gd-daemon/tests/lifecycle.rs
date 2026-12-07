@@ -304,7 +304,14 @@ fn engine_replaced_on_disk_reexecs_with_the_same_pid() {
     // "brew upgrade": a new file (new inode) at the same path.
     install(Path::new(ENGINE), &bin.join("gleisdreieckd"));
     // The session hears Restarting, then the connection closes.
-    let ev = c.next_event(Duration::from_secs(5)).expect("Restarting event");
+    // (Index status events of the wired indexer may come first.)
+    let end = Instant::now() + Duration::from_secs(5);
+    let ev = loop {
+        let ev = c.next_event(end.saturating_duration_since(Instant::now())).expect("Restarting event");
+        if !matches!(ev.ev, gd_proto::Event::Status { .. } | gd_proto::Event::IndexChanged { .. }) {
+            break ev;
+        }
+    };
     assert_eq!(ev.ev, gd_proto::Event::Restarting { reason: "upgrade".into() });
     assert!(c.wait_closed(Duration::from_secs(5)));
     assert!(

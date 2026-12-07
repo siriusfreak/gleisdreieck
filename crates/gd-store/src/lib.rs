@@ -30,6 +30,7 @@ mod tests;
 
 pub use graph::ScopeBits;
 pub use record::build_file_of_location;
+pub use search::{WorkerHook, set_worker_hook};
 pub use snapshot::Snapshot;
 pub use tree::normalize_path;
 
@@ -315,6 +316,13 @@ impl Store {
     /// Approximate overlay memory (compaction hard cap, S-6).
     pub fn overlay_bytes(&self) -> u64 {
         self.inner.overlay_bytes()
+    }
+
+    /// Whether the writer refuses mutations: a MANIFEST commit failed after its rename (or the overlay log could not
+    /// be cut back after a failed append), so the disk is ahead of this writer. Every mutating call then returns
+    /// `StoreError::Io`; reads keep the last published snapshot. Recovery: drop the store and [`Store::open`] again.
+    pub fn is_poisoned(&self) -> bool {
+        self.inner.is_poisoned()
     }
 }
 

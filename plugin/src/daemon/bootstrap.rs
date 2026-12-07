@@ -255,13 +255,97 @@ fn resume_key(w12: &str) -> String {
     format!("v3/daemon/{w12}/resume")
 }
 
+// ------------------------------------------------------------------------------------- deferred storage writes
+//
+// A host `storage.set` costs 5–60 ms (it is written through to disk) and runs on the plugin's one thread: every editor
+// call queued meanwhile waits (gate G2-1/G2-2: the connect tick wrote the roots list and the resume token, 50–85 ms in
+// one tick; during T2 every tick with new events wrote the resume token). Writes of this module are therefore queued
+// (latest value per key wins) and flushed by ticks, at most one key per tick and one write per
+// [`STORE_FLUSH_GAP_MS`] (a lagging resume point only replays a few seconds of events after a reclaim; the instance is
+// reclaimed after 5 idle minutes, long after the queue drained). Reads see queued values first. A value still queued when the instance goes away is lost; the
+// next instance then connects without resuming (a fresh session) or re-arms one root less — never wrong, and the
+// ticks that follow a connection flush it within seconds.
+
+/// Least time between two deferred storage writes (ms).
+pub const STORE_FLUSH_GAP_MS: u64 = 10_000;
+
+#[derive(Default)]
+struct Stores {
+    pending: std::collections::BTreeMap<String, String>,
+    /// The value each key was last written with (or read as), to skip writes that change nothing.
+    known: std::collections::BTreeMap<String, String>,
+    last_flush_ms: u64,
+}
+
+thread_local! {
+    static STORES: std::cell::RefCell<Stores> = std::cell::RefCell::new(Stores::default());
+}
+
+fn stored(key: &str) -> Option<String> {
+    if let Some(v) = STORES.with(|s| s.borrow().pending.get(key).cloned()) {
+        return Some(v);
+    }
+    host::storage::get(key).ok().flatten()
+}
+
+/// Queues `key = value` for a later tick (nothing when that is the value already stored or queued).
+fn store_later(key: &str, value: String) {
+    STORES.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.known.get(key) == Some(&value) {
+            s.pending.remove(key);
+        } else {
+            s.pending.insert(key.to_string(), value);
+        }
+    });
+}
+
+fn store_now(key: &str, value: &str) {
+    STORES.with(|s| {
+        let mut s = s.borrow_mut();
+        s.pending.remove(key);
+        s.known.insert(key.to_string(), value.to_string());
+    });
+    let _ = host::storage::set(key, value);
+}
+
+/// Whether deferred writes wait for a tick.
+pub fn stores_pending() -> bool {
+    STORES.with(|s| !s.borrow().pending.is_empty())
+}
+
+/// Writes one queued value when [`STORE_FLUSH_GAP_MS`] passed since the last write (`all`: every queued value, now —
+/// for calls that end a session, never for ticks).
+pub fn flush_stores(all: bool) {
+    let now = sys::now_ms();
+    loop {
+        let next = STORES.with(|s| {
+            let mut s = s.borrow_mut();
+            if !all && now.saturating_sub(s.last_flush_ms) < STORE_FLUSH_GAP_MS && s.last_flush_ms != 0 {
+                return None;
+            }
+            let key = s.pending.keys().next().cloned()?;
+            let value = s.pending.remove(&key)?;
+            s.last_flush_ms = now.max(1);
+            Some((key, value))
+        });
+        let Some((key, value)) = next else { return };
+        store_now(&key, &value);
+        if !all {
+            return;
+        }
+    }
+}
+
+/// Drops the queued writes (tests: an instance that goes away before its ticks flushed them).
+#[cfg(test)]
+pub fn forget_pending_stores() {
+    STORES.with(|s| *s.borrow_mut() = Stores::default());
+}
+
 /// Roots that were in daemon mode when the instance went away (re-armed by `activate`, F-m1).
 pub fn persisted_roots() -> Vec<String> {
-    host::storage::get(persisted_roots_key())
-        .ok()
-        .flatten()
-        .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
-        .unwrap_or_default()
+    stored(persisted_roots_key()).and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok()).unwrap_or_default()
 }
 
 fn persist_roots(p: &Gleisdreieck) {
@@ -273,19 +357,26 @@ fn persist_roots(p: &Gleisdreieck) {
         .take(8)
         .collect();
     if let Ok(t) = serde_json::to_string(&roots) {
-        let _ = host::storage::set(persisted_roots_key(), &t);
+        store_later(persisted_roots_key(), t);
     }
 }
 
 /// The stored resume token of a workspace daemon (survives instance reclaim, §4.3).
 pub fn stored_resume(w12: &str) -> Option<gd_proto::Resume> {
-    host::storage::get(&resume_key(w12)).ok().flatten().and_then(|t| serde_json::from_str(&t).ok())
+    stored(&resume_key(w12)).and_then(|t| serde_json::from_str(&t).ok())
 }
 
-/// Stores the resume token.
+/// Stores the resume token now.
 pub fn store_resume(w12: &str, r: &gd_proto::Resume) {
     if let Ok(t) = serde_json::to_string(r) {
-        let _ = host::storage::set(&resume_key(w12), &t);
+        store_now(&resume_key(w12), &t);
+    }
+}
+
+/// Queues the resume token for a later tick (the handshake and every event page move it).
+pub fn store_resume_later(w12: &str, r: &gd_proto::Resume) {
+    if let Ok(t) = serde_json::to_string(r) {
+        store_later(&resume_key(w12), t);
     }
 }
 
@@ -304,7 +395,8 @@ pub fn hello_params(resume: Option<gd_proto::Resume>, idle_exit_min: u32) -> gd_
         client: gd_proto::ClientInfo {
             kind: gd_proto::ClientKind::Plugin,
             version: env!("CARGO_PKG_VERSION").to_string(),
-            build_id: concat!("gleisdreieck-plugin-", env!("CARGO_PKG_VERSION")).to_string(),
+            // One rule for both sides (gd_proto::BUILD_ID, §4.11 proto 0.x): the daemon compares it verbatim.
+            build_id: gd_proto::BUILD_ID.to_string(),
             api: "openidea/1.21".to_string(),
             instance: instance_id(),
         },
@@ -586,8 +678,15 @@ pub fn note_death(p: &mut Gleisdreieck, root: &str) -> bool {
 }
 
 /// Closes the local engine's project of `root` (Fallback → Daemon, §7.2): kills local jobs, drops the local index
-/// from memory (its files stay for a later fallback).
+/// from memory (its files stay for a later fallback) and takes the root out of the in-WASM warm-up.
+///
+/// Also called as soon as adoption chose the daemon path (`Probing`/`Ensuring`, gate G2-1): until `root.open` answers,
+/// the local engine's ticks and the BUILD-index warm-up (one workspace-wide host glob per step, 50–500 ms on large
+/// repositories) only produce work that the switch throws away, and every editor call queued behind them on the
+/// plugin's one thread is late. A root that falls back reopens both ([`open_local`]); one still `Ensuring` after
+/// [`LOCAL_GRACE_MS`] reopens the local engine meanwhile.
 pub fn close_local(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invocation) {
+    skip_warm(p, root);
     if link(p, root).local_closed {
         return;
     }
@@ -614,6 +713,43 @@ pub fn open_local(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invoc
     crate::effects::apply(p, root, tick.effects, ctx);
     if next.is_some() {
         super::want_tick(p, root, ctx, next.unwrap_or(crate::events::MIN_TIMER_MS));
+    }
+    requeue_warm(p, root);
+}
+
+/// A root still `Ensuring` this long after adoption (engine `auto`) gets its local engine back while `ensure` keeps
+/// retrying, so a daemon that never comes up does not leave the root without Bazel jobs.
+pub const LOCAL_GRACE_MS: u64 = 30_000;
+
+/// Whether the in-WASM warm-up (engine preload and BUILD index) should leave `root` alone: its local engine is closed
+/// for the daemon. For a root not adopted yet (the warm-up's first step lists the open projects before any window
+/// call), whether adoption will most likely choose the daemon: `ipc:` granted, `engine` not `inIde`, not Windows.
+/// (Router hook for `events::on_warm_timer`, gate G2-1.)
+pub fn defers_local_warm(p: &Gleisdreieck, root: &str) -> bool {
+    match p.roots.get(root).and_then(|u| u.daemon.as_ref()) {
+        Some(l) => l.local_closed,
+        None => {
+            has_ipc_grant(p)
+                && !is_windows_root(root)
+                && EngineSetting::parse(host::setting_string("engine").as_deref()) != EngineSetting::InIde
+        }
+    }
+}
+
+fn skip_warm(p: &mut Gleisdreieck, root: &str) {
+    p.warm.roots.retain(|r| r != root);
+}
+
+/// Queues `root` for the warm-up again (it is served by the local engine now) unless its BUILD index is loaded.
+fn requeue_warm(p: &mut Gleisdreieck, root: &str) {
+    let loaded = p.build_index.get(root).is_some_and(crate::buildindex::RootIndex::loaded);
+    if loaded || p.warm.roots.iter().any(|r| r == root) {
+        return;
+    }
+    p.warm.roots.push(root.to_string());
+    p.warm.done = false;
+    if p.warm.due_ms.is_none() && host::schedule(crate::events::WARM_TIMER, crate::events::MIN_TIMER_MS).is_ok() {
+        p.warm.due_ms = Some(sys::now_ms().saturating_add(u64::from(crate::events::MIN_TIMER_MS)));
     }
 }
 
@@ -727,6 +863,7 @@ pub fn select(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invocatio
         if matches!(mode(p, root), Mode::Fallback(_)) {
             set_mode(p, root, Mode::Probing);
         }
+        close_local(p, root, ctx);
         return;
     }
     if p.caps.has(PROCESS_GRANT) {
@@ -735,6 +872,7 @@ pub fn select(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invocatio
         l.attempt = 0;
         l.next_ms = now;
         set_mode(p, root, Mode::Ensuring { since_ms: now });
+        close_local(p, root, ctx);
         return;
     }
     to_fallback(p, root, FallbackReason::NoProcessGrant, ctx);

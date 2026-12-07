@@ -77,3 +77,98 @@ fn bazel_item_menu_follows_busy_and_grants_and_sets_the_badge() {
     assert_eq!(badge_for("Bazel: sync failed"), Some(Some("!")));
     assert_eq!(badge_for("Bazel: waiting for another command"), None);
 }
+
+const MAIN_LINE: &str = "Index: uses your Bazel server (queryServer = main).";
+const SEPARATE_LINE: &str = "Index: separate Bazel server (queryServer = separate).";
+
+/// Puts `ROOT` in daemon mode with an answered `root.open` reporting `targets` and, with `qob`, the query lane.
+fn daemon_root(p: &mut crate::state::Gleisdreieck, targets: u64, qob: bool) {
+    let mut status = gd_proto::WorkspaceStatus::default();
+    status.index.targets = targets;
+    status.bazel.qob = qob.then(gd_proto::QobState::default);
+    let ui = p.roots.entry(ROOT.to_string()).or_default();
+    ui.mode = crate::state::Mode::Daemon;
+    let link = ui.daemon.get_or_insert_with(Default::default);
+    link.opened = true;
+    link.state = Some(gd_proto::RootState { root: ROOT.to_string(), status, ..Default::default() });
+}
+
+#[test]
+fn index_server_line_has_the_exact_section_7_4_texts() {
+    assert_eq!(index_server_line(IndexServer::Main, 0), MAIN_LINE);
+    assert_eq!(index_server_line(IndexServer::Main, MAIN_TAX_TARGETS), MAIN_LINE, "≤ 200 000: short form");
+    assert_eq!(
+        index_server_line(IndexServer::Main, 1_203_442),
+        "Index: uses your Bazel server (queryServer = main). With 1,203,442 targets loaded, every Bazel command in \
+         this workspace can start a few seconds later (about 2.5 s at 1 million targets). Set queryServer = separate \
+         to avoid this; indexing then runs a second Bazel server."
+    );
+    assert!(index_server_line(IndexServer::Main, MAIN_TAX_TARGETS + 1).contains("With 200,001 targets loaded,"));
+    assert_eq!(index_server_line(IndexServer::Separate, 0), SEPARATE_LINE);
+    assert_eq!(index_server_line(IndexServer::Separate, 5_000_000), SEPARATE_LINE, "no tax on the separate lane");
+}
+
+#[test]
+fn index_server_follows_the_daemon_resolved_lane_not_the_ide_setting() {
+    let mut st = gd_proto::WorkspaceStatus::default();
+    assert_eq!(index_server_of(&st), IndexServer::Main);
+    st.bazel.qob = Some(gd_proto::QobState::default());
+    assert_eq!(index_server_of(&st), IndexServer::Separate);
+    // The IDE asked for `separate`, but the daemon (daemon.toml / first session) resolved `main`.
+    let mut p = plugin(ALL_CAPS);
+    daemon_root(&mut p, 10, false);
+    p.roots.get_mut(ROOT).unwrap().daemon.as_mut().unwrap().v3.query_server = "separate".into();
+    assert_eq!(daemon_index_line(&p, ROOT).as_deref(), Some(MAIN_LINE));
+    // And the other way round.
+    daemon_root(&mut p, 10, true);
+    p.roots.get_mut(ROOT).unwrap().daemon.as_mut().unwrap().v3.query_server = "main".into();
+    assert_eq!(daemon_index_line(&p, ROOT).as_deref(), Some(SEPARATE_LINE));
+}
+
+#[test]
+fn daemon_mode_status_tooltip_always_carries_the_index_line() {
+    let host = MockHost::install().with_capabilities(ALL_CAPS);
+    let mut p = plugin(ALL_CAPS);
+    // In-IDE engine: tooltip unchanged, empty stays absent.
+    show_status(&p, ROOT, "Bazel: synced", "").unwrap();
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip, None);
+    show_status(&p, ROOT, "Bazel: synced", "BUILD files changed").unwrap();
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some("BUILD files changed"));
+    assert_eq!(daemon_index_line(&p, ROOT), None);
+
+    // Daemon mode, small repo on the main server: the line is the last tooltip line, also for an empty tooltip.
+    daemon_root(&mut p, 1_234, false);
+    show_status(&p, ROOT, "Bazel: synced", "").unwrap();
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some(MAIN_LINE));
+    let engine = "Engine: daemon 3.0.0 (pid 4242) · 1,234 targets · index gen 3";
+    show_status(&p, ROOT, "Bazel: connected to daemon", engine).unwrap();
+    let want = format!("{engine}\n{MAIN_LINE}");
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some(want.as_str()));
+    // Not duplicated when the tooltip already carries it (a kept status re-shown), and the daemon's own
+    // "Index: T0 skeleton …" line does not suppress it.
+    show_status(&p, ROOT, "Bazel: synced", &want).unwrap();
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some(want.as_str()));
+    let daemon_tip = "Index: T0 skeleton (no Bazel), T1 targets from `bazel query`.";
+    show_status(&p, ROOT, "Index: 1234 targets in 50 packages", daemon_tip).unwrap();
+    let want = format!("{daemon_tip}\n{MAIN_LINE}");
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some(want.as_str()));
+
+    // Large repo on the main server: the tax is disclosed with the last T1 count.
+    daemon_root(&mut p, 1_000_000, false);
+    show_status(&p, ROOT, "Bazel: synced", "").unwrap();
+    let tip = host.status_items()[BAZEL_ITEM].tooltip.clone().unwrap();
+    assert!(tip.starts_with(MAIN_LINE) && tip.contains("With 1,000,000 targets loaded,"), "{tip}");
+
+    // Separate lane.
+    daemon_root(&mut p, 1_000_000, true);
+    show_status(&p, ROOT, "Bazel: synced", "").unwrap();
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some(SEPARATE_LINE));
+
+    // Before `root.open` answered (no daemon view yet) and after falling back: no line.
+    p.roots.get_mut(ROOT).unwrap().daemon.as_mut().unwrap().state = None;
+    assert_eq!(daemon_index_line(&p, ROOT), None);
+    daemon_root(&mut p, 10, false);
+    p.roots.get_mut(ROOT).unwrap().mode = crate::state::Mode::Fallback(crate::state::FallbackReason::NotInstalled);
+    show_status(&p, ROOT, "Bazel: synced", "x").unwrap();
+    assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some("x"));
+}

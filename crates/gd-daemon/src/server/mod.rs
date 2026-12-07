@@ -16,6 +16,7 @@ pub mod client;
 pub mod conn;
 pub mod cursors;
 pub mod dispatch;
+pub(crate) mod latency;
 pub mod listener;
 pub mod outbox;
 pub mod pool;
@@ -23,6 +24,7 @@ pub mod session;
 pub mod table;
 
 pub use dispatch::{Hub, Route};
+pub use latency::ReplyWrites;
 pub use session::{RootConsent, RootRegistry};
 pub use table::{HandlerTable, RequestCx};
 
@@ -89,12 +91,7 @@ impl Default for Limits {
             pool_queue: 64,
             sndbuf: 1 << 20,
             long_poll_max: Duration::from_millis(2000),
-            wire: WireLimits {
-                max_frame: gd_proto::MAX_FRAME as u32,
-                max_inflight: 16,
-                max_files_changed: 2000,
-                max_unacked: 4096,
-            },
+            wire: WireLimits::PROTOCOL,
         }
     }
 }
@@ -245,6 +242,7 @@ impl DaemonState {
                 uptime_s: self.uptime_s(),
                 sessions: self.sessions(),
                 version: crate::config::VERSION.to_string(),
+                latency: Vec::new(),
             },
             ..Default::default()
         }
@@ -351,6 +349,10 @@ pub(crate) struct Shared {
     pub alias: Option<AliasHook>,
     pub overrides: WorkspaceOverrides,
     pub ctl: Mutex<Sender<Control>>,
+    /// Daemon-side request latency (§17.3).
+    pub latency: latency::Latency,
+    /// Handler panics caught.
+    pub panics: AtomicU64,
 }
 
 impl Shared {
@@ -367,6 +369,13 @@ impl Shared {
         for e in &self.exts {
             e.fill_status(root, &mut st);
         }
+        st
+    }
+
+    /// [`Shared::status`] with the daemon-side latency tables (the `status` method; not `root.open`).
+    pub(crate) fn status_with_latency(&self, root: Option<&str>) -> WorkspaceStatus {
+        let mut st = self.status(root);
+        st.daemon.latency = self.latency.wire();
         st
     }
 
@@ -394,6 +403,8 @@ pub struct ServerStats {
     pub outbox_peak: usize,
     /// Events shed by overflow handling.
     pub events_dropped: u64,
+    /// Who wrote editor-class replies and fast-path `Ack`s (§4.5).
+    pub reply_writes: ReplyWrites,
 }
 
 /// A running server.
@@ -424,6 +435,8 @@ impl Server {
             alias: opts.alias,
             overrides: opts.overrides,
             ctl: Mutex::new(ctl_tx),
+            latency: latency::Latency::new(),
+            panics: AtomicU64::new(0),
             limits: opts.limits,
         });
         let pool = pool::Pool::start(shared.limits.pool_threads, shared.limits.pool_queue, shared.clone())?;
@@ -464,7 +477,7 @@ impl Server {
 
     /// Handler panics caught so far.
     pub fn panics(&self) -> u64 {
-        self.pool.panics.load(Ordering::Relaxed)
+        self.shared.panics.load(Ordering::Relaxed)
     }
 
     /// A snapshot from the dispatcher (`None` if it is gone).

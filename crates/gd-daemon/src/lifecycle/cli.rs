@@ -28,6 +28,12 @@ fn connect(env: &Env, project: &str) -> Result<(Client, String), Out> {
     Ok((c, paths.socket.to_string_lossy().to_string()))
 }
 
+/// The root to name in requests for `project`: its canonical path (a relative or symlinked `--project` used to be
+/// sent as typed, so `status` answered for a root no session had opened); as given when it cannot be resolved.
+fn root_arg(project: &str) -> String {
+    std::fs::canonicalize(project).map_or_else(|_| project.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
 /// `stop --project P [--force]`: `daemon.shutdown{user}` and wait for the connection to close.
 pub fn stop(env: &Env, project: &str, force: bool) -> Out {
     let (mut c, socket) = match connect(env, project) {
@@ -53,7 +59,7 @@ pub fn status(env: &Env, project: &str) -> Out {
         Ok(x) => x,
         Err(o) => return o,
     };
-    match c.call::<methods::Status>(&methods::RootRef { root: project.to_string() }) {
+    match c.call::<methods::Status>(&methods::RootRef { root: root_arg(project) }) {
         Ok(st) => (json!({"ok": true, "running": true, "socket": socket, "status": st}).to_string(), 0),
         Err(e) => error(EnsureCode::Unknown, format!("status: {e}")),
     }
@@ -66,7 +72,7 @@ pub fn index(env: &Env, project: &str) -> Out {
         Err(o) => return o,
     };
     let p = methods::SyncStartParams {
-        root: project.to_string(),
+        root: root_arg(project),
         mode: gd_proto::SyncMode::Reindex { scope: gd_proto::ReindexScope::All },
         interactive: true,
     };
@@ -226,6 +232,20 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn root_arg_is_canonical() {
+        let d = std::env::temp_dir().join(format!("gdd-cli-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("real")).unwrap();
+        let d = std::fs::canonicalize(&d).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+        let real = d.join("real").display().to_string();
+        assert_eq!(root_arg(&d.join("link").display().to_string()), real);
+        assert_eq!(root_arg(&format!("{}/../real", d.join("link").display())), real);
+        assert_eq!(root_arg("/no/such/dir"), "/no/such/dir");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

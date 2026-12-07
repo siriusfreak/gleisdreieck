@@ -109,6 +109,8 @@ pub fn start(ctx: &Arc<Ctx>, req: Request) -> std::io::Result<JobId> {
     ctx.job_started(job, kind, &title, to, req.session);
     let c = ctx.clone();
     let spawned = std::thread::Builder::new().name("gd-t2".into()).spawn(move || {
+        // The model step and the aspect commits are CPU work beside editor-class queries (§5.2, S-18).
+        crate::sys::set_background_qos();
         let root = req.root.clone();
         let mut s = Sync { ctx: c.clone(), req, job, kind, cancel, log: Vec::new() };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.run()));
@@ -669,6 +671,16 @@ impl Sync {
                 ShardEnd::Ok => {}
             }
             // ---- commit the shard
+            let shard_summaries = {
+                let now = self.ctx.index.snapshot();
+                let prior = |l: &str| {
+                    if !summary_labels.contains(l) && !unstored.contains_key(l) {
+                        return None;
+                    }
+                    unstored.get(l).cloned().or_else(|| now.as_ref().and_then(|s| s.aspect(l).ok().flatten()))
+                };
+                merge_same_label(shard_summaries, &prior)
+            };
             let labels: Vec<String> = shard_summaries.iter().map(|s| s.label.clone()).collect();
             let mut ready: BTreeSet<String> = BTreeSet::new();
             for s in &shard_summaries {
@@ -703,7 +715,10 @@ impl Sync {
             drop(model);
             for s in shard_summaries {
                 summary_labels.insert(s.label.clone());
-                if !stored {
+                if stored {
+                    // Merged into the committed record (`merge_same_label`).
+                    unstored.remove(&s.label);
+                } else {
                     unstored.insert(s.label.clone(), s);
                 }
             }
@@ -777,6 +792,7 @@ impl Sync {
                             again.push(s);
                         }
                     }
+                    let again = merge_same_label(again, &|_| None);
                     if !again.is_empty() {
                         match self.ctx.index.put_aspect(again.clone()) {
                             Ok(_) => {
@@ -1129,6 +1145,50 @@ fn read_lines(p: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The infos of one label in a commit batch merged the way v2.1 merges them (`TargetGraph::new`: the
+/// target-configuration info is primary, `executable` is or-ed, deps and sources are united). A tool built in the
+/// exec configuration as well has two infos and only the target configuration's carries `executable_info`; the store
+/// keeps the last record of a label, so without this the BEP order decided (`run //tools:stamp` vanished after a
+/// sync from a warm cache). `prior` returns the record of a label an earlier shard of the same sync committed (merged
+/// first, as the earlier info); labels it does not know are replaced.
+pub fn merge_same_label(batch: Vec<InfoSummary>, prior: &dyn Fn(&str) -> Option<InfoSummary>) -> Vec<InfoSummary> {
+    let mut groups: Vec<Vec<InfoSummary>> = Vec::with_capacity(batch.len());
+    let mut at: HashMap<String, usize> = HashMap::with_capacity(batch.len());
+    for s in batch {
+        match at.get(&s.label) {
+            Some(&i) => {
+                if let Some(g) = groups.get_mut(i) {
+                    g.push(s);
+                }
+            }
+            None => {
+                at.insert(s.label.clone(), groups.len());
+                let mut g: Vec<InfoSummary> = prior(&s.label).into_iter().collect();
+                g.push(s);
+                groups.push(g);
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|mut g| {
+            if g.len() < 2 {
+                return g.pop();
+            }
+            let label = g.first().map(|s| s.label.clone()).unwrap_or_default();
+            let last = g.last().cloned();
+            let (mut merged, _) = TargetGraph::new(g, Roots::Bep(Vec::new())).into_parts();
+            match merged.pop() {
+                Some(mut m) if merged.is_empty() => {
+                    m.label = label;
+                    Some(m)
+                }
+                _ => last,
+            }
+        })
+        .collect()
+}
+
 /// Labels of the last committed sync's summaries and roots (`<state>/sync/<h>/{summaries,roots}.txt`).
 pub fn committed_labels(ctx: &Ctx, root: &str) -> (Vec<String>, Vec<String>) {
     let dir = ctx.cfg.root_dir(root);
@@ -1276,4 +1336,59 @@ pub fn write_model_files(
 /// The BEP file path of a root's sync (tests).
 pub fn bep_path(state_dir: &Path, root: &str) -> PathBuf {
     state_dir.join("bep").join(format!("t2-{}.json", gd_proto::paths::hash16(root)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gd_sync::reduce::{DepKind, DepSummary};
+
+    fn info(label: &str, executable: bool, deps: &[&str]) -> InfoSummary {
+        InfoSummary {
+            label: label.into(),
+            kind: "genrule".into(),
+            build_file: Some("tools/BUILD".into()),
+            executable,
+            deps: deps.iter().map(|d| DepSummary { label: d.to_string(), kind: DepKind::Compile }).collect(),
+            ..InfoSummary::default()
+        }
+    }
+
+    /// Regression (ws-minimal from a warm cache): `//tools:stamp` is built in the target and in the exec
+    /// configuration; only the target configuration's info has `executable_info`. Whatever the BEP order, the
+    /// committed record is executable (v2.1 `TargetGraph` merge).
+    #[test]
+    fn infos_of_one_label_are_merged_in_any_order() {
+        for exec_first in [true, false] {
+            let target = info("//tools:stamp", true, &[]);
+            let exec = info("//tools:stamp", false, &[]);
+            let batch = if exec_first {
+                vec![info("//a:x", false, &[]), exec, target, info("//b:y", false, &[])]
+            } else {
+                vec![info("//a:x", false, &[]), target, exec, info("//b:y", false, &[])]
+            };
+            let out = merge_same_label(batch, &|_| None);
+            let labels: Vec<&str> = out.iter().map(|s| s.label.as_str()).collect();
+            assert_eq!(labels, ["//a:x", "//tools:stamp", "//b:y"], "first-seen order, one record per label");
+            assert!(out[1].executable, "exec_first={exec_first}");
+        }
+    }
+
+    /// A label an earlier shard of the same sync committed is merged with that record (deps united); other labels
+    /// are replaced, and a batch without duplicates passes unchanged.
+    #[test]
+    fn earlier_shard_records_are_merged() {
+        let earlier = info("//tools:gen", true, &["//d:one"]);
+        let prior = move |l: &str| (l == "//tools:gen").then(|| earlier.clone());
+        let out = merge_same_label(vec![info("//tools:gen", false, &["//d:two"]), info("//c:z", false, &[])], &prior);
+        assert_eq!(out.len(), 2);
+        let merged = &out[0];
+        assert_eq!(merged.label, "//tools:gen");
+        assert!(merged.executable);
+        let deps: Vec<&str> = merged.deps.iter().map(|d| d.label.as_str()).collect();
+        assert_eq!(deps, ["//d:one", "//d:two"]);
+        assert_eq!(out[1], info("//c:z", false, &[]));
+        let plain = vec![info("//a:x", false, &["//q:r"]), info("//b:y", true, &[])];
+        assert_eq!(merge_same_label(plain.clone(), &|_| None), plain);
+    }
 }

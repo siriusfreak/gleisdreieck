@@ -489,14 +489,15 @@ fn run_root_inner(ctx: &Arc<Ctx>, root: &str, reqs: &[Req], cancel: &AtomicBool)
         let _ = std::fs::remove_file(&bep);
         roots.extend(a.model.root_labels());
         if !a.summaries.is_empty() {
-            match ctx.index.put_aspect(a.summaries.clone()) {
+            let summaries = super::t2::merge_same_label(a.summaries, &|_| None);
+            match ctx.index.put_aspect(summaries.clone()) {
                 Ok(ag) => {
                     let files: Vec<String> = files.iter().cloned().collect();
                     ctx.emit(Audience::All, Event::AnalysisReady { aspect_gen: ag, files });
                 }
                 Err(e) => ctx.output(job, to.clone(), &format!("[gleisdreieck] cannot commit aspect records: {e}\n")),
             }
-            new.extend(a.summaries);
+            new.extend(summaries);
         }
     }
     drop(pool);
