@@ -23,3 +23,17 @@ Implementation PRs follow once maintainers label an issue `planned`.
 | H15 | [#8414](https://github.com/l0ng-ai/openidea/issues/8414) | Plugin API: `hidden = true` for `[[contributes.commands]]` (runnable, but not listed in Search Everywhere or Keymap) |
 | H16 | [#8415](https://github.com/l0ng-ai/openidea/issues/8415) | Plugin API: test tree and Rerun Failed for saved configurations of a plugin's runConfigTypes |
 | H17 | [#8416](https://github.com/l0ng-ai/openidea/issues/8416) | Plugin API: timers and child processes owned by a project, not by the calling window |
+
+## v3 daemon (filed 2026-12-07, from DESIGN-v3-daemon.md §14)
+
+| Id | Issue | Title |
+|---|---|---|
+| H18 | [#8438](https://github.com/l0ng-ai/openidea/issues/8438) | Plugin API: wake the plugin when an IPC connection has data to read (ipc-readable) |
+| H19 | [#8439](https://github.com/l0ng-ai/openidea/issues/8439) | Plugin API: IPC connect/read/write should return a timeout to the plugin instead of trapping it, and write should take a timeout |
+| H20 | [#8440](https://github.com/l0ng-ai/openidea/issues/8440) | Plugins: re-approve a changed `process:` program in place instead of refusing it until the grant is reset |
+| H21 | [#8441](https://github.com/l0ng-ai/openidea/issues/8441) | Plugin API: helper processes that the host starts, keeps running and restarts for a plugin ([[contributes.helpers]]) |
+| H22 | [#8442](https://github.com/l0ng-ai/openidea/issues/8442) | SDK: scriptable IPC peers and host-equivalent `ipc:` grant matching in MockHost |
+| H23 | [#8443](https://github.com/l0ng-ai/openidea/issues/8443) | Plugin API: connection.peer() to tell which OS user serves an ipc: socket or named pipe |
+| H24 | [#8444](https://github.com/l0ng-ai/openidea/issues/8444) | Plugin API: let a plugin read how much time its current call has left (answer deadline and interrupt deadline) |
+| H25 | [#8445](https://github.com/l0ng-ai/openidea/issues/8445) | Plugin API: recover a `process:` grant that was allowed before its program was installed (report the state, approve in one step) |
+| H26 | [#8446](https://github.com/l0ng-ai/openidea/issues/8446) | Plugin API: let a plugin ask open editors for its line markers again (editor.refresh-line-markers) |
