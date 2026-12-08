@@ -1,5 +1,6 @@
 //! CLI subcommands that talk to a running daemon (docs/DESIGN-v3-daemon.md §3.3 item 3): `stop`, `status`, `index`,
-//! and `print-meta`. Each prints one JSON line; exit 0 on success, 3 on error.
+//! and `print-meta`. Each prints one JSON line; exit 0 on success, 3 on error. `--version` / `-V` prints one plain
+//! text line (the usual convention; `print-meta` is the machine-readable form).
 
 use super::ensure::{config_error, paths_for};
 use crate::config::{self, Env, resolve_workspace};
@@ -97,6 +98,18 @@ pub fn print_meta() -> Out {
     )
 }
 
+/// `--version` / `-V`: `gleisdreieckd <version> (build <id>, proto <major>.<minor>, index format <n>)`.
+pub fn version_line() -> String {
+    format!(
+        "gleisdreieckd {} (build {}, proto {}.{}, index format {})",
+        config::VERSION,
+        config::BUILD_ID,
+        PROTO.major,
+        PROTO.minor,
+        config::INDEX_FORMAT
+    )
+}
+
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -123,12 +136,15 @@ pub enum Cmd {
     },
     /// `print-meta`.
     PrintMeta,
+    /// `--version` / `-V` (exit 0).
+    Version,
     /// Usage error (exit 2).
     Usage(String),
 }
 
 /// Usage text.
 pub const USAGE: &str = "usage: gleisdreieckd <ensure|serve|stop|status|print-meta|index> [options]
+       gleisdreieckd --version
   ensure --project <root> [--proto <major>] [--client <c>] [--deadline-ms <ms>] [--json] [--force]
   serve  --workspace <dir> [--alias <root>]... [--idle-exit <min>] [--trust] [--foreground]
   stop   --project <root> [--force]
@@ -139,6 +155,9 @@ pub const USAGE: &str = "usage: gleisdreieckd <ensure|serve|stop|status|print-me
 /// frozen bootstrap subset and newer plugins may add flags, §4.11); `--flag=value` and `--flag value` both work.
 pub fn parse(args: &[String]) -> Cmd {
     let Some(sub) = args.first() else { return Cmd::Usage(USAGE.into()) };
+    if sub == "--version" || sub == "-V" {
+        return Cmd::Version;
+    }
     let mut vals: Vec<(String, Option<String>)> = Vec::new();
     const VALUED: &[&str] =
         &["project", "proto", "client", "deadline-ms", "workspace", "alias", "lock-fd", "idle-exit"];
@@ -209,6 +228,21 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// Post-release: `gleisdreieckd --version` printed the usage and a `bad_args` line (exit 2).
+    #[test]
+    fn version_flag_parses() {
+        for flag in ["--version", "-V"] {
+            assert_eq!(parse(&s(&[flag])), Cmd::Version, "{flag}");
+            assert_eq!(parse(&s(&[flag, "--project", "/p"])), Cmd::Version, "{flag} with more arguments");
+        }
+        // Only as the first argument: a subcommand's unknown flags stay ignored (frozen `ensure` argv, §4.11).
+        assert!(matches!(parse(&s(&["ensure", "--project", "/p", "--version"])), Cmd::Ensure(_)));
+        let line = version_line();
+        assert!(line.starts_with(&format!("gleisdreieckd {} (build ", config::VERSION)), "{line}");
+        assert!(line.contains(&format!("proto {}.{}", PROTO.major, PROTO.minor)), "{line}");
+        assert!(USAGE.contains("--version"));
     }
 
     #[test]

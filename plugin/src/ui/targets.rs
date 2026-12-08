@@ -770,7 +770,13 @@ fn render_daemon(p: &Gleisdreieck, root: &str, st: &mut RootTree) -> View {
     let state = p.roots.get(root).and_then(|u| u.daemon.as_ref()).and_then(|l| l.state.as_ref());
     let Some(c) = remote::client(p, root) else {
         let v = View::message("Connecting to gleisdreieck-daemon…");
-        return toolbar(v, st.filter, !st.expanded.is_empty(), Some(scope)).status("Bazel: daemon not connected");
+        // While the engine decision is pending nothing failed yet (the root may still end up in-IDE).
+        let status = if crate::daemon::decision_pending(p, root) {
+            crate::daemon::messages::CONNECTING
+        } else {
+            "Bazel: daemon not connected"
+        };
+        return toolbar(v, st.filter, !st.expanded.is_empty(), Some(scope)).status(status);
     };
     let generation = c.with(|core| core.meta.g);
     st.cache.reset_to(CacheKey { stamp: generation, daemon: true, filter: st.filter, scope_only: scope });

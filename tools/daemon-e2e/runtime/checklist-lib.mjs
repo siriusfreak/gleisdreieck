@@ -255,3 +255,29 @@ export function attributeLate(rtts, prof, lat, { softMs = 50, exclude = ["doc_ed
     calls: late,
   };
 }
+
+/**
+ * §13.3 item 3 ("reopen → reconnect, no re-index"): the index work in the daemon log after the close (`after`) that
+ * repeats work done before it (`before`): a full T1 of the main repository (`//...`), a full T1 of an external
+ * repository already indexed before (`@@repo//...`), and the shard lines of those runs. The first, lazy index of an
+ * external repository (`indexExternalRepos = onDemand`: the reopened editor named `@repo`, or the output base became
+ * known only now) is no re-index. Shard lines of a run that has not committed yet count (its repository is unknown).
+ */
+export function reindexLines(before, after) {
+  const full = /index: full T1 (\S+) committed/;
+  const done = new Set(before.split("\n").map((l) => l.match(full)?.[1]).filter(Boolean));
+  const out = [];
+  let shards = [];
+  for (const l of after.split("\n")) {
+    if (/index: shard /.test(l)) {
+      shards.push(l);
+      continue;
+    }
+    const m = l.match(full);
+    if (!m) continue;
+    if (m[1] === "//..." || done.has(m[1])) out.push(...shards, l);
+    shards = [];
+    done.add(m[1]);
+  }
+  return [...out, ...shards];
+}

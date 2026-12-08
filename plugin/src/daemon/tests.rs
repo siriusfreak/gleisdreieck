@@ -302,12 +302,18 @@ fn ensure_fallback_codes() {
 #[test]
 fn ensure_start_errors() {
     let cases = [
-        (
-            Error::Failed("program gleisdreieck-daemon was not found on PATH when this permission was allowed".into()),
-            FallbackReason::Unpinned,
-        ),
+        // No daemon was ever seen: "not on PATH when allowed" means it is not installed (silent for small repos).
+        (Error::Failed(UNPINNED_HOST_TEXT.into()), FallbackReason::NotInstalled),
         (Error::Failed("gleisdreieck-daemon changed since it was approved".into()), FallbackReason::PinChanged),
         (Error::Denied("process:gleisdreieck-daemon".into()), FallbackReason::NoProcessGrant),
+        // The approved file was removed (stable 0.1.58: `pin.verify` → `Denied("<cap>: <path>: <io error>")`).
+        (
+            Error::Denied(
+                "process:gleisdreieck-daemon: /u/.local/bin/gleisdreieck-daemon: No such file or directory (os error 2)"
+                    .into(),
+            ),
+            FallbackReason::NotInstalled,
+        ),
         (Error::NotFound("gleisdreieck-daemon".into()), FallbackReason::NotInstalled),
     ];
     for (err, want) in cases {
@@ -316,8 +322,9 @@ fn ensure_start_errors() {
         h.adopt();
         h.tick();
         assert_eq!(h.mode(), Mode::Fallback(want.clone()));
-        if let Some(n) = messages::fallback_notice(&want, false) {
-            assert_eq!(h.notices(), [(n.title, n.body)]);
+        match messages::fallback_notice(&want, false) {
+            Some(n) => assert_eq!(h.notices(), [(n.title, n.body)]),
+            None => assert!(h.notices().is_empty(), "{want:?}: {:?}", h.notices()),
         }
     }
     // Other start failures are retried a few times, then fall back.
@@ -331,6 +338,137 @@ fn ensure_start_errors() {
         h.advance(60_000);
     }
     assert!(matches!(h.mode(), Mode::Fallback(FallbackReason::Other(m)) if m.contains("at most 8")));
+}
+
+/// The stable 0.1.58 host's start error of a `process:` grant made while the program was not on PATH
+/// (`_ref/openidea/crates/ide-host/src/plugins/api.rs:1532-1540`).
+const UNPINNED_HOST_TEXT: &str = "process:gleisdreieck-daemon: `gleisdreieck-daemon` was not found on PATH when this \
+     permission was allowed. Restarting doesn't approve a program installed later: once `gleisdreieck-daemon` is on \
+     PATH, clear process:gleisdreieck-daemon in Settings › Plugins and select it again";
+
+/// The same host text with evidence of an installed daemon (it served this root before, or its socket exists) is
+/// "installed after you allowed it" with [Open permissions]; without evidence it is "not installed".
+#[test]
+fn unpinned_is_installed_after_the_grant_only_when_a_daemon_was_seen() {
+    // A daemon served the root in an earlier instance (persisted daemon roots).
+    let mut h = H::new(&[IPC, PROC]);
+    host::storage::set("v3/daemon/roots", &serde_json::to_string(&[ROOT]).unwrap()).unwrap();
+    h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
+    h.adopt();
+    h.tick();
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::Unpinned));
+    let n = messages::fallback_notice(&FallbackReason::Unpinned, false).unwrap();
+    assert_eq!(h.notices(), [(n.title, n.body)]);
+    assert_eq!(n.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), [messages::cmd::OPEN_PERMISSIONS]);
+    drop(h);
+    // Its socket exists but refuses connections (a daemon ran here and died).
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.net.alias(&sock(), "/u/.cache/gleisdreieck/run/gone.sock"); // a stale socket: "Connection refused"
+    h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
+    h.adopt();
+    h.tick();
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::Unpinned));
+    drop(h);
+    // Nothing seen: not installed, no notice on a small repository, the tooltip says so.
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
+    h.adopt();
+    h.tick();
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotInstalled));
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+    assert!(engine_tooltip(&h.p, ROOT).ends_with("gleisdreieck-daemon is not installed"));
+    // "Connect to daemon" answers with the not-installed notice: [Install instructions] [Open permissions].
+    h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
+    let ctx = h.ctx();
+    commands::run(&mut h.p, messages::cmd::CONNECT, &ctx, None).unwrap();
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotInstalled), "decided within the command");
+    let n = messages::not_installed_notice();
+    assert_eq!(h.notices(), [(n.title.clone(), n.body.clone())]);
+    assert_eq!(
+        n.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(),
+        [messages::cmd::INSTALL_HELP, messages::cmd::OPEN_PERMISSIONS]
+    );
+}
+
+/// Post-release: with `process:gleisdreieck-daemon` and `ipc:` granted but the daemon not installed, "Bazel: Sync"
+/// right after opening failed with "not connected to gleisdreieck-daemon (Bazel jobs run in gleisdreieck-daemon)"
+/// (the decision waited for the first tick). The command decides at once and the sync runs in-IDE, without an error.
+#[test]
+fn a_sync_right_after_opening_without_an_installed_daemon_runs_in_ide() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
+    h.adopt();
+    assert!(matches!(h.mode(), Mode::Ensuring { .. }));
+    assert!(decision_pending(&h.p, ROOT));
+    let ctx = h.ctx();
+    let r = crate::events::submit(&mut h.p, &ctx, ROOT, Request::Sync { build: false });
+    assert!(matches!(r, Ok(Some(_))), "a local job id: {r:?}");
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotInstalled));
+    assert!(!is_daemon(&h.p, ROOT));
+    assert!(h.p.engine.busy(ROOT), "the in-IDE engine runs the sync");
+    assert_eq!(h.net.starts().len(), 1);
+    assert!(h.notices().is_empty(), "no user-visible error: {:?}", h.notices());
+    assert_wait_within("submit", 1_000_000);
+}
+
+/// A Sync while `ensure` still runs is queued (no error) and goes to the daemon once it answers.
+#[test]
+fn a_sync_while_ensure_runs_is_queued_for_the_daemon() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.set_factory(daemon_peer);
+    h.net.script_ensure(EnsureScript::Exit {
+        polls: 3,
+        stdout: format!(
+            "{{\"ok\":true,\"socket\":\"x.sock\",\"workspace\":\"{ROOT}\",\"pid\":4242,\"started\":true}}\n"
+        ),
+        status: 0,
+        listen: Some(sock()),
+    });
+    h.adopt();
+    let ctx = h.ctx();
+    // The command starts `ensure` (no tick ran yet) and queues the sync.
+    assert_eq!(crate::events::submit(&mut h.p, &ctx, ROOT, Request::Sync { build: false }).unwrap(), None);
+    assert_eq!(h.net.starts().len(), 1, "started by the command");
+    assert_eq!(crate::events::submit(&mut h.p, &ctx, ROOT, Request::Sync { build: false }).unwrap(), None);
+    assert_eq!(link(&mut h.p, ROOT).queued, [Request::Sync { build: false }], "kept once");
+    assert_eq!(h.status_text().as_deref(), Some(messages::CONNECTING));
+    for _ in 0..8 {
+        if h.mode() == Mode::Daemon {
+            break;
+        }
+        h.advance(250);
+        h.tick();
+    }
+    assert_eq!(h.mode(), Mode::Daemon);
+    h.tick();
+    let syncs: Vec<_> = h.peer().requests().into_iter().filter(|r| r.method == "sync.start").collect();
+    assert_eq!(syncs.len(), 1);
+    assert_eq!(syncs[0].params["mode"]["t"], "Full");
+    assert!(link(&mut h.p, ROOT).queued.is_empty());
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+    assert_wait_within("tick", 10_000);
+}
+
+/// A Sync queued while `ensure` runs goes to the local engine when `ensure` ends in a fallback.
+#[test]
+fn a_queued_sync_runs_in_ide_when_ensure_falls_back() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.script_ensure(EnsureScript::Exit {
+        polls: 2,
+        stdout: r#"{"ok":false,"code":"no_workspace"}"#.into(),
+        status: 3,
+        listen: None,
+    });
+    h.adopt();
+    let ctx = h.ctx();
+    assert_eq!(crate::events::submit(&mut h.p, &ctx, ROOT, Request::Sync { build: false }).unwrap(), None);
+    assert!(!h.p.engine.busy(ROOT));
+    for _ in 0..4 {
+        h.tick();
+    }
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NoWorkspace));
+    assert!(h.p.engine.busy(ROOT), "the queued sync runs in the in-IDE engine");
+    assert!(link(&mut h.p, ROOT).queued.is_empty());
 }
 
 #[test]

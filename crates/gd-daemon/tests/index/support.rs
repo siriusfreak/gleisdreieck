@@ -244,13 +244,19 @@ pub struct Ix {
 
 impl Ix {
     pub fn start(env: &Env, cfg: IndexConfig) -> Ix {
+        let ix = Ix::start_gated(env, cfg);
+        ix.ix.set_gate(|| true);
+        ix
+    }
+
+    /// An indexer whose background gate is still closed (the T0 walk runs, no Bazel job starts until `set_gate`).
+    pub fn start_gated(env: &Env, cfg: IndexConfig) -> Ix {
         let lanes = env.lanes(&cfg.workspace, &cfg.state_dir);
         let state =
             Arc::new(DaemonState::new(Default::default(), cfg.workspace.clone(), cfg.state_dir.clone(), None, true));
         let query = Arc::new(QueryContext::new(state.clone()));
         let sink = Arc::new(RecSink::default());
         let ix = Indexer::start(cfg, lanes.clone(), query.clone(), Some(state), sink.clone()).unwrap();
-        ix.set_gate(|| true);
         Ix { ix, lanes, query, sink }
     }
 

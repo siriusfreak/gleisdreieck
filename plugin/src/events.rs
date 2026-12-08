@@ -547,6 +547,11 @@ pub fn on_tick_timer(p: &mut Gleisdreieck, h: &str, ctx: &Invocation) {
 /// Queues an engine request for `root` from a call bound to its window, applies its effects and arms the root's
 /// tick (processes start there). A missing Bazel grant gives one notification with [Grant access].
 pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) -> Result<Option<JobId>, Error> {
+    // v3: while the engine decision is pending (adoption headed for the daemon), the decision is advanced now and the
+    // request queued if it is still pending (a Sync right after opening, gleisdreieck-daemon not installed).
+    if let Some(r) = crate::daemon::submit_pending(p, ctx, root, &req) {
+        return r;
+    }
     // v3 (WP19 router hook): daemon-mode roots submit jobs over RPC (§4.9 `sync.start`, `build.start`, …).
     if crate::daemon::is_daemon(p, root) {
         return crate::daemon::submit(p, ctx, root, req);

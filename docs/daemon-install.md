@@ -127,10 +127,14 @@ The plugin decides per project root with the setting **Engine** (`engine`). `aut
 whenever it is reachable. `daemon` always uses the daemon, `inIde` never does. Command palette entries: *Bazel: Show Daemon
 Status*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *How to Install gleisdreieck-daemon*.
 
-If the IDE says **"gleisdreieck-daemon was installed after you allowed it"**, clear 'process:gleisdreieck-daemon' in
-Settings › Plugins and select it again. If **"gleisdreieck-daemon changed since you approved it"** appears, the
-launcher file was replaced. Confirm it again in Settings › Plugins. This happens only after `--force-launcher`, a new
-launcher major version, or re-running the cargo launcher command.
+If the daemon is not installed, the plugin uses its in-IDE engine without a message (the status bar tooltip says
+`Engine: in-IDE … gleisdreieck-daemon is not installed`; large repositories get a notification with [Install
+instructions]). OpenIDEA cannot tell a daemon that is not installed from one installed after the permission was
+allowed, so the plugin says **"gleisdreieck-daemon was installed after you allowed it"** only when it has seen a daemon
+on this machine before. Then clear 'process:gleisdreieck-daemon' in Settings › Plugins and select it again. If
+**"gleisdreieck-daemon changed since you approved it"** appears, the launcher file was replaced. Confirm it again in
+Settings › Plugins. This happens only after `--force-launcher`, a new launcher major version, or re-running the cargo
+launcher command.
 
 ## Check that it works
 
@@ -140,11 +144,12 @@ From a terminal, in any directory of your Bazel workspace:
 gleisdreieck-daemon ensure --project "$PWD" --json   # starts the daemon if needed; prints {"ok":true,"socket":…,"pid":…}
 gleisdreieck-daemon status --project "$PWD"          # {"ok":true,"running":true,…}
 gleisdreieck-daemon print-meta                       # version, build id, protocol, index format
+gleisdreieck-daemon --version                        # the same as one line of text (engines newer than 0.1.0)
 gleisdreieck-daemon stop --project "$PWD"            # graceful stop (the IDE starts it again when needed)
 ```
 
-Every command prints one JSON line. The exit codes are 0 for ok, 2 for a usage error and 3 for an error, with a
-`"code"` explained in [Troubleshooting](#troubleshooting).
+Every command except `--version` prints one JSON line. The exit codes are 0 for ok, 2 for a usage error and 3 for an
+error, with a `"code"` explained in [Troubleshooting](#troubleshooting).
 
 ## Upgrade
 

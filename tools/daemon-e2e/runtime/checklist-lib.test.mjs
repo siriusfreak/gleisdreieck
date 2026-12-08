@@ -15,6 +15,7 @@ import {
   lockFor,
   notVerifiable,
   pickBuild,
+  reindexLines,
   scopeProjectView,
 } from "./checklist-lib.mjs";
 
@@ -159,4 +160,23 @@ test("G4-1: item 9 counts only late results the plugin + daemon time can explain
   const r2 = attributeLate([rtts[0]], prof, [], { softMs: 50 });
   assert.equal(r2.attributable, 1);
   assert.match(r2.calls[0].why, /no daemon latency window/);
+});
+
+test("reindexLines: a first lazy external-repository index after reopening is no re-index (post-release, item 3)", () => {
+  const ln = (t) => `2026-12-08 11:16:14.371 [10] index: ${t}`;
+  const before = [ln("shard 0 attempt 1 (10 packages) exit Some(0) Final"), ln("full T1 //... committed as generation 3 in 160 ms")].join("\n");
+  // ws-multilang: `@@rules_java+` was indexed for the first time after the reopen (the output base became known late).
+  const lazy = ln("full T1 @@rules_java+//... committed as generation 4 in 119 ms (commit), 0 packages");
+  assert.deepEqual(reindexLines(before, lazy), []);
+  // The same repository indexed before the close and again after it is a re-index …
+  assert.deepEqual(reindexLines(`${before}\n${lazy}`, lazy), [lazy]);
+  // … as is a second index of a repository first indexed after the reopen, and any main-repository T1 with its shards.
+  assert.deepEqual(reindexLines(before, `${lazy}\n${lazy}`), [lazy]);
+  const shard = ln("shard 0 attempt 1 (10 packages) exit Some(0) Final");
+  const main = ln("full T1 //... committed as generation 5");
+  assert.deepEqual(reindexLines(before, [shard, main].join("\n")), [shard, main]);
+  // Shards of a run still going: counted.
+  assert.deepEqual(reindexLines(before, shard), [shard]);
+  // Shards of a first external index: not counted.
+  assert.deepEqual(reindexLines(before, [shard, ln("full T1 @@ext_000//... committed")].join("\n")), []);
 });

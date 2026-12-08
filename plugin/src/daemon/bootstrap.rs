@@ -8,8 +8,12 @@
 //!   connect ok → hello + root.open (pipelined) → Daemon (when root.open answers)
 //!   connect fails: process grant → Ensuring (ensure from the next tick; starting/lock_failed/no JSON/host kill →
 //!                  stay Ensuring with backoff 250 ms, 1 s, 2 s, 4 s …; fallback codes → Fallback(code))
-//!                  start error "…not found on PATH when this permission was allowed…" → Fallback(Unpinned)
+//!                  start error "…not found on PATH when this permission was allowed…" → Fallback(Unpinned) when a
+//!                  daemon was seen (installed after the grant), else Fallback(NotInstalled)
 //!                  start error "changed since it was approved" → Fallback(PinChanged)
+//!                  start error: the approved file is missing → Fallback(NotInstalled)
+//!                  (commands that submit a job while this is pending start `ensure` at once and are queued until
+//!                  the decision when it is still pending, see `daemon::submit_pending`)
 //!                  no process grant → Fallback(NoProcessGrant)
 //! Daemon → dead connection → Reconnecting (1, 2, 4 … 60 s; ensure after the 2nd failure);
 //!          3 deaths within 10 min or crash_loop → Fallback(CrashLoop)
@@ -190,7 +194,15 @@ pub struct RootLink {
     pub bazel_warned: bool,
     /// The fallback reason whose notice was shown in this instance.
     pub noticed: Option<String>,
+    /// A connect found a daemon socket that refused the connection (a daemon ran here: it is installed).
+    pub socket_seen: bool,
+    /// Job requests of commands issued while the engine decision was pending (`Probing`/`Ensuring` with the local
+    /// engine closed), submitted to the daemon or the local engine once the decision is made (≤ [`MAX_QUEUED`]).
+    pub queued: Vec<gd_engine::Request>,
 }
+
+/// Most job requests queued while the engine decision is pending (repeated requests are kept once).
+pub const MAX_QUEUED: usize = 8;
 
 impl std::fmt::Debug for RootLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -573,7 +585,15 @@ pub fn try_connect(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> 
         let start = net.now_us();
         let r = net.connect(&name);
         budget.charge(net.now_us().saturating_sub(start));
-        let Ok(t) = r else { continue };
+        let t = match r {
+            Ok(t) => t,
+            Err(e) => {
+                if e.to_string().to_ascii_lowercase().contains("refused") {
+                    link(p, root).socket_seen = true;
+                }
+                continue;
+            }
+        };
         let client = Client::new(DaemonConn::new(t));
         // The resume token is per workspace daemon: the candidate's hash is that workspace's `w12` when the
         // candidate is the workspace socket or a known alias; a wrong token is answered `resumed: false`.
@@ -619,15 +639,19 @@ pub fn start_ensure(p: &mut Gleisdreieck, root: &str) -> Result<(), FallbackReas
         Err(e) => {
             let text = e.to_string();
             if text.contains(UNPINNED_TEXT) {
-                return Err(FallbackReason::Unpinned);
+                // The host cannot tell "not installed" from "installed after the grant" (the grant pins nothing in
+                // both cases). Only a daemon seen before says it is installed.
+                return Err(if daemon_seen(p, root) { FallbackReason::Unpinned } else { FallbackReason::NotInstalled });
             }
             if text.contains(PIN_CHANGED_TEXT) {
                 return Err(FallbackReason::PinChanged);
             }
             match e {
+                // The approved file is gone (uninstalled): `<path>: No such file or directory (os error 2)`.
+                Error::Denied(_) if missing_file(&text) => Err(FallbackReason::NotInstalled),
                 Error::Denied(_) => Err(FallbackReason::NoProcessGrant),
                 Error::NotFound(_) => Err(FallbackReason::NotInstalled),
-                _ if text.to_ascii_lowercase().contains("not found") => Err(FallbackReason::NotInstalled),
+                _ if missing_file(&text) => Err(FallbackReason::NotInstalled),
                 _ => {
                     let l = link(p, root);
                     l.start_failures += 1;
@@ -640,6 +664,25 @@ pub fn start_ensure(p: &mut Gleisdreieck, root: &str) -> Result<(), FallbackReas
             }
         }
     }
+}
+
+/// Whether a host error text says that a file is missing.
+fn missing_file(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("not found") || t.contains("no such file") || t.contains("os error 2)")
+}
+
+/// Whether there is evidence that gleisdreieck-daemon is installed on this machine: a daemon served a root of this
+/// instance, a connect found a daemon socket, or a session with the daemon of `root` was stored (a daemon started by
+/// the user or a service, before or without the `process:` grant).
+pub fn daemon_seen(p: &Gleisdreieck, root: &str) -> bool {
+    if !p.daemons.is_empty() || p.roots.get(root).and_then(|u| u.daemon.as_ref()).is_some_and(|l| l.socket_seen) {
+        return true;
+    }
+    socket_candidates(p, root).iter().any(|name| {
+        let key = name.rsplit('/').next().and_then(|n| n.strip_suffix(paths::SOCKET_SUFFIX)).unwrap_or("");
+        !key.is_empty() && stored_resume(key).is_some()
+    }) || persisted_roots().iter().any(|r| r == root)
 }
 
 /// The fallback reason of an `ensure` error code (`None` = stay Ensuring and retry).
@@ -851,6 +894,7 @@ pub fn to_daemon(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invoca
         let tooltip = super::engine_tooltip(p, root);
         crate::effects::show_status(p, root, messages::CONNECTED, &tooltip);
     }
+    super::flush_queued(p, root, ctx);
 }
 
 /// Switches `root` to the local engine for `reason` (or, with `engine = daemon`, keeps it editor-only with an error
@@ -859,7 +903,8 @@ pub fn to_fallback(p: &mut Gleisdreieck, root: &str, reason: FallbackReason, ctx
     let forced_daemon = link(p, root).v3.engine == EngineSetting::Daemon;
     drop_connection(p, root);
     if forced_daemon && reason != FallbackReason::Forced {
-        // Never Fallback: editor-only, retry in a minute.
+        // Never Fallback: editor-only, retry in a minute. Queued jobs are dropped (the status says why).
+        link(p, root).queued.clear();
         close_local(p, root, ctx);
         let now = sys::now_ms();
         let attempt = link(p, root).attempt.max(1);
@@ -876,6 +921,7 @@ pub fn to_fallback(p: &mut Gleisdreieck, root: &str, reason: FallbackReason, ctx
     super::unregister_route(root);
     persist_roots(p);
     notify_once(p, root, &reason, ctx);
+    super::flush_queued(p, root, ctx);
 }
 
 fn notify_once(p: &mut Gleisdreieck, root: &str, reason: &FallbackReason, ctx: &openidea_plugin::Invocation) {

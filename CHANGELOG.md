@@ -4,6 +4,20 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## Unreleased
+
+### Fixed
+- Plugin: with `process:gleisdreieck-daemon` granted but the daemon not installed, *Bazel: Sync* right after opening
+  failed with "not connected to gleisdreieck-daemon". Commands now decide at once (the host's start error says the
+  program is missing) and run in-IDE; a job submitted while `ensure` still runs is queued until the decision.
+- Plugin: "gleisdreieck-daemon was installed after you allowed it" only when a daemon was seen before; otherwise the
+  daemon counts as not installed (silent on small repositories, [Install instructions] on large ones and on
+  *Connect to daemon*). A removed approved program is "not installed", not "may not be started".
+- Daemon: `gleisdreieckd --version` / `-V` prints the engine version (was a usage error).
+- Daemon: a `MODULE.bazel.lock` written by Bazel during the first index (workspaces without one) no longer makes the
+  next reconciliation re-query packages and re-index external repositories; an indexed external repository is indexed
+  again only when Bazel fetched it again (its marker file changed).
+
 ## 0.1.0 — 2026-12-08
 
 First release. Plugin `gleisdreieck.bazel` 0.1.0 (OpenIDEA 0.1.58 or later, plugin API `^1.21`) and

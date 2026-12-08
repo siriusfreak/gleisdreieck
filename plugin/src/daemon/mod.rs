@@ -293,6 +293,7 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32
             {
                 // `ensure` keeps failing: the local engine serves the root meanwhile (closed again on connect).
                 bootstrap::open_local(p, root, ctx);
+                flush_queued(p, root, ctx);
             }
             tick_ensuring(p, root, ctx, &mut budget, now);
         }
@@ -742,11 +743,112 @@ fn on_other(p: &mut Gleisdreieck, root: &str, tag: &str, payload: &[u8], ctx: &I
     }
 }
 
+// ------------------------------------------------------------------------------- jobs while the decision is pending
+
+/// Whether the engine decision of `root` is pending: adoption headed for the daemon (`Probing` / `Ensuring`, the local
+/// engine stands aside) and no daemon answered `root.open` yet. Jobs submitted now can run nowhere yet.
+pub fn decision_pending(p: &Gleisdreieck, root: &str) -> bool {
+    p.roots.get(root).is_some_and(|u| {
+        matches!(u.mode, Mode::Probing | Mode::Ensuring { .. }) && u.daemon.as_ref().is_some_and(|l| l.local_closed)
+    })
+}
+
+/// A job request of a command (all callers of `events::submit` are commands) while the engine decision of `root` is
+/// pending (§7.2): the decision is advanced now — a command may start `ensure`, and a start error ("not found on PATH
+/// when this permission was allowed", a missing or changed program) decides at once; a connection made now may finish
+/// its handshake within the command's 1 s. `None` = decided: the caller submits the request as usual (to the daemon or
+/// the local engine). Still pending (`ensure` running): the request is queued, the call succeeds, and the tick that
+/// decides submits it ([`flush_queued`]).
+pub fn submit_pending(
+    p: &mut Gleisdreieck,
+    ctx: &Invocation,
+    root: &str,
+    req: &Request,
+) -> Option<Result<Option<JobId>, Error>> {
+    if !decision_pending(p, root) {
+        return None;
+    }
+    let _m = meter::enter("submit");
+    let mut budget = IpcBudget::command();
+    if link(p, root).client.is_none() && mode(p, root) == Mode::Probing {
+        bootstrap::select(p, root, ctx, &mut budget);
+    }
+    if link(p, root).client.is_none() && matches!(mode(p, root), Mode::Ensuring { .. }) {
+        // A user command does not wait for the `ensure` backoff.
+        let now = sys::now_ms();
+        let l = link(p, root);
+        l.next_ms = l.next_ms.min(now);
+        tick_ensuring(p, root, ctx, &mut budget, now);
+    }
+    let mut rounds = 0;
+    while rounds < 20 && !budget.exhausted() && decision_pending(p, root) && link(p, root).client.is_some() {
+        pump(p, root, ctx, &mut budget, 50);
+        rounds += 1;
+    }
+    if !decision_pending(p, root) {
+        return None;
+    }
+    let l = link(p, root);
+    if matches!(req, Request::Cancel(_)) {
+        // Nothing runs yet: cancelling drops what waits.
+        l.queued.clear();
+    } else if !l.queued.contains(req) && l.queued.len() < bootstrap::MAX_QUEUED {
+        l.queued.push(req.clone());
+    }
+    crate::effects::show_status(
+        p,
+        root,
+        messages::CONNECTING,
+        "Starting gleisdreieck-daemon; the requested Bazel job starts as soon as the engine is chosen.",
+    );
+    want_tick(p, root, ctx, TICK_FAST_MS);
+    Some(Ok(None))
+}
+
+/// Submits the jobs queued while the decision was pending, now that `root` is decided (daemon, local engine, or the
+/// local engine during the `ensure` grace period). Called from ticks: daemon requests are sent without waiting for
+/// their job ids (errors arrive as replies the tick reports).
+pub fn flush_queued(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
+    if decision_pending(p, root) {
+        return;
+    }
+    let jobs = std::mem::take(&mut link(p, root).queued);
+    for req in jobs {
+        let r = if is_daemon(p, root) {
+            submit_job(p, ctx, root, req, false)
+        } else {
+            crate::events::submit(p, ctx, root, req)
+        };
+        if let Err(e) = r {
+            let bound = crate::effects::window_root(ctx).as_deref() == Some(root);
+            crate::effects::notify(
+                Some(root),
+                bound,
+                gd_engine::Level::Warning,
+                "Bazel: request failed",
+                &e.to_string(),
+                &[],
+            );
+        }
+    }
+}
+
 /// A job request for a daemon-mode root (only called when [`is_daemon`]; all callers are commands). The request is
 /// sent at once; the job id is awaited ≤ 1 s (Job class from commands, §4.5), else the reply is handled by the tick.
 pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) -> Result<Option<JobId>, Error> {
+    submit_job(p, ctx, root, req, true)
+}
+
+/// [`submit`]; `wait = false` (ticks): within the tick's budget, without waiting for the job id.
+fn submit_job(
+    p: &mut Gleisdreieck,
+    ctx: &Invocation,
+    root: &str,
+    req: Request,
+    wait: bool,
+) -> Result<Option<JobId>, Error> {
     let _m = meter::enter("submit");
-    let mut budget = IpcBudget::command();
+    let mut budget = if wait { IpcBudget::command() } else { IpcBudget::tick() };
     let Some(client) = link(p, root).client.clone().filter(|c| c.with(|c| c.ready())) else {
         return Err(Error::Failed(format!(
             "{} (Bazel jobs run in gleisdreieck-daemon)",
@@ -755,18 +857,20 @@ pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) 
     };
     let settings = crate::events::settings_of(p, root);
     let r = root.to_string();
+    let tag = || if wait { Purpose::Wait } else { Purpose::Other(r.clone(), "job") };
     let id = client.with(|c| -> Result<Option<u64>, client::CallError> {
         let job = |mode: gd_proto::SyncMode| m::SyncStartParams { root: r.clone(), mode, interactive: true };
-        let tag = Purpose::Wait;
         Ok(Some(match req {
-            Request::QuickSync => c.send::<m::SyncStart>(&job(gd_proto::SyncMode::Quick), tag, &mut budget)?,
+            Request::QuickSync => c.send::<m::SyncStart>(&job(gd_proto::SyncMode::Quick), tag(), &mut budget)?,
             Request::Sync { build } => {
-                c.send::<m::SyncStart>(&job(gd_proto::SyncMode::Full { build }), tag, &mut budget)?
+                c.send::<m::SyncStart>(&job(gd_proto::SyncMode::Full { build }), tag(), &mut budget)?
             }
             Request::SyncPatterns { patterns, .. } => {
-                c.send::<m::SyncStart>(&job(gd_proto::SyncMode::Patterns { patterns }), tag, &mut budget)?
+                c.send::<m::SyncStart>(&job(gd_proto::SyncMode::Patterns { patterns }), tag(), &mut budget)?
             }
-            Request::Build { patterns, title } => return send_build(c, &r, patterns, title, &mut budget).map(Some),
+            Request::Build { patterns, title } => {
+                return send_build(c, &r, patterns, title, tag(), &mut budget).map(Some);
+            }
             Request::Command { args, title, channel, diagnostics } => c.send::<m::BazelCommand>(
                 &m::BazelCommandParams {
                     root: r.clone(),
@@ -779,7 +883,7 @@ pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) 
                     },
                     diagnostics,
                 },
-                tag,
+                tag(),
                 &mut budget,
             )?,
             Request::Cancel(job) => {
@@ -796,7 +900,7 @@ pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) 
                 }
                 c.send::<m::ModelWriteM>(
                     &m::ModelWriteParams { root: r.clone(), files, force: false },
-                    tag,
+                    tag(),
                     &mut budget,
                 )?
             }
@@ -819,8 +923,8 @@ pub fn submit(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, req: Request) 
         }))
     });
     let id = match id {
-        Ok(Some(id)) => id,
-        Ok(None) => {
+        Ok(Some(id)) if wait => id,
+        Ok(_) => {
             want_tick(p, root, ctx, TICK_FAST_MS);
             return Ok(None);
         }
@@ -864,13 +968,14 @@ fn send_build(
     root: &str,
     patterns: Vec<String>,
     title: String,
+    tag: Purpose,
     budget: &mut IpcBudget,
 ) -> Result<u64, client::CallError> {
     let size: usize = patterns.iter().map(|p| p.len() + 3).sum();
     if patterns.len() <= 100 && size <= FILES_CHUNK_BYTES {
         return c.send::<m::BuildStart>(
             &m::BuildStartParams { root: root.to_string(), patterns, stage_id: None, title },
-            Purpose::Wait,
+            tag,
             budget,
         );
     }
@@ -880,7 +985,7 @@ fn send_build(
     }
     c.send::<m::BuildStart>(
         &m::BuildStartParams { root: root.to_string(), patterns: Vec::new(), stage_id: Some(stage_id), title },
-        Purpose::Wait,
+        tag,
         budget,
     )
 }

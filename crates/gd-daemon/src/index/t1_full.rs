@@ -120,6 +120,12 @@ pub struct FullT1 {
     /// Indexer time between a shard's end and the next submission (or the commit), per shard: the part of the
     /// daemon share (§1.4 rule 3) that is ours rather than the lanes' P2 gap or the store commit.
     pub between: Vec<std::time::Duration>,
+    /// Main repository: `MODULE.bazel.lock` as Bazel left it after the package list (`None` = not captured, e.g. a
+    /// resumed run). The commit records it as the lockfile "as last seen": the new base reflects that resolution, so
+    /// a lockfile that Bazel created or extended during this run is no repository change (post-release: the first
+    /// `bazel` run of a workspace without a lockfile writes one, and the next reconciliation re-queried every package
+    /// using an external repository and re-indexed the indexed external repositories).
+    pub lockfile: Option<Option<String>>,
 }
 
 impl FullT1 {
@@ -409,6 +415,7 @@ impl Driver {
                         requery: BTreeSet::new(),
                         ended: None,
                         between: Vec::new(),
+                        lockfile: None,
                     });
                     self.next_shard();
                     return;
@@ -457,6 +464,7 @@ impl Driver {
             requery: BTreeSet::new(),
             ended: None,
             between: Vec::new(),
+            lockfile: None,
         });
         self.status(Phase::Indexing { done: 0, total: None }, format!("Index: refreshing ({reason})"), true);
     }
@@ -501,6 +509,9 @@ impl Driver {
             }
         }
         let repo = full.repo.clone();
+        if repo.is_empty() {
+            full.lockfile = Some(std::fs::read_to_string(self.cfg.workspace.join("MODULE.bazel.lock")).ok());
+        }
         let mut local: Vec<String> = Vec::new();
         let mut packages: Vec<String> = if repo.is_empty() {
             e.packages.into_iter().filter(|p| !p.starts_with("@@") && !t0_skipped_package(p)).collect()
@@ -899,6 +910,9 @@ impl Driver {
             Ok(g) => {
                 let _ = std::fs::remove_file(self.cfg.t1_job_path());
                 if repo.is_empty() {
+                    if let Some(lock) = full.lockfile.take() {
+                        self.save_lock_copy(lock.as_deref());
+                    }
                     let commit = self.t0.commit.clone();
                     let gcd = self.t0.git_common_dir.clone();
                     let walk_ms = self.t0.walk_ms;

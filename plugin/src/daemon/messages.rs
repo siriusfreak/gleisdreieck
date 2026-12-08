@@ -159,6 +159,20 @@ pub fn fallback_notice(reason: &FallbackReason, large: bool) -> Option<Notice> {
     })
 }
 
+/// What `daemon-connect` shows when gleisdreieck-daemon is not installed (small repositories fall back silently, so
+/// this answers the user's explicit request). The host cannot tell "not installed" from "installed after the
+/// permission was allowed" (both leave the grant without a program), hence the second sentence.
+pub fn not_installed_notice() -> Notice {
+    notice(
+        Level::Info,
+        "gleisdreieck-daemon is not installed",
+        "Bazel runs in the IDE. To use the daemon, install gleisdreieck-daemon. If you allowed \
+         'process:gleisdreieck-daemon' before installing it, select that permission again in Settings › Plugins."
+            .to_string(),
+        &[("Install instructions", cmd::INSTALL_HELP), ("Open permissions", cmd::OPEN_PERMISSIONS)],
+    )
+}
+
 /// The one status warning when the daemon's Bazel program changed since first use (E-11, F-m5).
 pub fn bazel_changed_notice(path: &str) -> Notice {
     notice(
@@ -211,7 +225,9 @@ pub fn reason_text(reason: &FallbackReason) -> String {
         FallbackReason::NotInstalled => "gleisdreieck-daemon is not installed".into(),
         FallbackReason::NoProcessGrant => "gleisdreieck-daemon is not running and may not be started".into(),
         FallbackReason::PinChanged => "gleisdreieck-daemon changed since it was approved".into(),
-        FallbackReason::Unpinned => "gleisdreieck-daemon was installed after it was allowed".into(),
+        FallbackReason::Unpinned => {
+            "gleisdreieck-daemon was installed after it was allowed; select its permission again".into()
+        }
         FallbackReason::OtherHost { host } => format!("the daemon runs on {host}"),
         FallbackReason::AlreadyRunning { state_dir } => format!("a daemon with state directory {state_dir} runs"),
         FallbackReason::PathTooLong { limit } => format!("home directory path longer than {limit} characters"),

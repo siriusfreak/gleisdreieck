@@ -47,7 +47,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../..");
 const { StdioHost } = await import(join(ROOT, "tools/runtime-e2e/lib/stdio-host.mjs"));
 const { readManifest } = await import(join(ROOT, "tools/runtime-e2e/lib/package.mjs"));
-const { attributeLate, completionPrefix, daemonLogPath, hostCrashes, indexTargetItems, lockFor, notVerifiable, parseDaemonLatency, parseProfLines, pickBuild, scopeProjectView } = await import(
+const { attributeLate, completionPrefix, daemonLogPath, hostCrashes, indexTargetItems, lockFor, notVerifiable, parseDaemonLatency, parseProfLines, pickBuild, reindexLines, scopeProjectView } = await import(
   join(HERE, "checklist-lib.mjs")
 );
 
@@ -402,9 +402,13 @@ async function main() {
       }, 30_000, 100);
       num("reopen_to_connected_ms", Date.now() - t);
       await sleep(3000);
-      // `built_at_ms` alone can be 0 on both sides (vacuous): also require that the daemon log shows no T1 work
-      // (shards or a full-T1 commit) after the close.
-      const t1Lines = daemonLog().slice(logMark).split("\n").filter((l) => /index: (shard|full T1)/.test(l));
+      // `built_at_ms` alone can be 0 on both sides (vacuous): also require that the daemon log shows no repeated T1
+      // work after the close: no main-repository T1 (shards or commit) and no second index of an external repository.
+      // A first, lazy index of an external repository (`indexExternalRepos = onDemand`) is no re-index (post-release:
+      // `@@rules_java+` on ws-multilang, first indexed right after the reopen); it is reported as `lazyExternal`.
+      const log = daemonLog();
+      const t1Lines = reindexLines(log.slice(0, logMark), log.slice(logMark));
+      const lazyExternal = log.slice(logMark).split("\n").filter((l) => /index: full T1 @@/.test(l) && !t1Lines.includes(l));
       // The host restarts a crashed instance, which then reconnects: a reconnect alone does not prove the reopen was
       // clean (gate round 1: "timed out after 500ms" about 1 s after every reopen on R100k).
       const crashes = crashedLines(h, crashMark);
@@ -414,6 +418,7 @@ async function main() {
         pid: lockInfo()?.pid,
         builtAt: [built, builtAt()],
         t1Lines: t1Lines.slice(0, 4),
+        lazyExternal: lazyExternal.slice(0, 4),
         crashes: crashes.slice(0, 5),
         slow: ed2.stats().slow,
       });

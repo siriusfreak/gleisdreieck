@@ -93,15 +93,18 @@ pub enum FallbackReason {
     Forced,
     /// No `ipc:` grant.
     NoIpcGrant,
-    /// `gleisdreieck-daemon` is not installed.
+    /// `gleisdreieck-daemon` is not installed: the approved program is missing, the launcher finds no engine
+    /// (`engine_missing`), or the grant has no program (host: "was not found on PATH when this permission was
+    /// allowed") and no daemon was ever seen (`bootstrap::daemon_seen`).
     NotInstalled,
     /// No `process:gleisdreieck-daemon` grant (and no running daemon).
     NoProcessGrant,
     /// The host refuses the launcher: "changed since it was approved".
     PinChanged,
-    /// The `process:` grant has no pin: the launcher was not on PATH when the permission was allowed (F-M5, E-10).
-    /// Detected from the host's `failed` text "was not found on PATH when this permission was allowed"
-    /// (`_ref/openidea/crates/ide-host/src/plugins/api.rs:1532-1540`).
+    /// The `process:` grant has no pin: the launcher was not on PATH when the permission was allowed (F-M5, E-10),
+    /// and it is installed now. Detected from the host's `failed` text "was not found on PATH when this permission
+    /// was allowed" (`_ref/openidea/crates/ide-host/src/plugins/api.rs:1532-1540`) plus evidence of an installed
+    /// daemon (`bootstrap::daemon_seen`); without that evidence the same text means [`FallbackReason::NotInstalled`].
     Unpinned,
     /// The workspace's daemon runs on another host sharing this home directory (F-M8, E-24).
     OtherHost {

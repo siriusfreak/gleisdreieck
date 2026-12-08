@@ -1,7 +1,11 @@
 //! External repositories (docs/DESIGN-v3-daemon.md §5.4.2, S-21; `indexExternalRepos = onDemand`): `@repo//...`
 //! is indexed into its own base **implicitly** (a request names `@repo`) only when the repository is already fetched
 //! (`<output_base>/external/<canonical>/` and `@<canonical>.marker` exist); otherwise only the explicit `index.repo`
-//! (which may download) indexes it. Repository bases are invalidated per repository by lockfile diffs (§5.5.2).
+//! (which may download) indexes it. Repository bases are invalidated per repository by lockfile diffs (§5.5.2), but
+//! only when Bazel's marker file of the fetched repository (`<output_base>/external/@<canonical>.marker`, rewritten
+//! whenever Bazel fetches the repository again) changed since it was indexed: a lockfile that merely appears (the first
+//! `bazel` run of a workspace without one writes it) or records an unchanged repository re-indexes nothing. A repository
+//! whose lockfile entry changed but which Bazel did not fetch again yet is re-checked on its next use.
 //!
 //! The output base comes from one `bazel info output_base` on the main lane (P2), asked the first time it is needed.
 
@@ -21,17 +25,62 @@ pub struct ExtState {
     waiting: BTreeSet<String>,
     indexed: BTreeSet<String>,
     unfetched: BTreeSet<String>,
+    /// Marker hash of each indexed repository when it was indexed (absent: unknown).
+    markers: std::collections::BTreeMap<String, u64>,
+    /// Indexed repositories named by a lockfile diff while their fetched contents were unchanged: re-checked on use.
+    suspect: BTreeSet<String>,
+}
+
+/// fnv1a64 of Bazel's marker file of the fetched repository `canonical` (`None`: not fetched or unreadable).
+pub fn marker_hash(output_base: &Path, canonical: &str) -> Option<u64> {
+    let bytes = std::fs::read(output_base.join("external").join(format!("@{canonical}.marker"))).ok()?;
+    Some(gd_core::fnv1a64(&bytes))
 }
 
 impl ExtState {
-    /// A repository base was committed.
+    /// A repository base was committed (its marker is remembered when the output base is known).
     pub fn indexed(&mut self, canonical: &str) {
         self.indexed.insert(canonical.to_string());
+        self.suspect.remove(canonical);
+        match self.output_base.as_deref().and_then(|ob| marker_hash(ob, canonical)) {
+            Some(h) => self.markers.insert(canonical.to_string(), h),
+            None => self.markers.remove(canonical),
+        };
     }
 
-    /// Indexed repositories among the names of a lockfile diff.
-    pub fn indexed_among(&self, names: &BTreeSet<String>) -> Vec<String> {
-        self.indexed.iter().filter(|r| names.contains(*r)).cloned().collect()
+    /// Indexed repositories among the names of a lockfile diff that must be indexed again: those Bazel fetched again
+    /// since they were indexed (marker changed or gone) or whose marker is unknown. The others are unchanged on disk;
+    /// they are re-checked on their next use ([`ExtState::refetched`]), since Bazel fetches a repository whose lockfile
+    /// entry changed only when it next needs it.
+    pub fn stale_among(&mut self, names: &BTreeSet<String>) -> Vec<String> {
+        let hit: Vec<String> = self.indexed.iter().filter(|r| names.contains(*r)).cloned().collect();
+        let mut out = Vec::new();
+        for r in hit {
+            let now = self.output_base.as_deref().and_then(|ob| marker_hash(ob, &r));
+            if now.is_some() && now == self.markers.get(&r).copied() {
+                crate::lifecycle::log::line(&format!(
+                    "index: lockfile changed; @@{r} unchanged since it was indexed (checked again on its next use)"
+                ));
+                self.suspect.insert(r);
+            } else {
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    /// Whether the indexed repository `canonical`, named by a lockfile diff while unchanged on disk, was fetched again
+    /// since (its marker changed): it must be indexed again. Cheap for every other repository (no file access).
+    pub fn refetched(&mut self, canonical: &str) -> bool {
+        if !self.suspect.contains(canonical) {
+            return false;
+        }
+        let Some(now) = self.output_base.as_deref().and_then(|ob| marker_hash(ob, canonical)) else { return false };
+        if self.markers.get(canonical) == Some(&now) {
+            return false;
+        }
+        self.suspect.remove(canonical);
+        true
     }
 
     /// The output base, once known.
@@ -104,9 +153,12 @@ impl Driver {
         let name = name.split("//").next().unwrap_or(name).trim_start_matches('@').to_string();
         if !is_repo_name(&name)
             || !self.shared.external_repos.load(std::sync::atomic::Ordering::SeqCst)
-            || self.ext.indexed.contains(&name)
             || self.ext.unfetched.contains(&name)
         {
+            return;
+        }
+        if self.ext.indexed.contains(&name) {
+            self.reindex_if_refetched(&name);
             return;
         }
         match self.ext.output_base.clone() {
@@ -115,7 +167,7 @@ impl Driver {
                     self.queue_full(canonical, "fetched external repository".into());
                     self.pump();
                 }
-                Some(_) => {}
+                Some(canonical) => self.reindex_if_refetched(&canonical),
                 None => {
                     self.ext.unfetched.insert(name);
                 }
@@ -124,6 +176,14 @@ impl Driver {
                 self.ext.waiting.insert(name);
                 self.ask_output_base();
             }
+        }
+    }
+
+    /// An indexed repository that a lockfile diff named is indexed again once Bazel fetched it again.
+    fn reindex_if_refetched(&mut self, canonical: &str) {
+        if self.ext.refetched(canonical) {
+            self.queue_full(canonical.to_string(), "external repository fetched again after a lockfile change".into());
+            self.pump();
         }
     }
 
@@ -173,6 +233,48 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gd-extrepo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("external").join("rules_java+")).unwrap_or_default();
+        d
+    }
+
+    fn mark(ob: &Path, repo: &str, text: &str) {
+        std::fs::write(ob.join("external").join(format!("@{repo}.marker")), text).unwrap_or_default();
+    }
+
+    /// Post-release (§13.3 item 3 on ws-multilang): the first sync of a workspace without `MODULE.bazel.lock` writes
+    /// one; the reconciliation after reopening saw every repository in it as changed and indexed `@@rules_java+` again
+    /// although Bazel had not fetched it again. Only a changed marker re-indexes.
+    #[test]
+    fn a_lockfile_diff_reindexes_only_repositories_fetched_again() {
+        let ob = tmp("stale");
+        mark(&ob, "rules_java+", "abc 1\n");
+        let mut st = ExtState { output_base: Some(ob.clone()), ..Default::default() };
+        st.indexed("rules_java+");
+        st.indexed("unknown+"); // no marker: unknown
+        let names: BTreeSet<String> =
+            ["rules_java", "rules_java+", "rules_java~", "unknown+", "other+"].iter().map(|s| s.to_string()).collect();
+        // Unchanged on disk: kept; unknown: indexed again (as before).
+        assert_eq!(st.stale_among(&names), ["unknown+"]);
+        assert!(!st.refetched("rules_java+"), "still the indexed contents");
+        assert!(!st.refetched("other+"), "not named by a lockfile diff");
+        // Bazel fetches it again (new marker): the next use indexes it again, once.
+        mark(&ob, "rules_java+", "def 2\n");
+        assert!(st.refetched("rules_java+"));
+        assert!(!st.refetched("rules_java+"));
+        st.indexed("rules_java+");
+        // Fetched again before the lockfile diff is seen: indexed again at once.
+        mark(&ob, "rules_java+", "ghi 3\n");
+        assert_eq!(st.stale_among(&names), ["rules_java+", "unknown+"]);
+        // Without a known output base nothing can be compared: indexed again.
+        let mut blind = ExtState::default();
+        blind.indexed("rules_java+");
+        assert_eq!(blind.stale_among(&names), ["rules_java+"]);
+        let _ = std::fs::remove_dir_all(&ob);
+    }
 
     #[test]
     fn repo_names() {

@@ -1714,7 +1714,11 @@ on adoption(root), and on activate() for roots without a connection:
                                             | engine_missing | other_host | already_running
                                                                             → Fallback(<code>)  (§7.4 message)
      host start error "…was not found on PATH when this permission was allowed…"
-                                         → Fallback(Unpinned)
+                                         → Fallback(Unpinned) when a daemon was seen before (it is installed),
+                                           else Fallback(NotInstalled) (the host text is the same for both)
+     host start error: the approved file is missing → Fallback(NotInstalled)
+     a command submitting a job meanwhile starts ensure at once (a start error decides now), else the job is
+     queued until the decision (daemon or local engine) and runs there
      host start error "changed since it was approved"
                                          → Fallback(PinChanged)
      else (no process grant)             → Fallback(NotInstalled | NoProcessGrant)
@@ -1739,7 +1743,7 @@ not want a background process set `engine = inIde`.
 | Large repo (BUILD files ≥ 10 000 or `TooLarge`) and `NotInstalled` | "Large Bazel repository" — "This repository is too large for the in-IDE engine. Install gleisdreieck-daemon on the machine where the project is located to index all targets." [Install instructions] (`host::open_url` docs) [Grant access] [Keep in-IDE mode] |
 | `NoIpcGrant` / `NoProcessGrant` and large | same text, primary action [Grant access] |
 | `PinChanged` (host: "changed since it was approved") | "gleisdreieck-daemon changed since you approved it" — "Confirm it again in Settings › Plugins to keep using the daemon." [Grant access] |
-| `Unpinned` (F-M5, E-10) | "gleisdreieck-daemon was installed after you allowed it" — "Clear 'process:gleisdreieck-daemon' in Settings › Plugins and select it again. If the daemon is not on PATH, choose its file there." [Open permissions] (`host::open_permissions`) |
+| `Unpinned` (F-M5, E-10; only with evidence of an installed daemon, else `NotInstalled`: silent on small repositories, *Connect to daemon* shows "gleisdreieck-daemon is not installed" [Install instructions] [Open permissions]) | "gleisdreieck-daemon was installed after you allowed it" — "Clear 'process:gleisdreieck-daemon' in Settings › Plugins and select it again. If the daemon is not on PATH, choose its file there." [Open permissions] (`host::open_permissions`) |
 | `OtherHost` | "gleisdreieck-daemon for this workspace runs on <host>, which shares your home directory. Using the in-IDE engine here. Set GLEISDREIECK_STATE_DIR to a local directory or use a local home to run a daemon on this machine." [Show daemon log] |
 | `AlreadyRunning` | "A gleisdreieck-daemon started with a different cache directory (<state_dir>) already serves this workspace. Stop it (`gleisdreieck-daemon stop`) or start it the same way as the IDE." [Show daemon log] |
 | `PathTooLong` | "Cannot use gleisdreieck-daemon: your home directory path is too long for a local socket (limit <computed> characters). Using the in-IDE engine." |

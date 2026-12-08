@@ -1,6 +1,6 @@
-//! `gleisdreieckd` entry point: `ensure | serve | stop | status | print-meta | index` (docs/DESIGN-v3-daemon.md
-//! §3.1, §3.3; WP22). Every subcommand prints one JSON line (`ensure`: the frozen bootstrap line); exit codes: 0 ok,
-//! 2 usage, 3 error.
+//! `gleisdreieckd` entry point: `ensure | serve | stop | status | print-meta | index` and `--version`
+//! (docs/DESIGN-v3-daemon.md §3.1, §3.3; WP22). Every subcommand prints one JSON line (`ensure`: the frozen bootstrap
+//! line), `--version` one plain text line; exit codes: 0 ok, 2 usage, 3 error.
 //!
 //! [`Wiring`] connects the daemon's packages to the server: the query handlers (WP22), the two Bazel lanes (WP22b),
 //! the indexer (WP23: T0/T1, `files.changed`, `index.repo`) and sync/builds/runs (WP24b: T2/T3, whose aspect commits
@@ -120,6 +120,7 @@ fn main() -> ExitCode {
             let (l, c) = cli::print_meta();
             print(&l, c)
         }
+        Cmd::Version => print(&cli::version_line(), 0),
         Cmd::Usage(msg) => {
             eprintln!("{msg}");
             print(&EnsureLine::error(EnsureCode::BadArgs, msg.lines().next().unwrap_or("usage")).to_line(), 2)

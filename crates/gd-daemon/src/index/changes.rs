@@ -448,7 +448,8 @@ impl Driver {
         a
     }
 
-    fn save_lock_copy(&mut self, lock: Option<&str>) {
+    /// Records `lock` as the lockfile "as last seen" (the per-repository diff compares against it).
+    pub(crate) fn save_lock_copy(&mut self, lock: Option<&str>) {
         let path = self.cfg.lock_copy();
         match lock {
             Some(t) => {
@@ -549,7 +550,7 @@ impl Driver {
         if changes.iter().any(|c| c.path == "MODULE.bazel.lock")
             && let Ok(repos) = gd_sync::affected::changed_repos(lock_before.unwrap_or(""), lock_after.unwrap_or(""))
         {
-            for r in self.ext.indexed_among(&repos) {
+            for r in self.ext.stale_among(&repos) {
                 self.queue_full(r, "lockfile changed".into());
             }
         }

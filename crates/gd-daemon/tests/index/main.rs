@@ -725,6 +725,50 @@ fn rpc_read_methods_and_index_events_through_the_server() {
     server.stop();
 }
 
+/// Post-release (§13.3 item 3 on ws-multilang): a workspace without `MODULE.bazel.lock` gets one from the first Bazel
+/// command (the T1 package list). The lockfile "as last seen" stayed absent, so the next reconciliation (reopening the
+/// project) diffed the new lockfile against nothing: every repository in it counted as changed, every package using
+/// one was re-queried and the indexed external repositories were indexed again. The full T1 records the lockfile
+/// Bazel left after its package list.
+#[test]
+fn a_lockfile_written_during_the_first_index_is_no_change() {
+    let env = Env::new("lockfile", GEN, json!({}));
+    let lock = |name: &str| format!("\"https://bcr.bazel.build/modules/{name}/1.0/MODULE.bazel\": \"h-{name}\"");
+    let text = format!(
+        "{{\"lockFileVersion\": 18, \"registryFileHashes\": {{{}, {}}}, \"moduleExtensions\": {{}}}}\n",
+        lock("ext_000"),
+        lock("ext_001")
+    );
+    let cfg = env.config(&env.ws, &env.state);
+    let copy = cfg.lock_copy();
+    let ix = Ix::start_gated(&env, cfg);
+    // The T0 walk ran (its hint base is installed) with no lockfile in the workspace.
+    assert!(wait_until(|| ix.query.snapshot().is_ok_and(|s| s.stats().packages > 0), LONG), "T0 base");
+    assert!(ix.ix.flush(Duration::from_secs(10)));
+    assert!(!copy.exists(), "no lockfile seen yet");
+    // "Bazel" writes the lockfile before the first full T1 lists the packages.
+    std::fs::write(env.ws.join("MODULE.bazel.lock"), &text).unwrap();
+    ix.ix.set_gate(|| true);
+    assert!(ix.wait_complete(LONG));
+    assert_eq!(std::fs::read_to_string(&copy).ok().as_deref(), Some(text.as_str()), "recorded by the full T1");
+    // Reopening: the reconciliation finds nothing to re-query.
+    let deltas = env.query_ends("/shards/d-").len();
+    let r = ix.ix.files_changed(vec![], true, Duration::from_secs(30));
+    assert_eq!(r.affected_packages, 0, "{r:?}");
+    assert!(ix.settle(LONG));
+    assert_eq!(env.query_ends("/shards/d-").len(), deltas, "no delta query");
+    // A real change of the lockfile afterwards is still one.
+    std::fs::write(env.ws.join("MODULE.bazel.lock"), text.replace("h-ext_000", "h-ext_000-v2")).unwrap();
+    let r = ix.ix.files_changed(vec![], true, Duration::from_secs(30));
+    assert!(ix.settle(LONG));
+    assert_ne!(
+        std::fs::read_to_string(&copy).ok().as_deref(),
+        Some(text.as_str()),
+        "the changed lockfile is the one seen now ({r:?})"
+    );
+    ix.stop();
+}
+
 /// Reconciliation through git (§5.5.1 (b)/(c)): edits nobody reported are found by `files.changed{reconcile}`.
 #[test]
 fn reconciliation_via_git_finds_unreported_edits() {

@@ -164,6 +164,10 @@ fn connect(
     bootstrap::drop_connection(p, root);
     p.roots.entry(root.to_string()).or_default().mode = Mode::Probing;
     bootstrap::select(p, root, ctx, budget);
+    if link(p, root).client.is_none() && matches!(mode(p, root), Mode::Ensuring { .. }) {
+        // A command starts `ensure` at once: a start error (not installed, unpinned, changed) decides now.
+        super::tick_ensuring(p, root, ctx, budget, super::sys::now_ms());
+    }
     // A command may wait for the handshake (≤ 1 s): the user sees the result at once.
     let mut rounds = 0;
     while rounds < 20 && !budget.exhausted() && !matches!(mode(p, root), Mode::Daemon | Mode::Fallback(_)) {
@@ -174,6 +178,13 @@ fn connect(
         rounds += 1;
     }
     want_tick(p, root, ctx, super::TICK_FAST_MS);
+    let large = p.engine.project(root).is_some_and(gd_engine::ProjectState::is_large);
+    let reason = crate::state::FallbackReason::NotInstalled;
+    if mode(p, root) == Mode::Fallback(reason.clone()) && messages::fallback_notice(&reason, large).is_none() {
+        // The silent small-repository fallback does not answer an explicit "Connect to daemon".
+        let n = messages::not_installed_notice();
+        crate::effects::notify(Some(root), true, n.level, &n.title, &n.body, &n.actions);
+    }
     Ok(Some(format!("{:?}", mode(p, root))))
 }
 
