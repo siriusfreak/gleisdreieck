@@ -14,13 +14,12 @@ fn synced(io: &mut FakeIo) -> Engine {
     e
 }
 
-/// Queues the transcripts of a second full sync in the same session (info, query, mod dump, mod graph) + `build`.
+/// Queues the transcripts of a second full sync in the same session (info, query, mod dump) + `build`.
 fn second_sync(io: &mut FakeIo, build: Transcript) {
     io.advance(120_000);
     io.push_transcript(transcript("01-info.json"));
     io.push_transcript(transcript("07-query.json"));
     io.push_transcript(transcript("04-mod.json"));
-    io.push_transcript(transcript("05-mod.json"));
     io.push_transcript(build);
 }
 
@@ -294,6 +293,7 @@ fn project_below_the_workspace_root() {
     let line = r#"{"type":"RULE","rule":{"name":"@@//sub:g","ruleClass":"genrule","location":"$WORKSPACE/sub/BUILD.bazel:1:8","attribute":[]}}"#;
     io.push_transcript(Transcript::simple(&["query", "--query_file="], &format!("{line}\n"), "", 0));
     io.push_transcript(transcript("04-mod.json"));
+    // MODULE.bazel lies above the project root without an `fs.read` grant: `mod graph` gives the dependencies.
     io.push_transcript(transcript("05-mod.json"));
     let info_path = format!("{}/bazel-out/k8-fastbuild/bin/sub/g.intellij-info.txt", crate::fake::FAKE_EXEC_ROOT);
     let info = r#"{"key":{"label":"@@//sub:g"},"kind":"genrule","build_file_artifact_location":{"relative_path":"sub/BUILD","is_source":true}}"#;
@@ -429,7 +429,7 @@ fn gazelle_failure_is_a_warning() {
         "directories:\n  .\nderive_targets_from_directories: true\ngazelle_target: //:gazelle\n",
     );
     io.push_transcript(Transcript::simple(&["run", "--tool_tag="], "", "ERROR: no such target '//:gazelle'\n", 1));
-    for t in ["07-query.json", "04-mod.json", "05-mod.json", "06-build.json", "09-mod.json"] {
+    for t in ["07-query.json", "04-mod.json", "06-build.json", "09-mod.json"] {
         io.push_transcript(transcript(t));
     }
     let mut e = Engine::new();
@@ -454,7 +454,7 @@ fn probe_tag_filters_reach_the_sync_build() {
     io.push_transcript(
         Transcript::simple(&["build", "--tool_tag="], "", "", 0).write_from_arg("--build_event_json_file", probe_bep),
     );
-    for t in ["07-query.json", "04-mod.json", "05-mod.json", "06-build.json", "09-mod.json"] {
+    for t in ["07-query.json", "04-mod.json", "06-build.json", "09-mod.json"] {
         io.push_transcript(transcript(t));
     }
     let mut e = Engine::new();
@@ -490,7 +490,7 @@ fn local_repositories_are_discovered() {
     let dep_abs = format!("{}/bazel-out/k8/bin/external/mylib+/lib.intellij-info.txt", crate::fake::FAKE_EXEC_ROOT);
     infos.push((dep_abs.clone(), dep_info.to_string()));
     let show = "## @@mylib+:\nlocal_repository(\n  name = \"mylib+\",\n  path = \"third_party/mylib\",\n)\n";
-    let mut io = io_with(&["01-info.json", "02-build.json", "07-query.json", "04-mod.json", "05-mod.json"]);
+    let mut io = io_with(&["01-info.json", "02-build.json", "07-query.json", "04-mod.json"]);
     let abs: Vec<String> = infos.iter().map(|(a, _)| io.substitute(a)).collect();
     let abs_ref: Vec<&str> = abs.iter().map(String::as_str).collect();
     io.push_transcript(build_transcript(
@@ -609,7 +609,6 @@ fn mutated_outputs_never_panic() {
         let mut io = io_with(&["01-info.json", "02-build.json"]);
         io.push_transcript(Transcript::simple(&["query", "--query_file="], q, "", 0));
         io.push_transcript(transcript("04-mod.json"));
-        io.push_transcript(transcript("05-mod.json"));
         let mutated: Vec<(String, String)> = infos
             .iter()
             .enumerate()

@@ -38,12 +38,30 @@ pub struct Command {
     pub program: Option<PathBuf>,
     /// Keep `optionsParsed` events in the BEP tail (the options probe).
     pub keep_options: bool,
+    /// Stop the command after this long ([`gd_bazel_cli::timeouts`]; queueing in the lanes and waiting for the server
+    /// lock do not count): it is cancelled like a user cancel and the result has [`Run::timed_out`].
+    pub timeout: Option<Duration>,
 }
 
 impl Command {
     /// A command with no files, no BEP and 16 MiB of stdout.
     pub fn new(inv: Invocation, spec: JobSpec) -> Command {
-        Command { inv, spec, files: Vec::new(), bep: None, stdout_max: 16 << 20, program: None, keep_options: false }
+        Command {
+            inv,
+            spec,
+            files: Vec::new(),
+            bep: None,
+            stdout_max: 16 << 20,
+            program: None,
+            keep_options: false,
+            timeout: None,
+        }
+    }
+
+    /// The command with a time limit of `secs`.
+    pub fn timed(mut self, secs: u64) -> Command {
+        self.timeout = Some(Duration::from_secs(secs));
+        self
     }
 }
 
@@ -108,6 +126,8 @@ pub struct Run {
     pub expected_skip: bool,
     /// The driver asked the lanes to cancel the job.
     pub cancelled: bool,
+    /// The driver stopped the command after [`Command::timeout`] (not a cancel).
+    pub timed_out: bool,
     /// Attempts started.
     pub attempts: u32,
     /// Wall time from submission to the end.
@@ -139,9 +159,9 @@ impl Run {
             .or_else(|| self.pattern_errors.first().map(|(_, m)| m.clone()))
     }
 
-    /// Cancelled (by the driver, `job.cancel`, an untrusted/closed root or shutdown).
+    /// Cancelled (by the driver, `job.cancel`, an untrusted/closed root or shutdown); a timeout is not a cancel.
     pub fn was_cancelled(&self) -> bool {
-        self.cancelled || self.end.as_ref().is_none_or(|e| e.cancelled)
+        self.cancelled || (!self.timed_out && self.end.as_ref().is_none_or(|e| e.cancelled))
     }
 
     fn classify(&mut self, line: &str, prefix: &str) {
@@ -296,7 +316,9 @@ impl BepFollower {
 }
 
 /// Runs `cmd` through `lanes` and waits for its end. `cancel` is checked every [`BEP_POLL`]: once set, the job is
-/// cancelled (SIGINT to Bazel's process group, SIGKILL after 5 s). `bep` receives the tailed BEP of every attempt;
+/// cancelled (SIGINT to Bazel's process group, SIGKILL after 5 s); so is a command running longer than its
+/// [`Command::timeout`] (counted from the attempt's start, without the time Bazel waits for the server lock: the clock
+/// restarts at the first stderr line after a lock message). `bep` receives the tailed BEP of every attempt;
 /// `prefix` is the package prefix for the `.bazelbsp` skip detection; `on_job` gets the lanes job id at once.
 pub fn run(
     lanes: &Lanes,
@@ -311,6 +333,7 @@ pub fn run(
     let bep_path = cmd.bep.clone();
     let stdout_max = cmd.stdout_max;
     let keep_options = cmd.keep_options;
+    let timeout = cmd.timeout;
     let follow = |p: &Path| if keep_options { BepFollower::keeping_options(p) } else { BepFollower::new(p) };
     let body = Body { inv: cmd.inv, files: cmd.files, bep: cmd.bep, program: cmd.program, tx };
     let job = lanes.submit(cmd.spec, Box::new(body));
@@ -325,6 +348,7 @@ pub fn run(
         pattern_errors: Vec::new(),
         expected_skip: false,
         cancelled: false,
+        timed_out: false,
         attempts: 0,
         elapsed: Duration::ZERO,
         wall: Duration::ZERO,
@@ -332,9 +356,20 @@ pub fn run(
     let mut raw_stdout: Vec<u8> = Vec::new();
     let mut follower = bep_path.as_deref().map(follow);
     let mut last_poll = Instant::now();
+    // Start of the timeout clock (`None`: no attempt running, or waiting for the server lock).
+    let mut clock: Option<Instant> = None;
+    let mut lock_wait = false;
     loop {
         if cancel.load(Ordering::Relaxed) && !run.cancelled {
             run.cancelled = true;
+            lanes.cancel(job);
+        }
+        if let (Some(limit), Some(at)) = (timeout, clock)
+            && !run.timed_out
+            && !run.cancelled
+            && at.elapsed() >= limit
+        {
+            run.timed_out = true;
             lanes.cancel(job);
         }
         // Tail the BEP on time, not only when the channel is quiet: a chatty stderr (one line < 100 ms apart) would
@@ -350,6 +385,8 @@ pub fn run(
         }
         match rx.recv_timeout(BEP_POLL.saturating_sub(last_poll.elapsed())) {
             Ok(Msg::Attempt(n)) => {
+                clock = Some(Instant::now());
+                lock_wait = false;
                 run.attempts = run.attempts.max(n);
                 run.reset_attempt();
                 raw_stdout.clear();
@@ -368,6 +405,13 @@ pub fn run(
                 }
             }
             Ok(Msg::Stderr(line)) => {
+                if gd_bazel_cli::BUSY_LOCK_MARKERS.iter().any(|m| line.contains(m)) {
+                    lock_wait = true;
+                    clock = None;
+                } else if lock_wait {
+                    lock_wait = false;
+                    clock = Some(Instant::now());
+                }
                 run.stderr_tail.push_str(&line);
                 run.stderr_tail.push('\n');
                 if run.stderr_tail.len() > STDERR_TAIL {
@@ -412,6 +456,68 @@ mod tests {
             Some(ErrLine::Pattern("a/b".into(), "no such package 'a/b': BUILD file not found".into()))
         );
         assert_eq!(classify_error("(12:00:01) FATAL: crash", ""), Some(ErrLine::Other("crash".into())));
+    }
+
+    /// A scratch workspace with an executable `bazel` shell script.
+    fn script_bazel(tag: &str, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("gd-timeout-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ws")).unwrap();
+        std::fs::write(dir.join("ws").join("MODULE.bazel"), "").unwrap();
+        let prog = dir.join("bazel");
+        std::fs::write(&prog, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, prog)
+    }
+
+    fn lanes_for(dir: &Path, prog: &Path) -> crate::lanes::Lanes {
+        let mut cfg = crate::lanes::LanesConfig::new(dir.join("ws"), dir.join("state"), prog);
+        cfg.journal = false;
+        crate::lanes::Lanes::start(cfg, std::sync::Arc::new(crate::lanes::NullSink)).unwrap()
+    }
+
+    fn mod_graph(timeout: Duration) -> Command {
+        let spec = JobSpec::new(gd_proto::JobKind::Sync, "Resolving repositories", crate::lanes::Prio::P0);
+        let mut c = Command::new(gd_bazel_cli::mod_graph_json(), spec);
+        c.timeout = Some(timeout);
+        c
+    }
+
+    /// The reported hang: a `mod graph` that prints "no actions running" forever is stopped after its time limit; the
+    /// result is a timeout, not a cancel.
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_command_is_stopped_after_its_timeout() {
+        let body = "while true; do echo \"($(date +%H:%M:%S)) no actions running\" >&2; sleep 0.1; done";
+        let (dir, prog) = script_bazel("hang", body);
+        let lanes = lanes_for(&dir, &prog);
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let r = run(&lanes, mod_graph(Duration::from_millis(1500)), &cancel, None, "", &mut |_| {});
+        assert!(r.timed_out, "{r:?}");
+        assert!(!r.was_cancelled());
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+        assert!(r.stderr_tail.contains("no actions running"));
+        lanes.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Waiting for the server lock does not count: the clock starts again at the first line after the lock message.
+    #[cfg(unix)]
+    #[test]
+    fn waiting_for_the_lock_does_not_count() {
+        let body = "echo 'Another command (pid=4242) is running. Waiting for it to complete on the server \
+                    (server_pid=1)...' >&2\nsleep 2\necho 'Computing main repo mapping:' >&2\nsleep 0.3\necho '{}'";
+        let (dir, prog) = script_bazel("lock", body);
+        let lanes = lanes_for(&dir, &prog);
+        let cancel = AtomicBool::new(false);
+        let r = run(&lanes, mod_graph(Duration::from_millis(1200)), &cancel, None, "", &mut |_| {});
+        assert!(!r.timed_out, "{r:?}");
+        assert_eq!(r.end.as_ref().and_then(|e| e.code), Some(0));
+        assert_eq!(r.stdout.trim(), "{}");
+        lanes.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

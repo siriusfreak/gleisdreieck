@@ -640,6 +640,7 @@ impl Driver {
 
     /// Timers: lazy flush, debounced changes, T0 persistence, idle reconciliation, queued work.
     fn tick(&mut self, now: Instant) {
+        self.check_ext_timeouts(now);
         if self.lazy.due(now) {
             self.flush_lazy();
         }

@@ -47,20 +47,16 @@ fn first_open_with_grants_quick_then_full_recorded() {
     gd_core::golden::assert_golden("tests/golden/sync_first_open.jsonl", &jsonl(&effects));
 
     assert_eq!(finished(&effects), vec![(JobKind::QuickSync, true), (JobKind::Sync, true)]);
-    // The order of WP12a's recording: info, query (exit 3), probe, mod dump/graph, aspect build (S4 skipped: the
-    // quick sync ran < 60 s ago; S8a asks show_repo about @@bazel_tools-like unknown repos only when there are any).
+    // The order of WP12a's recording: info, query (exit 3), probe, mod dump, aspect build (S4 skipped: the quick
+    // sync ran < 60 s ago; the module dependencies come from MODULE.bazel, no `mod graph`; S8a asks show_repo about
+    // @@bazel_tools-like unknown repos only when there are any).
     let spawns = spawn_summary(&io);
     assert_eq!(
-        &spawns[..6],
-        &[
-            "info release",
-            "query --query_file",
-            "build --tool_tag",
-            "mod dump_repo_mapping",
-            "mod graph",
-            "build --tool_tag"
-        ]
+        &spawns[..5],
+        &["info release", "query --query_file", "build --tool_tag", "mod dump_repo_mapping", "build --tool_tag"]
     );
+    assert!(!spawns.iter().any(|s| s.starts_with("mod graph")), "{spawns:?}");
+    assert!(outputs(&effects).contains("MODULE.bazel: 0 direct module dependencies (mod graph not needed)"));
     assert!(io.unmatched().is_empty(), "{:?}", io.unmatched());
     assert_clean(&io);
 
@@ -158,16 +154,12 @@ fn full_sync_then_cached_probe_and_info() {
     io.push_transcript(transcript("01-info.json"));
     io.push_transcript(transcript("07-query.json"));
     io.push_transcript(transcript("04-mod.json"));
-    io.push_transcript(transcript("05-mod.json"));
     io.push_transcript(transcript("06-build.json"));
     e.submit(&mut io, ROOT, &s, Request::Sync { build: true }).unwrap();
     let effects = run(&mut io, &mut e, ROOT);
     assert_eq!(finished(&effects), vec![(JobKind::Sync, true)]);
     let later: Vec<String> = spawn_summary(&io).into_iter().skip(first).collect();
-    assert_eq!(
-        later,
-        vec!["info release", "query --query_file", "mod dump_repo_mapping", "mod graph", "build --tool_tag"]
-    );
+    assert_eq!(later, vec!["info release", "query --query_file", "mod dump_repo_mapping", "build --tool_tag"]);
     let build = io.spawned().last().unwrap();
     assert!(build.args.contains(&"--output_groups=intellij-info,intellij-build".to_string()));
     assert!(build.args.iter().any(|a| a.starts_with("--target_pattern_file=")));
@@ -203,14 +195,14 @@ fn reopen_if_needed_runs_info_only_when_unchanged() {
         c.stdout = c.stdout.replace("execution_root: $EXEC_ROOT", "execution_root: $EXEC_ROOT-moved");
     }
     io.push_transcript(changed);
-    for t in ["02-build.json", "07-query.json", "04-mod.json", "05-mod.json", "06-build.json"] {
+    for t in ["02-build.json", "07-query.json", "04-mod.json", "06-build.json"] {
         io.push_transcript(transcript(t));
     }
     let mut e3 = Engine::new();
     let mut effects = e3.open_project(&mut io, ROOT, &s).effects;
     effects.extend(run(&mut io, &mut e3, ROOT));
     assert!(outputs(&effects).contains("execution root or Bazel release changed"));
-    assert_eq!(spawn_summary(&io).len() - n, 6, "{:?}", &spawn_summary(&io)[n..]);
+    assert_eq!(spawn_summary(&io).len() - n, 5, "{:?}", &spawn_summary(&io)[n..]);
     assert_eq!(finished(&effects), vec![(JobKind::Sync, true)]);
 }
 
@@ -351,7 +343,6 @@ fn full_sync_drops_deleted_targets_from_the_index() {
     }
     io.push_transcript(q);
     io.push_transcript(transcript("04-mod.json"));
-    io.push_transcript(transcript("05-mod.json"));
     let infos: Vec<(String, String)> =
         recorded_infos().into_iter().filter(|(a, _)| !a.ends_with(".upper.intellij-info.txt")).collect();
     let abs: Vec<String> = infos.iter().map(|(a, _)| io.substitute(a)).collect();

@@ -22,6 +22,7 @@
 pub(crate) mod hooks;
 pub(crate) mod job;
 
+mod collapse;
 mod command;
 #[cfg(test)]
 mod tests;
@@ -107,6 +108,16 @@ struct LiveProc {
     bep_size: u64,
     bep_next_ms: u64,
     bep_dead: bool,
+    /// [`BazelRun::timeout_ms`] deadline, pushed back by the time spent waiting for the server lock.
+    deadline_ms: Option<u64>,
+    /// Time of the previous poll (lock-wait accounting).
+    polled_ms: u64,
+    /// Waiting for the server lock, for the timeout: set by a lock message, cleared by any other non-blank stderr line
+    /// (`lock_now` is cleared only by a progress or phase line, so a command that got the lock and then prints only
+    /// other lines, e.g. `no actions running`, would never time out).
+    lock_clock_paused: bool,
+    /// Console copy of stderr with repeated progress lines collapsed.
+    collapse: collapse::LineCollapse,
 }
 
 #[derive(Debug)]
@@ -1047,6 +1058,7 @@ fn spawn_run(
     let text = if run.label.is_empty() { "Bazel: running".to_string() } else { format!("Bazel: {}", run.label) };
     job::push_status(ui, out, root, &text, &tooltip);
     let now = io.now_ms();
+    let run_deadline = run.timeout_ms.map(|t| now.saturating_add(t));
     a.proc = Some(LiveProc {
         id,
         run,
@@ -1062,6 +1074,10 @@ fn spawn_run(
         bep_size: 0,
         bep_next_ms: now.saturating_add(BEP_POLL_MS),
         bep_dead: false,
+        deadline_ms: run_deadline,
+        polled_ms: now,
+        lock_clock_paused: false,
+        collapse: collapse::LineCollapse::default(),
     });
     Ok(())
 }
@@ -1077,7 +1093,11 @@ fn scan_stderr(proc: &mut LiveProc, text: &str, hooks: Hooks, flush: bool) {
         if BUSY_LOCK_MARKERS.iter().any(|m| line.contains(m)) {
             proc.lock_now = true;
             proc.lock_seen = true;
+            proc.lock_clock_paused = true;
             continue;
+        }
+        if !line.trim().is_empty() {
+            proc.lock_clock_paused = false;
         }
         if let Some(pr) = (hooks.progress)(line) {
             proc.progress = Some((pr.done, pr.total));
@@ -1118,12 +1138,25 @@ fn poll_once(cx: &mut JobCx<'_>, a: &mut Active, live: &mut BTreeMap<ProcId, Str
         Err(e) => return Next::Abort(Abort::PollFailed(e)),
     };
     let full = chunk.stdout.len() >= POLL_FULL || chunk.stderr.len() >= POLL_FULL;
+    let now = cx.now();
     if !chunk.stderr.is_empty() {
-        cx.output(proc.run.channel, &chunk.stderr);
+        let shown = proc.collapse.feed(&chunk.stderr, now);
+        cx.output(proc.run.channel, &shown);
+    }
+    if chunk.exit.is_some() {
+        let rest = proc.collapse.finish();
+        cx.output(proc.run.channel, &rest);
     }
     if !chunk.stdout.is_empty() && proc.run.stdout_to_channel {
         cx.output(proc.run.channel, &chunk.stdout);
     }
+    // Time spent waiting for the server lock (another command runs) does not count toward the timeout.
+    if proc.lock_clock_paused
+        && let Some(d) = proc.deadline_ms.as_mut()
+    {
+        *d = d.saturating_add(now.saturating_sub(proc.polled_ms));
+    }
+    proc.polled_ms = now;
     scan_stderr(proc, &chunk.stderr, cx.hooks, chunk.exit.is_some());
     if chunk.exit.is_none() {
         let (text, tooltip) = run_status(proc);
@@ -1133,7 +1166,17 @@ fn poll_once(cx: &mut JobCx<'_>, a: &mut Active, live: &mut BTreeMap<ProcId, Str
         job.on_output(cx, &chunk.stdout, &chunk.stderr);
     }
     if let Some(why) = cx.stop.take() {
-        return stop_run(cx, job.as_mut(), proc_slot, live, &why);
+        return stop_run(cx, job.as_mut(), proc_slot, live, &why, false);
+    }
+    if chunk.exit.is_none()
+        && let Some(timeout) = proc.run.timeout_ms
+        && proc.deadline_ms.is_some_and(|d| now >= d)
+    {
+        let why = format!(
+            "timed out after {} s; the Bazel server may still finish the command before it runs the next one",
+            timeout / 1000
+        );
+        return stop_run(cx, job.as_mut(), proc_slot, live, &why, true);
     }
     let Some(exit) = chunk.exit else {
         read_bep(cx, job.as_mut(), proc, false);
@@ -1162,22 +1205,26 @@ fn poll_once(cx: &mut JobCx<'_>, a: &mut Active, live: &mut BTreeMap<ProcId, Str
         *waiting = Some((done.run, true));
         return Next::Continue;
     }
-    job.on_exit(cx, &RunExit { exit, status, elapsed_ms, waited_for_lock: done.lock_seen });
+    job.on_exit(cx, &RunExit { exit, status, elapsed_ms, waited_for_lock: done.lock_seen, timed_out: false });
     Next::Continue
 }
 
-/// The job asked to stop its process ([`JobCx::stop_run`], e.g. an in-IDE guard): kill and release it without reading
-/// more output or the BEP, then report the run as killed to [`Job::on_exit`] (no exit-39 retry).
+/// The job asked to stop its process ([`JobCx::stop_run`], e.g. an in-IDE guard), or its [`BazelRun::timeout_ms`]
+/// passed (`timed_out`): kill (a timeout: interrupt, so a native host lets the server cancel the command) and release
+/// it without reading more output or the BEP, then report the run as killed to [`Job::on_exit`] (no exit-39 retry).
 fn stop_run(
     cx: &mut JobCx<'_>,
     job: &mut dyn Job,
     proc_slot: &mut Option<LiveProc>,
     live: &mut BTreeMap<ProcId, String>,
     why: &str,
+    timed_out: bool,
 ) -> Next {
-    let Some(done) = proc_slot.take() else { return Next::Continue };
-    let _ = cx.io.kill(done.id);
+    let Some(mut done) = proc_slot.take() else { return Next::Continue };
+    let _ = if timed_out { cx.io.interrupt(done.id) } else { cx.io.kill(done.id) };
     cx.io.release(done.id);
+    let rest = done.collapse.finish();
+    cx.output(done.run.channel, &rest);
     live.remove(&done.id);
     let elapsed_ms = cx.now().saturating_sub(done.started_ms);
     let line = format!("[gleisdreieck] stopped ({why}) after {}\n", fmt_duration(elapsed_ms));
@@ -1186,7 +1233,7 @@ fn stop_run(
         cx.output(CHANNEL_BAZEL, &line);
     }
     let status = (cx.hooks.status_of)(None, done.run.cmd);
-    job.on_exit(cx, &RunExit { exit: Exit::Killed, status, elapsed_ms, waited_for_lock: done.lock_seen });
+    job.on_exit(cx, &RunExit { exit: Exit::Killed, status, elapsed_ms, waited_for_lock: done.lock_seen, timed_out });
     Next::Continue
 }
 
@@ -1232,7 +1279,11 @@ fn read_bep(cx: &mut JobCx<'_>, job: &mut dyn Job, proc: &mut LiveProc, last: bo
 /// Stops the active job: kills and releases its process, calls `on_abort`, reports the outcome.
 fn abort_active(io: &mut dyn HostIo, p: &mut Project, env: &mut Env<'_>, out: &mut Vec<Effect>, why: Abort) {
     let Some(mut a) = p.active.take() else { return };
-    if let Some(proc) = a.proc.take() {
+    if let Some(mut proc) = a.proc.take() {
+        let rest = proc.collapse.finish();
+        if !rest.is_empty() {
+            out.push(Effect::Output { channel: proc.run.channel, text: rest });
+        }
         // A user cancel asks Bazel to stop (natively SIGINT, so the server cancels the command); closing a project
         // or a failed poll kills the client.
         let _ = if why == Abort::Cancelled { io.interrupt(proc.id) } else { io.kill(proc.id) };

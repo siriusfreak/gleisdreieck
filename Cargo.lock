@@ -16,7 +16,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "daemon-e2e"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "gd-proto",
@@ -32,7 +32,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "fake-bazel"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "serde",
@@ -47,7 +47,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "gd-bazel-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "gd-label",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "gd-bazelrc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "regex-lite",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "gd-bep"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "quick-xml",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "gd-builtins"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "serde",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "gd-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-engine",
  "gd-hostio-std",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "gd-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "gd-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-bazelrc",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "gd-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-bep",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "gd-hostio-std"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "gd-engine",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "gd-index"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-core",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "gd-label"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "regex-lite",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "gd-model-writers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
  "gd-sync",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "gd-projectview"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazelrc",
  "gd-core",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "gd-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bep",
  "gd-core",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "gd-runtest"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-bep",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "gd-starlark-sema"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-builtins",
  "gd-core",
@@ -245,14 +245,14 @@ dependencies = [
 
 [[package]]
 name = "gd-starlark-syntax"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-core",
 ]
 
 [[package]]
 name = "gd-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-core",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "gd-sync"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-bazelrc",
@@ -275,6 +275,7 @@ dependencies = [
  "gd-index",
  "gd-label",
  "gd-projectview",
+ "gd-starlark-syntax",
  "regex-lite",
  "serde",
  "serde_json",
@@ -282,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "gleisdreieck"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazel-cli",
  "gd-bazelrc",
@@ -709,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gd-bazelrc",
  "gd-builtins",

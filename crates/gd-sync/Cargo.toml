@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 gd-core = { workspace = true }
+gd-starlark-syntax = { workspace = true }   # `module_file`: MODULE.bazel direct dependencies
 gd-label = { workspace = true }
 gd-bazel-cli = { workspace = true }
 gd-projectview = { workspace = true }

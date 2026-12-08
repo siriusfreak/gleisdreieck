@@ -4,9 +4,22 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
-## Unreleased
+## 0.1.1 — 2026-12-08
+
+Plugin `gleisdreieck.bazel` 0.1.1 and gleisdreieck-daemon 0.1.1 (launcher-v1 unchanged). Bug fixes only.
+
+**Upgrade both together.** Until protocol 1.0 the daemon accepts only a plugin of its own version (proto 0.x build
+id check): plugin 0.1.1 with daemon 0.1.0 (or the reverse) falls back to the in-IDE engine with "This plugin needs a
+newer gleisdreieck-daemon". Update the daemon with `brew upgrade gleisdreieck-daemon` or by running `install.sh`
+again; the launcher does not change, so OpenIDEA does not ask to approve `process:gleisdreieck-daemon` again.
 
 ### Fixed
+- Sync (plugin and daemon): a full sync could hang for minutes at `bazel mod graph --output=json` (Bazel resolving the
+  whole module graph, e.g. waiting on a module registry). The root module's direct dependencies are now read from
+  `MODULE.bazel` (including `include()`d files) with the Starlark parser, without Bazel or network; `mod graph` is only
+  a fallback, limited to 45 s. All metadata Bazel calls of the sync have time limits with a fallback (`bazel info`,
+  options probe, `mod dump_repo_mapping`, `mod show_repo`, `query //external:*`), reported in the log and the status
+  tooltip; repeated identical Bazel progress lines are collapsed in the sync console.
 - Plugin: with `process:gleisdreieck-daemon` granted but the daemon not installed, *Bazel: Sync* right after opening
   failed with "not connected to gleisdreieck-daemon". Commands now decide at once (the host's start error says the
   program is missing) and run in-IDE; a job submitted while `ensure` still runs is queued until the decision.

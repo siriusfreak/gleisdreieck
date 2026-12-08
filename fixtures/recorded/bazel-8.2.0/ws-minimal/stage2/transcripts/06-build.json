@@ -2,46 +2,29 @@
   "argv": [
     "build",
     "--tool_tag=gleisdreieck:<V>",
-    "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
-    "--output_groups=intellij-info",
     "--keep_going",
-    "--norun_validations",
-    "--skip_incompatible_explicit_targets",
-    "--build_tag_filters=-no-ide",
     "--curses=no",
     "--color=no",
     "--noprogress_in_terminal_title",
-    "--remote_download_regex=.*\\.intellij-info\\.txt$",
-    "--build_event_json_file=$DATA/bep-<h>-0.json",
+    "--build_event_json_file=$DATA/bep-<h>-1.json",
     "--build_event_json_file_upload_mode=wait_for_upload_complete",
     "--target_pattern_file=$DATA/targets-<h>.txt"
   ],
   "argv_prefix": [
     "build",
     "--tool_tag=",
-    "--aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect",
-    "--output_groups=intellij-info",
     "--keep_going",
-    "--norun_validations",
-    "--skip_incompatible_explicit_targets",
-    "--build_tag_filters=-no-ide",
     "--curses=no",
     "--color=no",
     "--noprogress_in_terminal_title",
-    "--remote_download_regex=",
     "--build_event_json_file=",
     "--build_event_json_file_upload_mode=wait_for_upload_complete",
     "--target_pattern_file="
   ],
   "chunks": [
     {
-      "after_ms": 182,
-      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 16 targets (4 packages loaded, 0 targets configured)\nAnalyzing: 16 targets (4 packages loaded, 0 targets configured)\n\n",
-      "stdout": ""
-    },
-    {
-      "after_ms": 514,
-      "stderr": "INFO: Analyzed 16 targets (65 packages loaded, 3054 targets configured).\nINFO: Found 16 targets...\nINFO: Elapsed time: 0.662s, Critical Path: 0.01s\nINFO: 9 processes: 9 internal.\nINFO: Build completed successfully, 9 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
+      "after_ms": 266,
+      "stderr": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: 17 targets (0 packages loaded, 0 targets configured)\nAnalyzing: 17 targets (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed 17 targets (0 packages loaded, 1 target configured).\nINFO: Found 17 targets...\nINFO: Elapsed time: 0.224s, Critical Path: 0.06s\nINFO: 28 processes: 25 internal, 3 darwin-sandbox.\nINFO: Build completed successfully, 28 total actions\nINFO: \nINFO: Build Event Protocol files produced successfully.\n",
       "stdout": ""
     },
     {
@@ -50,44 +33,12 @@
       "stdout": ""
     }
   ],
-  "duration_ms": 698,
+  "duration_ms": 268,
   "exit": 0,
   "writes": [
     {
       "file": "bep-06-build.json",
       "from_arg": "--build_event_json_file"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tests/148690694.sharded_test.intellij-info.txt",
-      "file": "infos/148690694.sharded_test.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/lib/612038030.upper.intellij-info.txt",
-      "file": "infos/612038030.upper.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-opt-exec-ST-d57f47055a04/bin/tools/75280208.stamp.intellij-info.txt",
-      "file": "infos/75280208.stamp.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tools/1872231567.stamp.intellij-info.txt",
-      "file": "infos/1872231567.stamp.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tools/2088557871.hello.intellij-info.txt",
-      "file": "infos/2088557871.hello.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tests/581045761.flaky_test.intellij-info.txt",
-      "file": "infos/581045761.flaky_test.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/lib/1586866677.words.intellij-info.txt",
-      "file": "infos/1586866677.words.json"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/bin/tests/1464792058.pass_test.intellij-info.txt",
-      "file": "infos/1464792058.pass_test.json"
     }
   ]
 }

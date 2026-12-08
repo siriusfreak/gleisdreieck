@@ -4,6 +4,7 @@
 mod flows;
 mod review;
 mod scenarios;
+mod timeouts;
 
 use crate::fake::{FAKE_DATA, FAKE_EXEC_ROOT, FAKE_OUTPUT_BASE, FAKE_WORKSPACE, FakeIo, Transcript};
 use crate::persist::{self, Meta, keys, names};
@@ -75,10 +76,10 @@ pub(super) fn io_with(transcripts: &[&str]) -> FakeIo {
     io
 }
 
-/// The full-sync sequence of a fresh session with `.bazelbsp/` present: info, probe, query (exit 0), mod dump, mod
-/// graph, then `build` (the sync build) and the `show_repo` of S8a.
+/// The full-sync sequence of a fresh session with `.bazelbsp/` present: info, probe, query (exit 0), mod dump (the
+/// module dependencies come from MODULE.bazel), then `build` (the sync build) and the `show_repo` of S8a.
 pub(super) fn full_sync_io(build: Transcript) -> FakeIo {
-    let mut io = io_with(&["01-info.json", "02-build.json", "07-query.json", "04-mod.json", "05-mod.json"]);
+    let mut io = io_with(&["01-info.json", "02-build.json", "07-query.json", "04-mod.json"]);
     io.push_transcript(build);
     io.push_transcript(transcript("09-mod.json"));
     io

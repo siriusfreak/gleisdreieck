@@ -23,8 +23,7 @@
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod dump_repo_mapping ''\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
-{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod graph --output=json\n"}}
-{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] MODULE.bazel: 0 direct module dependencies (mod graph not needed)\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] aspect: 43 of 43 files written; rule sets: [JAVA, PYTHON]\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel build --tool_tag=gleisdreieck:<V> --aspects=//.bazelbsp/config:aspect.bzl%intellij_aspect --output_groups=intellij-info --keep_going --norun_validations --skip_incompatible_explicit_targets --build_tag_filters=-no-ide --curses=no --color=no --noprogress_in_terminal_title '--remote_download_regex=.*\\.intellij-info\\.txt$' --build_event_json_file=$DATA/bep-<h>-0.json --build_event_json_file_upload_mode=wait_for_upload_complete --target_pattern_file=$DATA/targets-<h>.txt\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: syncing","tooltip":"Sync"}}

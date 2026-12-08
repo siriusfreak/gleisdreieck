@@ -1,0 +1,61 @@
+{
+  "argv": [
+    "test",
+    "//tests:all_tests",
+    "--build_event_json_file=$DATA/bep-run-496499d8bf7aadb9.json",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov"
+  ],
+  "argv_prefix": [
+    "test",
+    "//tests:all_tests",
+    "--build_event_json_file=",
+    "--test_output=all",
+    "--curses=no",
+    "--color=yes",
+    "--remote_download_regex=.*/test\\.log",
+    "--remote_download_regex=.*/test\\.xml",
+    "--remote_download_regex=.*/test\\.lcov"
+  ],
+  "chunks": [
+    {
+      "after_ms": 145,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m 2 targets (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed 2 targets (0 packages loaded, 0 targets configured).\n",
+      "stdout": ""
+    },
+    {
+      "after_ms": 658,
+      "stderr": "\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test (shard 2 of 2):\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:sharded_test (shard 1 of 2):\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:pass_test:\n\u001b[32mINFO: \u001b[0mFound 2 test targets...\n\u001b[32mINFO: \u001b[0mElapsed time: 0.756s, Critical Path: 0.64s\n\u001b[32mINFO: \u001b[0m4 processes: 6 darwin-sandbox.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 4 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "==================== Test output for //tests:sharded_test (shard 2 of 2):\ncase b ... ok\ncase d ... ok\nran shard 1 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:sharded_test (shard 1 of 2):\ncase a ... ok\ncase c ... ok\nran shard 0 of 2 (total cases: 4)\n================================================================================\n==================== Test output for //tests:pass_test:\ncase a ... ok\ncase b ... ok\nran shard 0 of 1 (total cases: 2)\n================================================================================\n//tests:pass_test                                                        \u001b[0m\u001b[32mPASSED\u001b[0m in 0.4s\n//tests:sharded_test                                                     \u001b[0m\u001b[32mPASSED\u001b[0m in 0.4s\n  Stats over 2 runs: max = 0.4s, min = 0.4s, avg = 0.4s, dev = 0.0s\n\nExecuted 2 out of 2 tests: 2 tests pass.\n"
+    },
+    {
+      "after_ms": 1,
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "duration_ms": 804,
+  "exit": 0,
+  "writes": [
+    {
+      "file": "bep-07-test.json",
+      "from_arg": "--build_event_json_file"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.xml",
+      "file": "testlogs/07/tests/pass_test/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_1_of_2/test.xml",
+      "file": "testlogs/07/tests/sharded_test/shard_1_of_2/test.xml"
+    },
+    {
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/sharded_test/shard_2_of_2/test.xml",
+      "file": "testlogs/07/tests/sharded_test/shard_2_of_2/test.xml"
+    }
+  ]
+}

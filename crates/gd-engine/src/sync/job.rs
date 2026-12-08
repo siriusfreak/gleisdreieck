@@ -14,7 +14,7 @@ use crate::engine::job::{Abort, BazelRun, BepRead, CHANNEL_BAZEL, Job, JobCx, Jo
 use crate::persist::{SnapshotCommit, names};
 use crate::{DiagSet, Effect, Exit, IoError, JobKind, Level, SyncStatus, TooLarge, UiAction};
 use gd_bazel_cli::mod_out::{ModuleDep, ShowRepo};
-use gd_bazel_cli::{self as cli, BazelInfo, BazelStatus, Cmd, Common, EffectiveOptions, Invocation, Targets};
+use gd_bazel_cli::{self as cli, BazelInfo, BazelStatus, Cmd, Common, EffectiveOptions, Invocation, Targets, timeouts};
 use gd_bep::diagnostics::{BuildDiag, StreamParser};
 use gd_bep::{BepModel, BepReader};
 use gd_core::{BazelVersion, Severity, paths};
@@ -95,6 +95,7 @@ enum Phase {
     QuickRunConfigs,
     DumpRoot,
     DumpTransitive,
+    ModuleFile,
     ModGraph,
     ShowRepo,
     WorkspaceExternal,
@@ -233,6 +234,11 @@ impl Run {
         self.exit.as_ref().map_or(BazelStatus::Killed, |e| e.status)
     }
 
+    /// The runner stopped the process after its [`BazelRun::timeout_ms`].
+    fn timed_out(&self) -> bool {
+        self.exit.as_ref().is_some_and(|e| e.timed_out)
+    }
+
     fn exit_text(&self) -> String {
         match self.exit.as_ref().map(|e| e.exit) {
             Some(Exit::Code(c)) => format!("exit {c}"),
@@ -336,6 +342,9 @@ pub(crate) struct SyncJob {
     phase: Phase,
     run: Option<Run>,
     log: Vec<String>,
+    /// Metadata commands that timed out (`"<what>: timed out after N s; continuing without …"`), shown in the final
+    /// status tooltip.
+    degraded: Vec<String>,
     // S1/S2
     view: ViewData,
     prefix: String,
@@ -419,6 +428,7 @@ impl SyncJob {
             phase: Phase::View,
             run: None,
             log: Vec::new(),
+            degraded: Vec::new(),
             view: ViewData::default(),
             prefix: String::new(),
             patterns: Vec::new(),
@@ -539,6 +549,24 @@ impl SyncJob {
         r.lossless = lossless;
         r.stdout_to_channel = false;
         r
+    }
+
+    /// `r` with a time limit of `secs` ([`timeouts`]).
+    fn timed(mut r: BazelRun, secs: u64) -> BazelRun {
+        r.timeout_ms = Some(secs.saturating_mul(1000));
+        r
+    }
+
+    /// A metadata command timed out and the sync continues with its fallback: log line, status, final tooltip.
+    fn timed_out(&mut self, cx: &mut JobCx<'_>, secs: u64, what: &str, without: &str) {
+        let msg = format!("{what}: timed out after {secs} s; continuing without {without}");
+        cx.status(
+            &format!("Bazel: {msg}"),
+            "The Bazel command did not finish in time and was stopped; the sync continues with less information. The \
+             Bazel server may still finish the stopped command before it runs the next one.",
+        );
+        self.note(msg.clone());
+        self.degraded.push(msg);
     }
 
     // ---- endings -----------------------------------------------------------------------------------------------
@@ -678,11 +706,20 @@ impl SyncJob {
         let inv = cli::info();
         let mut r = BazelRun::new(inv.argv(), Cmd::Info);
         r.stdout_to_channel = false;
-        self.start(r, "reading bazel info", Run::default())
+        self.start(Self::timed(r, timeouts::INFO_S), "reading bazel info", Run::default())
     }
 
     fn info_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
         let status = run.status();
+        if run.timed_out() {
+            let body = format!(
+                "bazel info did not finish within {} s and was stopped. Check that Bazel can start in this workspace \
+                 (e.g. `bazel info` in a terminal) and sync again.",
+                timeouts::INFO_S
+            );
+            self.note(format!("bazel info timed out after {} s", timeouts::INFO_S));
+            return self.fail(cx, "Bazel sync failed", &body, vec![UiAction::new("Show log", "show-log")]);
+        }
         if status == BazelStatus::Killed {
             return self.cancelled(cx);
         }
@@ -955,10 +992,21 @@ impl SyncJob {
         let inv = cli::options_probe(&self.common(), &abs);
         let mut r = BazelRun::new(inv.argv(), Cmd::Build);
         r.bep = Some(name);
+        let r = Self::timed(r, timeouts::OPTIONS_PROBE_S);
         self.start(r, "checking options", Run::with(RunCfg { bep: true, ..RunCfg::default() }))
     }
 
     fn probe_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
+        if run.timed_out() {
+            self.timed_out(
+                cx,
+                timeouts::OPTIONS_PROBE_S,
+                "checking options",
+                "the effective --build_tag_filters/--remote_download_outputs",
+            );
+            self.phase = Phase::Gazelle;
+            return Step::Continue;
+        }
         if run.status() == BazelStatus::Killed {
             return self.cancelled(cx);
         }
@@ -1217,10 +1265,17 @@ impl SyncJob {
             return Step::Continue;
         }
         let inv = cli::mod_dump_repo_mapping(&[""]);
-        self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default())
+        let r = Self::timed(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), timeouts::MOD_DUMP_REPO_MAPPING_S);
+        self.start(r, "resolving repositories", Run::default())
     }
 
     fn dump_root_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
+        if run.timed_out() {
+            let what = "resolving repositories (mod dump_repo_mapping)";
+            self.timed_out(cx, timeouts::MOD_DUMP_REPO_MAPPING_S, what, "the repository mapping");
+            self.phase = Phase::ModuleFile;
+            return Step::Continue;
+        }
         if run.status() == BazelStatus::Killed {
             return self.cancelled(cx);
         }
@@ -1236,17 +1291,24 @@ impl SyncJob {
             }
             Err(e) => self.note(format!("mod dump_repo_mapping failed ({e}): repository mapping disabled")),
         }
-        self.phase = if self.transitive.is_empty() { Phase::ModGraph } else { Phase::DumpTransitive };
+        self.phase = if self.transitive.is_empty() { Phase::ModuleFile } else { Phase::DumpTransitive };
         Step::Continue
     }
 
     fn s5_dump_transitive(&mut self, cx: &mut JobCx<'_>) -> Step {
         let refs: Vec<&str> = self.transitive.iter().map(String::as_str).collect();
         let inv = cli::mod_dump_repo_mapping(&refs);
-        self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default())
+        let r = Self::timed(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), timeouts::MOD_DUMP_REPO_MAPPING_S);
+        self.start(r, "resolving repositories", Run::default())
     }
 
     fn dump_transitive_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
+        if run.timed_out() {
+            let what = "resolving repositories (mod dump_repo_mapping of the rule sets)";
+            self.timed_out(cx, timeouts::MOD_DUMP_REPO_MAPPING_S, what, "the rule sets' repository mappings");
+            self.phase = Phase::ModuleFile;
+            return Step::Continue;
+        }
         if run.status() == BazelStatus::Killed {
             return self.cancelled(cx);
         }
@@ -1254,24 +1316,97 @@ impl SyncJob {
             Ok(maps) if usable(run.status()) => self.transitive_maps = maps,
             Ok(_) | Err(_) => self.note(format!("mod dump_repo_mapping of {:?} failed", self.transitive)),
         }
-        self.phase = Phase::ModGraph;
+        self.phase = Phase::ModuleFile;
         Step::Continue
+    }
+
+    /// The root module's direct dependencies from `MODULE.bazel` (+ its includes) without Bazel; `mod graph` only when
+    /// the file cannot be used (it resolves the full module graph and may wait for a registry indefinitely).
+    fn s5_module_file(&mut self, cx: &mut JobCx<'_>) -> Step {
+        let workspace = cx.state.info.as_ref().map(|i| i.workspace.clone()).unwrap_or_default();
+        let parsed = {
+            let prefix_empty = self.prefix.is_empty();
+            let root = cx.root.to_string();
+            let io = &mut *cx.io;
+            gd_sync::module_file::parse_root_module(&mut |rel: &str| {
+                let r = if prefix_empty {
+                    io.read_project_file(&root, rel)
+                } else {
+                    io.read_external(&paths::join(&workspace, rel))
+                };
+                match r {
+                    Ok(t) => Ok(Some(t)),
+                    Err(IoError::NotFound(_)) => Ok(None),
+                    Err(e) => Err(e.to_string()),
+                }
+            })
+        };
+        match parsed {
+            Ok(m) => {
+                self.direct = m.direct_deps();
+                self.note(format!(
+                    "{}: {} direct module dependencies (mod graph not needed)",
+                    m.files.join(", "),
+                    self.direct.len()
+                ));
+                self.queue_rule_set_repos(cx);
+                Step::Continue
+            }
+            Err(e) => {
+                self.note(format!(
+                    "the module dependencies cannot be read from MODULE.bazel ({e}): asking `bazel mod graph` (at most \
+                     {} s)",
+                    timeouts::MOD_GRAPH_S
+                ));
+                self.phase = Phase::ModGraph;
+                Step::Continue
+            }
+        }
     }
 
     fn s5_mod_graph(&mut self, cx: &mut JobCx<'_>) -> Step {
         let inv = cli::mod_graph_json();
-        self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default())
+        let r = Self::timed(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), timeouts::MOD_GRAPH_S);
+        self.start(r, "resolving repositories", Run::default())
     }
 
     fn mod_graph_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
+        if run.timed_out() {
+            self.timed_out(cx, timeouts::MOD_GRAPH_S, "resolving repositories (mod graph)", "the module graph");
+            self.direct_from_mapping();
+            self.queue_rule_set_repos(cx);
+            return Step::Continue;
+        }
         if run.status() == BazelStatus::Killed {
             return self.cancelled(cx);
         }
         // Bazel prints the graph even when the command reports errors (HG parses stdout regardless).
         match gd_bazel_cli::mod_out::parse_mod_graph_direct_deps(&run.stdout) {
             Ok((_, deps)) => self.direct = deps,
-            Err(e) => self.note(format!("mod graph failed ({}): {e}", run.exit_text())),
+            Err(e) => {
+                self.note(format!("mod graph failed ({}): {e}", run.exit_text()));
+                self.direct_from_mapping();
+            }
         }
+        self.queue_rule_set_repos(cx);
+        Step::Continue
+    }
+
+    /// Fallback direct dependencies: the module repositories of the root repository mapping.
+    fn direct_from_mapping(&mut self) {
+        let Some(root) = self.root_names.as_ref() else {
+            self.note("no repository mapping either: rule sets are detected from the project view and builtins only");
+            return;
+        };
+        self.direct = gd_sync::module_file::deps_from_repo_mapping(root);
+        let names: Vec<&str> = self.direct.iter().map(|d| d.name.as_str()).collect();
+        let msg = format!("module dependencies taken from the repository mapping: [{}]", names.join(", "));
+        self.note(msg);
+    }
+
+    /// Queues the `mod show_repo` batches of the rule-set repositories of [`Self::direct`] and the project view's
+    /// target repositories (S5), then goes on with them.
+    fn queue_rule_set_repos(&mut self, cx: &JobCx<'_>) {
         let mut names = gd_sync::rulesets::repos_to_show(&self.direct);
         for r in repos::target_repos(self.view.view()) {
             if !names.contains(&r) {
@@ -1280,7 +1415,6 @@ impl SyncJob {
         }
         self.queue_show(cx, &names);
         self.phase = Phase::ShowRepo;
-        Step::Continue
     }
 
     fn show_json(&self, cx: &JobCx<'_>) -> bool {
@@ -1300,10 +1434,19 @@ impl SyncJob {
         let batch = self.show_queue.pop()?;
         let inv = cli::mod_show_repo(&batch, self.show_json(cx));
         self.show_current = batch;
-        Some(self.start(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), "resolving repositories", Run::default()))
+        let r = Self::timed(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), timeouts::MOD_SHOW_REPO_S);
+        Some(self.start(r, "resolving repositories", Run::default()))
     }
 
     fn show_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Option<Step> {
+        if run.timed_out() {
+            // The remaining batches would most likely wait for the same thing.
+            let mut skipped = std::mem::take(&mut self.show_current);
+            skipped.extend(self.show_queue.drain(..).flatten());
+            let without = format!("the definitions of {}", skipped.join(" "));
+            self.timed_out(cx, timeouts::MOD_SHOW_REPO_S, "resolving repositories (mod show_repo)", &without);
+            return None;
+        }
         if run.status() == BazelStatus::Killed {
             return Some(self.cancelled(cx));
         }
@@ -1333,16 +1476,18 @@ impl SyncJob {
         let ws_enabled = cx.state.info.as_ref().is_some_and(|i| i.semantics.workspace(i.release.as_ref()));
         if ws_enabled && self.view.view().enabled_rules.is_empty() {
             let inv = cli::workspace_external_query();
-            return self.start(
-                Self::data_run(&inv, Some(cx.limits.data_max_bytes)),
-                "resolving repositories",
-                Run::default(),
-            );
+            let r = Self::timed(Self::data_run(&inv, Some(cx.limits.data_max_bytes)), timeouts::EXTERNAL_QUERY_S);
+            return self.start(r, "resolving repositories", Run::default());
         }
         self.finish_mapping(cx)
     }
 
     fn workspace_external_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
+        if run.timed_out() {
+            let what = "resolving repositories (query //external:*)";
+            self.timed_out(cx, timeouts::EXTERNAL_QUERY_S, what, "the WORKSPACE rule-set names");
+            return self.finish_mapping(cx);
+        }
         if run.status() == BazelStatus::Killed {
             return self.cancelled(cx);
         }
@@ -2104,13 +2249,16 @@ impl SyncJob {
         for u in failures.unplaced.iter().take(20) {
             self.note(format!("build failure without a BUILD location: {}", u.lines().next().unwrap_or_default()));
         }
-        let tip = match &self.route {
+        let mut tip = match &self.route {
             Some(q) => q.tooltip(),
             None => format!(
                 "Info source: output base ({})",
                 cx.state.info.as_ref().map(|i| i.output_base.as_str()).unwrap_or_default()
             ),
         };
+        for d in &self.degraded {
+            tip.push_str(&format!(" · {d}"));
+        }
         let status = match &self.outcome {
             Outcome::QueryOnly => Some(("Bazel: synced (query only)".to_string(), tip)),
             Outcome::Partial { .. } if self.bep_too_large => {
@@ -2175,6 +2323,7 @@ impl SyncJob {
             Phase::QuickRunConfigs => self.quick_runconfigs(cx),
             Phase::DumpRoot => self.s5_dump_root(cx),
             Phase::DumpTransitive => self.s5_dump_transitive(cx),
+            Phase::ModuleFile => self.s5_module_file(cx),
             Phase::ModGraph => self.s5_mod_graph(cx),
             Phase::ShowRepo => self.s5_show(cx),
             Phase::WorkspaceExternal => self.s5_workspace_external(cx),

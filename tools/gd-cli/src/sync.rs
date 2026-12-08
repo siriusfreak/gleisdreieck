@@ -92,7 +92,12 @@ pub fn golden_effects(effects: &[Effect], n: &Normaliser) -> String {
             Effect::Diagnostics { .. } if superseded.contains(&i) => {}
             Effect::Diagnostics { .. } => push(&sorted_diagnostics(e), &mut out),
             Effect::Output { channel, text } => {
-                for line in text.lines().filter(|l| l.starts_with("[gleisdreieck]")) {
+                // Bazel's own console lines are not compared, nor the engine's summaries of repeated ones (their
+                // count depends on how long Bazel waited, e.g. for a first download).
+                let ours = |l: &&str| {
+                    l.starts_with("[gleisdreieck]") && !l.starts_with("[gleisdreieck] (previous line repeated ")
+                };
+                for line in text.lines().filter(ours) {
                     push(&Effect::Output { channel, text: format!("{line}\n") }, &mut out);
                 }
             }
@@ -273,7 +278,13 @@ mod tests {
             status("Bazel: building 3/10", "Sync"),
             status("Bazel: building 7/10", "Sync"),
             status("Bazel: running", "Sync\n$ bazel build"),
-            Effect::Output { channel: "Bazel", text: "INFO: x\n[gleisdreieck] exit 0 (Success) after 1.2 s\n".into() },
+            Effect::Output {
+                channel: "Bazel",
+                text:
+                    "INFO: x\n[gleisdreieck] (previous line repeated 19 more times)\n[gleisdreieck] exit 0 (Success) \
+                       after 1.2 s\n"
+                        .into(),
+            },
             Effect::Diagnostics { root: "/w".into(), set: DiagSet::Sync, files: vec![], replace: true },
             Effect::JobFinished { root: "/w".into(), job: 2, kind: JobKind::Sync, ok: true },
         ];

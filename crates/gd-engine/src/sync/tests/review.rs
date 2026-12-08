@@ -68,7 +68,7 @@ fn quick_sync_query_still_skips_s4() {
     let s = settings();
     e.submit(&mut io, ROOT, &s, Request::QuickSync).unwrap();
     run(&mut io, &mut e, ROOT);
-    for t in ["02-build.json", "04-mod.json", "05-mod.json", "06-build.json", "09-mod.json"] {
+    for t in ["02-build.json", "04-mod.json", "06-build.json", "09-mod.json"] {
         io.push_transcript(transcript(t));
     }
     io.advance(2_000);
@@ -100,7 +100,6 @@ fn synced_with_root_visible_mylib(io: &mut FakeIo) -> Engine {
         io.push_transcript(transcript(t));
     }
     io.push_transcript(dump);
-    io.push_transcript(transcript("05-mod.json"));
     let infos = infos_with_mylib();
     let abs: Vec<String> = infos.iter().map(|(a, _)| io.substitute(a)).collect();
     let abs_ref: Vec<&str> = abs.iter().map(String::as_str).collect();
@@ -194,7 +193,7 @@ fn partial_sync_after_module_change_resolves_repositories_again() {
     );
     let n = io.spawned().len();
     io.push_transcript(transcript("04-mod.json"));
-    io.push_transcript(transcript("05-mod.json"));
+    io.push_transcript(Transcript::simple(&["mod", "show_repo", "@rules_kotlin"], "", "", 0));
     push_build(&mut io);
     io.advance(1_000);
     e.submit(&mut io, ROOT, &s, req()).unwrap();
@@ -203,7 +202,7 @@ fn partial_sync_after_module_change_resolves_repositories_again() {
     assert!(outputs(&effects).contains("MODULE.bazel, WORKSPACE, the Bazel version"));
     assert_eq!(
         spawn_summary(&io)[n..],
-        ["mod dump_repo_mapping".to_string(), "mod graph".into(), "build --tool_tag".into()]
+        ["mod dump_repo_mapping".to_string(), "mod show_repo".into(), "build --tool_tag".into()]
     );
 
     // The new configuration is cached again: the next partial sync only builds.
@@ -229,7 +228,7 @@ fn partial_sync_after_query_only_runs_a_full_sync() {
 
     io.grant(&format!("fs.read:{FAKE_OUTPUT_BASE}"));
     io.advance(120_000);
-    for t in ["01-info.json", "02-build.json", "07-query.json", "04-mod.json", "05-mod.json", "06-build.json"] {
+    for t in ["01-info.json", "02-build.json", "07-query.json", "04-mod.json", "06-build.json"] {
         io.push_transcript(transcript(t));
     }
     io.push_transcript(transcript("09-mod.json"));
@@ -266,7 +265,7 @@ fn unreadable_previous_snapshot_turns_a_partial_sync_into_a_full_one() {
     let abs_ref: Vec<&str> = abs.iter().map(String::as_str).collect();
     io.push_transcript(build_transcript("", 0, &mini_bep(&["//lib:upper"], &abs_ref, &[], (0, "SUCCESS")), &infos));
     io.advance(120_000);
-    for t in ["01-info.json", "07-query.json", "04-mod.json", "05-mod.json", "06-build.json"] {
+    for t in ["01-info.json", "07-query.json", "04-mod.json", "06-build.json"] {
         io.push_transcript(transcript(t));
     }
     let req = Request::SyncPatterns { patterns: vec!["//lib/...".into()], build: false };
@@ -302,12 +301,12 @@ fn java_infos() -> Vec<(String, String)> {
 
 fn java_sync(io: &mut FakeIo, e: &mut Engine, build: bool, fresh: bool) -> Vec<Effect> {
     if fresh {
-        for t in ["01-info.json", "02-build.json", "07-query.json", "04-mod.json", "05-mod.json"] {
+        for t in ["01-info.json", "02-build.json", "07-query.json", "04-mod.json"] {
             io.push_transcript(transcript(t));
         }
     } else {
         io.advance(120_000);
-        for t in ["01-info.json", "07-query.json", "04-mod.json", "05-mod.json"] {
+        for t in ["01-info.json", "07-query.json", "04-mod.json"] {
             io.push_transcript(transcript(t));
         }
     }

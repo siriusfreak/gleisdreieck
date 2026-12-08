@@ -771,7 +771,7 @@ impl Sync {
                     log: Vec::new(),
                     diags: Vec::new(),
                 };
-                let show = match prep::show_repos(&mut px, &p.info, &names) {
+                let show = match prep::show_repos(&mut px, &p.info, &names, &mut p.degraded) {
                     Ok(s) => s,
                     Err(_) => {
                         drop(px);
@@ -878,7 +878,10 @@ impl Sync {
                     Audience::Root(self.root().to_string()),
                     Event::RunConfigsChanged { generation: snap.generation() },
                 );
-                let tip = format!("Info source: output base ({})", p.info.output_base);
+                let mut tip = format!("Info source: output base ({})", p.info.output_base);
+                for d in &p.degraded {
+                    tip.push_str(&format!(" · {d}"));
+                }
                 let (text, tooltip) = match &outcome {
                     Outcome::Partial { .. } if too_large_events > 0 => {
                         self.notify(

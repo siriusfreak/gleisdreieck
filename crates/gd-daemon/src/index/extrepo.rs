@@ -12,14 +12,47 @@
 //! request names a repository by its apparent name (`@rules_java`), the index and Bazel's `external/` directory by its
 //! canonical one (`rules_java+` on Bazel 8/9, `rules_java~` on 7, `rules_jvm_external++maven+maven` for `@maven`). The
 //! mapping is asked again after the lockfile changed and persisted in `<state>/t0/repo_names.json`.
+//!
+//! Both commands have time limits ([`gd_bazel_cli::timeouts`], counted from the command's start; the index driver
+//! checks them every tick): a command that hangs (e.g. resolving the module graph
+//! against an unreachable registry) would otherwise hold the main lane for good. A timed-out mapping counts as failed
+//! (names are taken as typed); a timed-out `info` is not asked again until the lockfile changes.
 
 use super::{Driver, Msg};
 use crate::lanes::{After, AttemptCx, AttemptEnd, Disposition, JobBody, JobSpec, LaneChoice, Prio};
-use gd_bazel_cli::Invocation;
-use gd_proto::JobKind;
+use gd_bazel_cli::{Invocation, timeouts};
+use gd_proto::{JobId, JobKind};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A running metadata job of the indexer with a time limit: its start (set by the body when the lanes start it) and
+/// whether the driver stopped it for taking too long.
+#[derive(Debug, Clone, Default)]
+pub struct Watch {
+    started: Arc<Mutex<Option<Instant>>>,
+    timed_out: Arc<AtomicBool>,
+}
+
+impl Watch {
+    fn start(&self) {
+        *self.started.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    fn timed_out(&self) -> bool {
+        self.timed_out.load(Ordering::SeqCst)
+    }
+
+    /// Marks the job timed out when it has run longer than `limit` (true once).
+    fn expire(&self, now: Instant, limit: Duration) -> bool {
+        let started = *self.started.lock().unwrap_or_else(|e| e.into_inner());
+        let over = started.is_some_and(|t| now.saturating_duration_since(t) >= limit);
+        over && !self.timed_out.swap(true, Ordering::SeqCst)
+    }
+}
 
 /// External-repository bookkeeping of the indexer.
 #[derive(Debug, Default)]
@@ -37,6 +70,11 @@ pub struct ExtState {
     names_asked: bool,
     /// Its answer arrived (or it failed: WORKSPACE mode, no mapping), so names can be resolved.
     names_known: bool,
+    /// The running `mod dump_repo_mapping ""` and `info output_base` jobs.
+    names_job: Option<(JobId, Watch)>,
+    info_job: Option<(JobId, Watch)>,
+    /// `info output_base` timed out: not asked again before the lockfile changes.
+    info_timed_out: bool,
 }
 
 /// fnv1a64 of Bazel's marker file of the fetched repository `canonical`, or, for a repository served from the repo
@@ -113,6 +151,9 @@ impl ExtState {
         self.names_asked = false;
         self.names_known = false;
         self.unfetched.clear();
+        if std::mem::take(&mut self.info_timed_out) {
+            self.asked = false;
+        }
     }
 }
 
@@ -121,21 +162,24 @@ pub fn names_path(state_dir: &Path) -> PathBuf {
     state_dir.join("t0").join("repo_names.json")
 }
 
-/// End of the `mod dump_repo_mapping ""` job (`map` `None`: failed, e.g. WORKSPACE mode; `cancelled`: asked again on
-/// the next use of a repository).
+/// End of the `mod dump_repo_mapping ""` job (`map` `None`: failed, e.g. WORKSPACE mode, or timed out; `cancelled`:
+/// asked again on the next use of a repository).
 pub struct NamesEnd {
     pub map: Option<std::collections::BTreeMap<String, String>>,
     pub cancelled: bool,
+    pub timed_out: bool,
 }
 
 struct NamesBody {
     tx: Sender<Msg>,
     out: Vec<u8>,
+    watch: Watch,
 }
 
 impl JobBody for NamesBody {
     fn command(&mut self, _cx: &AttemptCx<'_>) -> Result<Invocation, String> {
         self.out.clear();
+        self.watch.start();
         Ok(gd_bazel_cli::mod_dump_repo_mapping(&[""]))
     }
 
@@ -153,7 +197,10 @@ impl JobBody for NamesBody {
             .then(|| gd_bazel_cli::mod_out::parse_dump_repo_mapping(&String::from_utf8_lossy(&self.out), 1).ok())
             .flatten()
             .and_then(|v| v.into_iter().next());
-        let _ = self.tx.send(Msg::Names(NamesEnd { map, cancelled: end.cancelled }));
+        // A cancel by the index driver's time limit is a failure, not a cancel.
+        let timed_out = self.watch.timed_out();
+        let end = NamesEnd { map, cancelled: end.cancelled && !timed_out, timed_out };
+        let _ = self.tx.send(Msg::Names(end));
         After::Done
     }
 }
@@ -161,16 +208,19 @@ impl JobBody for NamesBody {
 /// End of the `bazel info output_base` job.
 pub struct InfoEnd {
     pub output_base: Option<String>,
+    pub timed_out: bool,
 }
 
 struct InfoBody {
     tx: Sender<Msg>,
     out: Vec<u8>,
+    watch: Watch,
 }
 
 impl JobBody for InfoBody {
     fn command(&mut self, _cx: &AttemptCx<'_>) -> Result<Invocation, String> {
         self.out.clear();
+        self.watch.start();
         Ok(Invocation { startup: Vec::new(), args: vec!["info".into(), "output_base".into()], pattern_file: None })
     }
 
@@ -188,7 +238,7 @@ impl JobBody for InfoBody {
         let ob = (end.code == Some(0))
             .then(|| text.lines().map(str::trim).find(|l| l.starts_with('/')).map(str::to_string))
             .flatten();
-        let _ = self.tx.send(Msg::Info(InfoEnd { output_base: ob }));
+        let _ = self.tx.send(Msg::Info(InfoEnd { output_base: ob, timed_out: self.watch.timed_out() }));
         After::Done
     }
 }
@@ -272,16 +322,41 @@ impl Driver {
         self.ext.asked = true;
         let mut spec = JobSpec::new(JobKind::Index, "Index: output base", Prio::P2);
         spec.lane = LaneChoice::Main;
-        self.lanes.submit(spec, Box::new(InfoBody { tx: self.tx.clone(), out: Vec::new() }));
+        let watch = Watch::default();
+        let job =
+            self.lanes.submit(spec, Box::new(InfoBody { tx: self.tx.clone(), out: Vec::new(), watch: watch.clone() }));
+        self.ext.info_job = Some((job, watch));
     }
 
     pub(crate) fn on_info(&mut self, e: InfoEnd) {
+        self.ext.info_job = None;
         self.ext.output_base = e.output_base.map(PathBuf::from);
         if self.ext.output_base.is_none() {
-            self.ext.asked = false;
+            if e.timed_out {
+                // Not asked again before the lockfile changes (`mapping_changed`): it would hold the lane again.
+                self.ext.info_timed_out = true;
+            } else {
+                self.ext.asked = false;
+            }
             return;
         }
         self.retry_waiting();
+    }
+
+    /// Stops the indexer's `info` / `mod dump_repo_mapping` job once it ran longer than its time limit (every tick).
+    pub(crate) fn check_ext_timeouts(&mut self, now: Instant) {
+        let limits = [
+            (self.ext.info_job.clone(), timeouts::INFO_S, "bazel info output_base"),
+            (self.ext.names_job.clone(), timeouts::MOD_DUMP_REPO_MAPPING_S, "mod dump_repo_mapping"),
+        ];
+        for (job, secs, what) in limits {
+            if let Some((id, watch)) = job
+                && watch.expire(now, Duration::from_secs(secs))
+            {
+                crate::lifecycle::log::line(&format!("index: {what} timed out after {secs} s: stopped"));
+                self.lanes.cancel(id);
+            }
+        }
     }
 
     /// Asks for the root module's repository mapping (once per daemon run and lockfile state).
@@ -292,10 +367,14 @@ impl Driver {
         self.ext.names_asked = true;
         let mut spec = JobSpec::new(JobKind::Index, "Index: repository names", Prio::P2);
         spec.lane = LaneChoice::Main;
-        self.lanes.submit(spec, Box::new(NamesBody { tx: self.tx.clone(), out: Vec::new() }));
+        let watch = Watch::default();
+        let body = NamesBody { tx: self.tx.clone(), out: Vec::new(), watch: watch.clone() };
+        let job = self.lanes.submit(spec, Box::new(body));
+        self.ext.names_job = Some((job, watch));
     }
 
     pub(crate) fn on_names(&mut self, e: NamesEnd) {
+        self.ext.names_job = None;
         if e.cancelled {
             // Not an answer (job.cancel, shutdown): the waiting touches keep waiting; the next use asks again.
             self.ext.names_asked = false;
@@ -307,6 +386,12 @@ impl Driver {
                 crate::lifecycle::log::line(&format!("index: repository mapping: {} names", map.len()));
                 self.query.repos().replace(map);
                 self.save_names();
+            }
+            None if e.timed_out => {
+                crate::lifecycle::log::line(&format!(
+                    "index: mod dump_repo_mapping timed out after {} s: repository names are taken as typed",
+                    timeouts::MOD_DUMP_REPO_MAPPING_S
+                ));
             }
             None => {
                 crate::lifecycle::log::line(
@@ -448,6 +533,41 @@ mod tests {
         std::os::unix::fs::symlink(cache.join("b"), &link).unwrap();
         assert!(st.refetched("rules_cc+"));
         let _ = std::fs::remove_dir_all(&ob);
+    }
+
+    /// The indexer's `info` / `mod dump_repo_mapping` jobs: the clock starts when the lanes start the command, the
+    /// time limit fires once, and a timed-out mapping is a failure (names as typed), not a cancel.
+    #[test]
+    fn watched_jobs_expire_once_after_their_start() {
+        let w = Watch::default();
+        let now = Instant::now();
+        assert!(!w.expire(now + Duration::from_secs(3600), Duration::from_secs(1)), "queued: not started");
+        w.start();
+        let start = Instant::now();
+        assert!(!w.expire(start, Duration::from_secs(120)));
+        assert!(w.expire(start + Duration::from_secs(121), Duration::from_secs(120)));
+        assert!(!w.expire(start + Duration::from_secs(500), Duration::from_secs(120)), "once");
+        assert!(w.timed_out());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut body = NamesBody { tx, out: Vec::new(), watch: w };
+        let end = AttemptEnd {
+            job: 1,
+            attempt: 1,
+            lane: crate::lanes::LaneKind::Main,
+            code: None,
+            status: gd_bazel_cli::BazelStatus::Killed,
+            disposition: Disposition::Final,
+            cancelled: true,
+            preempted: false,
+            wall: Duration::from_secs(121),
+            error: None,
+            stderr_tail: String::new(),
+        };
+        body.finished(&end);
+        match rx.try_recv() {
+            Ok(Msg::Names(n)) => assert!(n.map.is_none() && !n.cancelled && n.timed_out),
+            _ => panic!("no names end"),
+        }
     }
 
     #[test]

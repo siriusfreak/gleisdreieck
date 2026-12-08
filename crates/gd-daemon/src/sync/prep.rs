@@ -1,7 +1,9 @@
 //! S1–S6 of a daemon sync (docs/DESIGN.md §4.2.2 as adapted by DESIGN-v3-daemon §5.4.3/§11.1): the project view,
-//! `bazel info`, the options probe, gazelle, the repository mapping (`mod dump_repo_mapping`, `mod graph`, `mod
-//! show_repo`, `//external:*` in WORKSPACE mode) and the aspect files under `.bazelbsp/`. S4 (the per-sync query) does
-//! not exist in daemon mode: T1 is the index. Every Bazel command goes through the lanes ([`super::bazel::run`]).
+//! `bazel info`, the options probe, gazelle, the repository mapping (`mod dump_repo_mapping`, the root module's direct
+//! dependencies from `MODULE.bazel` — `mod graph` only when the file cannot be used —, `mod show_repo`, `//external:*`
+//! in WORKSPACE mode) and the aspect files under `.bazelbsp/`. S4 (the per-sync query) does not exist in daemon mode:
+//! T1 is the index. Every Bazel command goes through the lanes ([`super::bazel::run`]); the metadata commands have
+//! time limits ([`gd_bazel_cli::timeouts`]) after which the step's failure fallback applies.
 //! The result ([`Prepared`]) is cached per root; T3 batches reuse it while its inputs are unchanged.
 
 use super::bazel::{self, Command, usable};
@@ -10,7 +12,7 @@ use super::{Ctx, TOOL_TAG, action, repos};
 use crate::lanes::{Audience, JobClass, JobSpec, LaneChoice, Prio};
 use crate::server::RootConsent;
 use gd_bazel_cli::mod_out::{ModuleDep, ShowRepo};
-use gd_bazel_cli::{self as cli, BazelInfo, BazelStatus, Common, EffectiveOptions};
+use gd_bazel_cli::{self as cli, BazelInfo, BazelStatus, Common, EffectiveOptions, timeouts};
 use gd_bep::diagnostics::BuildDiag;
 use gd_bep::tail::TailItem;
 use gd_core::{Severity, paths};
@@ -55,6 +57,9 @@ pub struct Prepared {
     pub unsupported: Option<String>,
     /// Fingerprint of the inputs (view files, MODULE/WORKSPACE/.bazelversion, `.bazelrc`, settings).
     pub key: u64,
+    /// Metadata commands that timed out (`"<what>: timed out after N s; continuing without …"`): shown in the sync's
+    /// final status; such a result is not reused by the next sync.
+    pub degraded: Vec<String>,
     /// When it was computed.
     pub at: Instant,
 }
@@ -121,6 +126,18 @@ impl PrepCx<'_> {
 
     fn status(&self, text: &str, tooltip: &str) {
         self.ctx.status(self.root, text, tooltip, Phase::Syncing { shard: 0, shards: 0 }, true);
+    }
+
+    /// A metadata command timed out and the sync continues with its fallback: log line and status; the message is
+    /// returned for [`Prepared::degraded`].
+    fn timed_out(&mut self, secs: u64, what: &str, without: &str) -> String {
+        let msg = format!("{what}: timed out after {secs} s; continuing without {without}");
+        self.status(
+            &format!("Bazel: {msg}"),
+            "The Bazel command did not finish in time and was stopped; the sync continues with less information.",
+        );
+        self.note(msg.clone());
+        msg
     }
 
     fn notify_once(&mut self, key: &str, level: Level, title: &str, body: &str, actions: Vec<UiAction>) {
@@ -251,7 +268,20 @@ pub fn load_view(px: &mut PrepCx<'_>) -> ViewData {
 pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepared, PrepError> {
     let v = load_view(px);
     // ---- S2: bazel info
-    let r = px.run(Command::new(cli::info(), px.spec("Reading bazel info")), "reading bazel info", None);
+    let cmd = Command::new(cli::info(), px.spec("Reading bazel info")).timed(timeouts::INFO_S);
+    let r = px.run(cmd, "reading bazel info", None);
+    if r.timed_out {
+        px.note(format!("bazel info timed out after {} s", timeouts::INFO_S));
+        return Err(failed(
+            "Bazel sync failed",
+            format!(
+                "bazel info did not finish within {} s and was stopped. Check that Bazel can start in this workspace \
+                 (e.g. `bazel info` in a terminal) and sync again.",
+                timeouts::INFO_S
+            ),
+            vec![action("Show log", "show-log")],
+        ));
+    }
     if r.was_cancelled() {
         return Err(PrepError::Cancelled);
     }
@@ -360,7 +390,7 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
     px.note(format!("info source: output base ({})", info.output_base));
     let common = common(v.view(), px.consent);
     let key = inputs_key(Path::new(px.root), &px.ctx.cfg.workspace, &v, px.consent);
-    if let Some(c) = cached.filter(|c| c.key == key && c.info.release == info.release) {
+    if let Some(c) = cached.filter(|c| c.key == key && c.info.release == info.release && c.degraded.is_empty()) {
         // Same inputs: the probe, repository mapping and aspect files are still valid.
         let mut p = c.clone();
         p.view = v;
@@ -374,8 +404,9 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         write_aspect(px, &p.aspect)?;
         return Ok(p);
     }
+    let mut degraded = Vec::new();
     // ---- S2b: options probe
-    let eff = probe(px, &common)?;
+    let eff = probe(px, &common, &mut degraded)?;
     // ---- S3: gazelle
     if px.full
         && let Some(label) = v.view().gazelle_target.clone().filter(|l| !l.trim().is_empty())
@@ -397,7 +428,7 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         }
     }
     // ---- S5: repository mapping
-    let (mapping, nonlocal, direct, show) = repo_mapping(px, &info, &v)?;
+    let (mapping, nonlocal, direct, show) = repo_mapping(px, &info, &v, &mut degraded)?;
     // ---- S6: aspect
     let detected = gd_sync::rulesets::detect(
         &mapping,
@@ -434,6 +465,7 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         common,
         unsupported,
         key,
+        degraded,
         at: Instant::now(),
     })
 }
@@ -494,15 +526,21 @@ impl bazel::BepSink for ProbeBep {
 }
 
 /// S2b: the options probe (`build --nobuild`; BEP `optionsParsed.cmdLine`).
-fn probe(px: &mut PrepCx<'_>, common: &Common) -> Result<EffectiveOptions, PrepError> {
+fn probe(px: &mut PrepCx<'_>, common: &Common, degraded: &mut Vec<String>) -> Result<EffectiveOptions, PrepError> {
     let bep = px.data_dir().join(format!("probe-{}.json", gd_proto::paths::hash16(px.root)));
     let inv = cli::options_probe(common, &bep.to_string_lossy());
     let mut cmd = Command::new(inv, px.spec("Checking options"));
     cmd.bep = Some(bep.clone());
     cmd.keep_options = true;
+    let cmd = cmd.timed(timeouts::OPTIONS_PROBE_S);
     let mut sink = ProbeBep { cmd_line: None, finished: false };
     let r = px.run(cmd, "checking options", Some(&mut sink));
     let _ = std::fs::remove_file(&bep);
+    if r.timed_out {
+        let without = "the effective --build_tag_filters/--remote_download_outputs";
+        degraded.push(px.timed_out(timeouts::OPTIONS_PROBE_S, "checking options", without));
+        return Ok(EffectiveOptions::default());
+    }
     if r.was_cancelled() {
         return Err(PrepError::Cancelled);
     }
@@ -534,8 +572,37 @@ fn data(px: &PrepCx<'_>, inv: gd_bazel_cli::Invocation) -> Command {
 
 type Mapping = (RepoMapping, BTreeSet<String>, Vec<ModuleDep>, Vec<ShowRepo>);
 
+/// The root module's direct dependencies from `MODULE.bazel` and its includes (read in the workspace).
+fn module_file_deps(
+    info: &BazelInfo,
+) -> Result<gd_sync::module_file::RootModule, gd_sync::module_file::ModuleFileError> {
+    let ws = Path::new(&info.workspace);
+    gd_sync::module_file::parse_root_module(&mut |rel: &str| match std::fs::read_to_string(ws.join(rel)) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    })
+}
+
+/// Fallback direct dependencies: the module repositories of the root repository mapping.
+fn deps_from_mapping(px: &mut PrepCx<'_>, root: Option<&BTreeMap<String, String>>) -> Vec<ModuleDep> {
+    let Some(root) = root else {
+        px.note("no repository mapping either: rule sets are detected from the project view and builtins only");
+        return Vec::new();
+    };
+    let deps = gd_sync::module_file::deps_from_repo_mapping(root);
+    let names: Vec<&str> = deps.iter().map(|d| d.name.as_str()).collect();
+    px.note(format!("module dependencies taken from the repository mapping: [{}]", names.join(", ")));
+    deps
+}
+
 /// S5: the repository mapping and the rule-set inputs.
-fn repo_mapping(px: &mut PrepCx<'_>, info: &BazelInfo, v: &ViewData) -> Result<Mapping, PrepError> {
+fn repo_mapping(
+    px: &mut PrepCx<'_>,
+    info: &BazelInfo,
+    v: &ViewData,
+    degraded: &mut Vec<String>,
+) -> Result<Mapping, PrepError> {
     let bzlmod = info.semantics.bzlmod(info.release.as_ref());
     let mut nonlocal = BTreeSet::new();
     let mut direct: Vec<ModuleDep> = Vec::new();
@@ -543,11 +610,16 @@ fn repo_mapping(px: &mut PrepCx<'_>, info: &BazelInfo, v: &ViewData) -> Result<M
     let mut root_names: Option<BTreeMap<String, String>> = None;
     let mut transitive_maps = Vec::new();
     if bzlmod {
-        let r = px.run(data(px, cli::mod_dump_repo_mapping(&[""])), "resolving repositories", None);
+        let cmd = data(px, cli::mod_dump_repo_mapping(&[""])).timed(timeouts::MOD_DUMP_REPO_MAPPING_S);
+        let r = px.run(cmd, "resolving repositories", None);
         if r.was_cancelled() {
             return Err(PrepError::Cancelled);
         }
-        let parsed = if usable(r.status()) {
+        let parsed = if r.timed_out {
+            let what = "resolving repositories (mod dump_repo_mapping)";
+            degraded.push(px.timed_out(timeouts::MOD_DUMP_REPO_MAPPING_S, what, "the repository mapping"));
+            Err("timed out".to_string())
+        } else if usable(r.status()) {
             gd_bazel_cli::mod_out::parse_dump_repo_mapping(&r.stdout, 1).map_err(|e| e.to_string())
         } else {
             Err(r.first_error().unwrap_or_else(|| r.exit_text()))
@@ -562,22 +634,64 @@ fn repo_mapping(px: &mut PrepCx<'_>, info: &BazelInfo, v: &ViewData) -> Result<M
         }
         if !transitive.is_empty() {
             let refs: Vec<&str> = transitive.iter().map(String::as_str).collect();
-            let r = px.run(data(px, cli::mod_dump_repo_mapping(&refs)), "resolving repositories", None);
+            let cmd = data(px, cli::mod_dump_repo_mapping(&refs)).timed(timeouts::MOD_DUMP_REPO_MAPPING_S);
+            let r = px.run(cmd, "resolving repositories", None);
             if r.was_cancelled() {
                 return Err(PrepError::Cancelled);
             }
-            match gd_bazel_cli::mod_out::parse_dump_repo_mapping(&r.stdout, transitive.len()) {
-                Ok(maps) if usable(r.status()) => transitive_maps = maps,
-                Ok(_) | Err(_) => px.note(format!("mod dump_repo_mapping of {transitive:?} failed")),
+            if r.timed_out {
+                let what = "resolving repositories (mod dump_repo_mapping of the rule sets)";
+                degraded.push(px.timed_out(
+                    timeouts::MOD_DUMP_REPO_MAPPING_S,
+                    what,
+                    "the rule sets' repository mappings",
+                ));
+            } else {
+                match gd_bazel_cli::mod_out::parse_dump_repo_mapping(&r.stdout, transitive.len()) {
+                    Ok(maps) if usable(r.status()) => transitive_maps = maps,
+                    Ok(_) | Err(_) => px.note(format!("mod dump_repo_mapping of {transitive:?} failed")),
+                }
             }
         }
-        let r = px.run(data(px, cli::mod_graph_json()), "resolving repositories", None);
-        if r.was_cancelled() {
-            return Err(PrepError::Cancelled);
-        }
-        match gd_bazel_cli::mod_out::parse_mod_graph_direct_deps(&r.stdout) {
-            Ok((_, deps)) => direct = deps,
-            Err(e) => px.note(format!("mod graph failed ({}): {e}", r.exit_text())),
+        // The root module's direct dependencies: MODULE.bazel without Bazel; `mod graph` (which resolves the full
+        // module graph and may wait for a registry indefinitely) only when the file cannot be used.
+        match module_file_deps(info) {
+            Ok(m) => {
+                direct = m.direct_deps();
+                px.note(format!(
+                    "{}: {} direct module dependencies (mod graph not needed)",
+                    m.files.join(", "),
+                    direct.len()
+                ));
+            }
+            Err(e) => {
+                px.note(format!(
+                    "the module dependencies cannot be read from MODULE.bazel ({e}): asking `bazel mod graph` (at most \
+                     {} s)",
+                    timeouts::MOD_GRAPH_S
+                ));
+                let r = px.run(
+                    data(px, cli::mod_graph_json()).timed(timeouts::MOD_GRAPH_S),
+                    "resolving repositories",
+                    None,
+                );
+                if r.was_cancelled() {
+                    return Err(PrepError::Cancelled);
+                }
+                if r.timed_out {
+                    let what = "resolving repositories (mod graph)";
+                    degraded.push(px.timed_out(timeouts::MOD_GRAPH_S, what, "the module graph"));
+                    direct = deps_from_mapping(px, root_names.as_ref());
+                } else {
+                    match gd_bazel_cli::mod_out::parse_mod_graph_direct_deps(&r.stdout) {
+                        Ok((_, deps)) => direct = deps,
+                        Err(e) => {
+                            px.note(format!("mod graph failed ({}): {e}", r.exit_text()));
+                            direct = deps_from_mapping(px, root_names.as_ref());
+                        }
+                    }
+                }
+            }
         }
         let mut names = gd_sync::rulesets::repos_to_show(&direct);
         for r in repos::target_repos(v.view()) {
@@ -585,15 +699,19 @@ fn repo_mapping(px: &mut PrepCx<'_>, info: &BazelInfo, v: &ViewData) -> Result<M
                 names.push(r);
             }
         }
-        show = show_repos(px, info, &names)?;
+        show = show_repos(px, info, &names, degraded)?;
     }
     let ws_enabled = info.semantics.workspace(info.release.as_ref());
     if ws_enabled && v.view().enabled_rules.is_empty() {
-        let r = px.run(data(px, cli::workspace_external_query()), "resolving repositories", None);
+        let cmd = data(px, cli::workspace_external_query()).timed(timeouts::EXTERNAL_QUERY_S);
+        let r = px.run(cmd, "resolving repositories", None);
         if r.was_cancelled() {
             return Err(PrepError::Cancelled);
         }
-        if usable(r.status()) {
+        if r.timed_out {
+            let what = "resolving repositories (query //external:*)";
+            degraded.push(px.timed_out(timeouts::EXTERNAL_QUERY_S, what, "the WORKSPACE rule-set names"));
+        } else if usable(r.status()) {
             let names = gd_bazel_cli::query_out::workspace_ruleset_names(&r.stdout);
             direct.extend(gd_sync::rulesets::workspace_deps(&names));
         } else {
@@ -610,8 +728,14 @@ fn repo_mapping(px: &mut PrepCx<'_>, info: &BazelInfo, v: &ViewData) -> Result<M
     Ok((mapping, nonlocal, direct, show))
 }
 
-/// `mod show_repo` of `names` in batches (retrying without a repository Bazel rejects).
-pub fn show_repos(px: &mut PrepCx<'_>, info: &BazelInfo, names: &[String]) -> Result<Vec<ShowRepo>, PrepError> {
+/// `mod show_repo` of `names` in batches (retrying without a repository Bazel rejects). A batch that times out ends
+/// the loop (the remaining ones would most likely wait for the same thing); its message goes to `degraded`.
+pub fn show_repos(
+    px: &mut PrepCx<'_>,
+    info: &BazelInfo,
+    names: &[String],
+    degraded: &mut Vec<String>,
+) -> Result<Vec<ShowRepo>, PrepError> {
     let json = info.release.as_ref().is_some_and(|v| v.major >= 9);
     let mut sorted = names.to_vec();
     sorted.sort();
@@ -622,9 +746,17 @@ pub fn show_repos(px: &mut PrepCx<'_>, info: &BazelInfo, names: &[String]) -> Re
     let mut retries = 0u32;
     while let Some(mut batch) = queue.pop() {
         let inv = cli::mod_show_repo(&batch, json);
-        let r = px.run(Command::new(inv, px.spec("Resolving repositories")), "resolving repositories", None);
+        let cmd = Command::new(inv, px.spec("Resolving repositories")).timed(timeouts::MOD_SHOW_REPO_S);
+        let r = px.run(cmd, "resolving repositories", None);
         if r.was_cancelled() {
             return Err(PrepError::Cancelled);
+        }
+        if r.timed_out {
+            let skipped: Vec<String> = batch.into_iter().chain(queue.drain(..).flatten()).collect();
+            let without = format!("the definitions of {}", skipped.join(" "));
+            let what = "resolving repositories (mod show_repo)";
+            degraded.push(px.timed_out(timeouts::MOD_SHOW_REPO_S, what, &without));
+            break;
         }
         if usable(r.status()) {
             out.extend(repos::parse_show(&r.stdout, json));

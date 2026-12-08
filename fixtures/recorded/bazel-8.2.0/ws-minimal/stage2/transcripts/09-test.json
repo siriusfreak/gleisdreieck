@@ -1,8 +1,8 @@
 {
   "argv": [
     "test",
-    "//tests:flaky_test",
-    "--build_event_json_file=$DATA/bep-run-867e6c662061c8eb.json",
+    "//tests:pass_test",
+    "--build_event_json_file=$DATA/bep-run-65d2556b1f498391.json",
     "--test_output=all",
     "--curses=no",
     "--color=yes",
@@ -12,7 +12,7 @@
   ],
   "argv_prefix": [
     "test",
-    "//tests:flaky_test",
+    "//tests:pass_test",
     "--build_event_json_file=",
     "--test_output=all",
     "--curses=no",
@@ -23,9 +23,9 @@
   ],
   "chunks": [
     {
-      "after_ms": 467,
-      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:flaky_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:flaky_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:flaky_test (0 packages loaded, 0 targets configured).\n\u001b[31m\u001b[1mFAIL: \u001b[0m//tests:flaky_test (Exit 1) (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log)\n\n\u001b[35mFLAKY: \u001b[0m//tests:flaky_test (Summary)\n      $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log\n\u001b[32mINFO: \u001b[0mFrom Testing //tests:flaky_test:\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:flaky_test up-to-date:\n  bazel-bin/tests/flaky_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.420s, Critical Path: 0.33s\n\u001b[32mINFO: \u001b[0m2 processes: 4 local.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 2 total actions\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
-      "stdout": "==================== Test output for //tests:flaky_test:\ncase a ... ok\nflaky: first attempt fails\nran shard 0 of 1 (total cases: 1)\n================================================================================\n==================== Test output for //tests:flaky_test:\ncase a ... ok\nflaky: second attempt passes\nran shard 0 of 1 (total cases: 1)\n================================================================================\n//tests:flaky_test                                                        \u001b[0m\u001b[35mFLAKY\u001b[0m, failed in 1 out of 2 in 0.2s\n  Stats over 2 runs: max = 0.2s, min = 0.1s, avg = 0.1s, dev = 0.1s\n  $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.log\n\nExecuted 1 out of 1 test: 1 test passes.\n"
+      "after_ms": 124,
+      "stderr": "\u001b[32mComputing main repo mapping:\u001b[0m \n\u001b[32mLoading:\u001b[0m \n\u001b[32mLoading:\u001b[0m 0 packages loaded\n\u001b[32mAnalyzing:\u001b[0m target //tests:pass_test (0 packages loaded, 0 targets configured)\n\u001b[32mAnalyzing:\u001b[0m target //tests:pass_test (0 packages loaded, 0 targets configured)\n\n\u001b[32mINFO: \u001b[0mAnalyzed target //tests:pass_test (0 packages loaded, 0 targets configured).\n\u001b[32mINFO: \u001b[0mFound 1 test target...\nTarget //tests:pass_test up-to-date:\n  bazel-bin/tests/pass_test.sh\n\u001b[32mINFO: \u001b[0mElapsed time: 0.078s, Critical Path: 0.00s\n\u001b[32mINFO: \u001b[0m1 process: 1 action cache hit, 1 internal.\n\u001b[32mINFO: \u001b[0mBuild completed successfully, 1 total action\n\u001b[32mINFO:\u001b[0m \n\u001b[32mINFO: \u001b[0mBuild Event Protocol files produced successfully.\n\u001b[0m",
+      "stdout": "\u001b[0m\u001b[32mPASSED: \u001b[0m//tests:pass_test (see $EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.log)\n\u001b[0m\u001b[32mINFO: \u001b[0mFrom Testing //tests:pass_test\n==================== Test output for //tests:pass_test:\ncase a ... ok\ncase b ... ok\nran shard 0 of 1 (total cases: 2)\n================================================================================\n//tests:pass_test                                               \u001b[0m\u001b[32m(cached) PASSED\u001b[0m in 0.4s\n\nExecuted 0 out of 1 test: 1 test passes.\n"
     },
     {
       "after_ms": 2,
@@ -33,7 +33,7 @@
       "stdout": ""
     }
   ],
-  "duration_ms": 469,
+  "duration_ms": 126,
   "exit": 0,
   "writes": [
     {
@@ -41,12 +41,8 @@
       "from_arg": "--build_event_json_file"
     },
     {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test_attempts/attempt_1.xml",
-      "file": "testlogs/09/tests/flaky_test/test_attempts/attempt_1.xml"
-    },
-    {
-      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/flaky_test/test.xml",
-      "file": "testlogs/09/tests/flaky_test/test.xml"
+      "abs": "$EXEC_ROOT/bazel-out/darwin_arm64-fastbuild/testlogs/tests/pass_test/test.xml",
+      "file": "testlogs/09/tests/pass_test/test.xml"
     }
   ]
 }

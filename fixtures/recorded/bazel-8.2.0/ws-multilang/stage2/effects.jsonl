@@ -22,8 +22,7 @@
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod dump_repo_mapping ''\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: resolving repositories","tooltip":"Sync"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
-{"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod graph --output=json\n"}}
-{"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
+{"Output":{"channel":"Bazel","text":"[gleisdreieck] MODULE.bazel: 8 direct module dependencies (mod graph not needed)\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] $ bazel mod show_repo @rules_cc @rules_go @rules_java @rules_kotlin @rules_python\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] exit 0 (Success) after <T>\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] aspect: 43 of 43 files written; rule sets: [JAVA, KOTLIN, PYTHON, GO, CC]\n"}}

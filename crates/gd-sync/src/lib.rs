@@ -10,6 +10,7 @@ pub mod aspect;
 pub mod graph;
 pub mod info;
 pub mod model;
+pub mod module_file;
 pub mod paths;
 pub mod reduce;
 pub mod rulesets;

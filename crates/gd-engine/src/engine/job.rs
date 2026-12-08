@@ -71,6 +71,9 @@ pub(crate) struct BazelRun {
     pub env: Vec<(String, String)>,
     /// Retry once on exit 39 (remote cache eviction, §3.4).
     pub retry_on_eviction: bool,
+    /// Stop the process after this many ms (time spent waiting for the Bazel server lock does not count); the job
+    /// sees [`RunExit::timed_out`]. `None`: no limit (builds, queries, gazelle).
+    pub timeout_ms: Option<u64>,
 }
 
 impl BazelRun {
@@ -87,6 +90,7 @@ impl BazelRun {
             files: Vec::new(),
             env: Vec::new(),
             retry_on_eviction: true,
+            timeout_ms: None,
         }
     }
 }
@@ -113,6 +117,8 @@ pub(crate) struct RunExit {
     pub elapsed_ms: u64,
     /// The process printed a `BUSY_LOCK_MARKERS` line (waited for another command).
     pub waited_for_lock: bool,
+    /// The runner stopped it after [`BazelRun::timeout_ms`] (`exit` is `Exit::Killed`).
+    pub timed_out: bool,
 }
 
 /// BEP JSON delivered to [`Job::on_bep`]: the **whole** file each time (feed it to `BepReader::feed_full_text`, which

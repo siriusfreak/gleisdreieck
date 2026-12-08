@@ -141,7 +141,7 @@ Full instructions, Cargo builds, running it as a login service (then the plugin 
 remote projects and troubleshooting: [`daemon-install.md`](daemon-install.md).
 
 With the setting `engine = auto` (default) the plugin uses the daemon whenever it is reachable and its in-IDE engine
-otherwise; the status bar tooltip says which (`Engine: daemon 0.1.0 (pid …)`). Commands: *Show Daemon Status*,
+otherwise; the status bar tooltip says which (`Engine: daemon 0.1.1 (pid …)`). Commands: *Show Daemon Status*,
 *Connect to Daemon*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *Rebuild Target Index*.
 
 **Large-repo mode.** When the estimated analysis closure of the project view is above `largeRepoTargets` (default

@@ -257,6 +257,24 @@ pub const QUICK_SYNC_ATTRS: &str = "name,srcs,deps,runtime_deps,exports,tags,tes
 /// Stderr markers of a server busy with another command (U-6, U-23).
 pub const BUSY_LOCK_MARKERS: &[&str] = &["Another command (pid=", "Another command is running"];
 
+/// Time limits of the sync's metadata commands, in seconds (time spent waiting for the server lock does not count).
+/// Each command has a fallback when it fails; a timeout takes that fallback instead of letting the sync wait
+/// indefinitely (e.g. `mod graph` resolving the full, unpruned module graph against an unreachable registry).
+pub mod timeouts {
+    /// `bazel info` (may start the server; bazelisk may download Bazel first). No fallback: the sync fails.
+    pub const INFO_S: u64 = 300;
+    /// The `build --nobuild` options probe (the first command that resolves the module graph after a change).
+    pub const OPTIONS_PROBE_S: u64 = 180;
+    /// `mod dump_repo_mapping` (root and transitive).
+    pub const MOD_DUMP_REPO_MAPPING_S: u64 = 120;
+    /// `mod graph --output=json` (only a fallback when `MODULE.bazel` cannot be read).
+    pub const MOD_GRAPH_S: u64 = 45;
+    /// One `mod show_repo` batch.
+    pub const MOD_SHOW_REPO_S: u64 = 90;
+    /// `query //external:*` (WORKSPACE rule-set names).
+    pub const EXTERNAL_QUERY_S: u64 = 120;
+}
+
 /// `--output=` of [`query()`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueryOutput {

@@ -2,7 +2,7 @@
 name = "gd-launcher"
 description = "gleisdreieck: the frozen launcher `gleisdreieck-daemon` (finds and execs the engine `gleisdreieckd`; released once as launcher-v1)"
 edition.workspace = true
-version.workspace = true
+version = "0.1.0"                         # frozen with launcher-v1: daemon releases do not bump the launcher
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
