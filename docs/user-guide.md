@@ -123,8 +123,9 @@ The plugin gives the language servers a project model; it does not run them. Ins
 Frameworks › Language Servers:
 
 - **jdtls** (Java) reads the generated Eclipse files `.project`, `.classpath` and `.settings/org.eclipse.jdt.core.prefs`.
-  jdtls 1.63 and later needs a **JDK 25** to start; with an older JDK its status shows a launch error and Java files
-  report "No language server available".
+  jdtls 1.63 and later needs a **JDK 25** to start (the project can still target an older Java); with an older JDK
+  its status in Language Servers says "jdtls needs JDK 25 or newer" and Java files report "No language server
+  available". Install a JDK 25, or pick one in Settings › Languages & Frameworks › Java › Language Server › JDK.
 - **kotlin-lsp** (JetBrains Kotlin LSP) reads the generated `workspace.json`, written when the project has Kotlin
   targets. Other Kotlin servers (kotlin-language-server, kmp-lsp) cannot read it.
 
@@ -142,9 +143,12 @@ What they contain:
 
 Notes:
 
-- Files only reach the servers through the **project view**: a `.java` or `.kt` file that no synced target owns gets a
-  notification with *Add to project view*. A target in a directory the project view excludes (`-dir`), or below
-  `import_depth`, or outside the opened directory, is a library (its jar) instead of source.
+- Files only reach the servers through the **project view** and a target's `srcs`. When you open a `.java` or `.kt`
+  file the servers cannot see, a notification says why: its directory is not in `directories:` (*Add to project
+  view*); the project view excludes it with `-dir` (*Remove exclusion*); or the project view covers it but no Bazel
+  target has the file in its `srcs` (add it to a target in the BUILD file and sync; the plugin has no command that
+  writes targets). A target in a directory the project view excludes, or below `import_depth`, or outside the opened
+  directory, is a library (its jar) instead of source.
 - Open the directory that holds `MODULE.bazel`. A project opened below it loses the source roots outside it.
 - If `.gitignore` lists `.project`, `.classpath` or `.settings/`, the IDE does not report their changes and jdtls keeps
   the old model; the plugin warns and *Stop ignoring them* adds `!/…` lines. `workspace.json` may stay ignored:
@@ -259,7 +263,7 @@ Full instructions, Cargo builds, running it as a login service (then the plugin 
 remote projects and troubleshooting: [`daemon-install.md`](daemon-install.md).
 
 With the setting `engine = auto` (default) the plugin uses the daemon whenever it is reachable and its in-IDE engine
-otherwise; the status bar tooltip says which (`Engine: daemon 0.1.1 (pid …)`). Commands: *Show Daemon Status*,
+otherwise; the status bar tooltip says which (`Engine: daemon 0.1.2 (pid …)`). Commands: *Show Daemon Status*,
 *Connect to Daemon*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *Rebuild Target Index*.
 
 **Large-repo mode.** When the estimated analysis closure of the project view is above `largeRepoTargets` (default

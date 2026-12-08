@@ -4,7 +4,23 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
-## Unreleased
+## 0.1.2 — 2026-12-09
+
+Plugin `gleisdreieck.bazel` 0.1.2 and gleisdreieck-daemon 0.1.2 (launcher-v1 unchanged): Go and Kotlin navigation,
+Java model fixes.
+
+**Upgrade the plugin and the daemon together.** The daemon accepts only a plugin of its own version (proto 0.x build id
+check): plugin 0.1.2 with daemon 0.1.1 (or the reverse) falls back to the in-IDE engine with "This plugin needs a newer
+gleisdreieck-daemon". `brew upgrade gleisdreieck-daemon` or running `install.sh` again updates the daemon; the
+launcher does not change, so OpenIDEA does not ask to approve `process:gleisdreieck-daemon` again.
+
+- **Go:** after *Configure Go* (offered once after a sync), **reopen the project once**: gopls reads `GOPACKAGESDRIVER`
+  only when it starts.
+- **Kotlin:** Go to Definition needs JetBrains' kotlin-lsp, which reads the `workspace.json` the sync now writes.
+- **Java:** jdtls 1.63 and later needs a **Java 25 runtime** for OpenIDEA to launch it (the project itself can still
+  target an older Java). If Java files say "No language server available", open Settings › Languages & Frameworks ›
+  Language Servers and read jdtls' status: "jdtls needs JDK 25 or newer" means no Java 25 was found. Install a JDK 25,
+  or pick one in Settings › Languages & Frameworks › Java › Language Server › JDK.
 
 ### Added
 - Go navigation in rules_go workspaces (DESIGN.md A22): gopls now gets rules_go's packages driver, so *Go to
@@ -26,7 +42,10 @@ launcher, released once and never rebuilt).
   library, the Bazel toolchain JDK and the Kotlin compiler settings. A user-owned `workspace.json` (for example Nx's)
   is never overwritten. New optional permission `lsp:kotlin-lsp`: after the first sync the plugin asks a running
   kotlin-lsp to read the file. Both engines (in-IDE and daemon).
-- A `.java` or `.kt` file that no synced target owns gets a notification with *Add to project view*.
+- A `.java` or `.kt` file the language servers cannot see gets a notification with the reason: its directory is not
+  in the project view (*Add to project view*), the project view excludes it with `-dir` (*Remove exclusion*, also when
+  a target owns the file; before, such files got no notification), or the project view covers it but no target has
+  it in `srcs` (then the notification says so instead of offering *Add to project view*, which could not help).
 - With `lsp:jdtls`/`lsp:kotlin-lsp` granted, the plugin tells you when jdtls or kotlin-lsp does not start for the
   project, and where to install it (jdtls 1.63+ needs JDK 25).
 - After a sync the plugin warns when `.gitignore` ignores `.project`, `.classpath`, `.settings/` or

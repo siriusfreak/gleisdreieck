@@ -332,7 +332,7 @@ fn in_root(root: &str, rel: &str) -> String {
 }
 
 /// The project view of the root: the one the engine loaded in this session, else the located file loaded read-only.
-fn current_view(p: &Gleisdreieck, root: &str) -> Option<gd_projectview::LoadedView> {
+pub(crate) fn current_view(p: &Gleisdreieck, root: &str) -> Option<gd_projectview::LoadedView> {
     if let Some(v) = p.engine.project(root).and_then(|s| s.view.clone()) {
         return Some(v);
     }

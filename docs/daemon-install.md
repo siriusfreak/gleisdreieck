@@ -103,7 +103,7 @@ fixed tags**:
 # once, ever: the launcher
 cargo install --locked --git https://github.com/siriusfreak/gleisdreieck --tag launcher-v1 gd-launcher
 # now and for every upgrade (use the newest daemon-v* tag)
-cargo install --locked --profile daemon --git https://github.com/siriusfreak/gleisdreieck --tag daemon-v0.1.1 gd-daemon
+cargo install --locked --profile daemon --git https://github.com/siriusfreak/gleisdreieck --tag daemon-v0.1.2 gd-daemon
 ```
 
 Both programs land in `~/.cargo/bin`. A launcher built with cargo has its own hash, which is fine: OpenIDEA pins
@@ -163,8 +163,8 @@ A running daemon notices the new engine within a minute. At its next idle moment
 engine, keeping the same process id, and the IDE reconnects by itself. Nothing has to be approved again, because the
 launcher does not change.
 
-While the versions are 0.x, the daemon accepts only the plugin of its own version (for example plugin 0.1.1 with
-daemon 0.1.1). Update the plugin and the daemon together; with mismatched versions the plugin uses its in-IDE engine
+While the versions are 0.x, the daemon accepts only the plugin of its own version (for example plugin 0.1.2 with
+daemon 0.1.2). Update the plugin and the daemon together; with mismatched versions the plugin uses its in-IDE engine
 and says "This plugin needs a newer gleisdreieck-daemon".
 
 ## Run it as a service (no process:gleisdreieck-daemon permission)

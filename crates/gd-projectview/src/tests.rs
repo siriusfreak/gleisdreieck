@@ -1457,6 +1457,29 @@ fn links_and_entries() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Robustness
+#[test]
+fn directory_coverage_follows_the_model() {
+    use DirCoverage::*;
+    let v = view("directories:\n  .\n  -legacy\n  -app/old\n  app/old/keep\n  /abs\n");
+    assert_eq!(directory_coverage(&v, "src/main"), Included(".".into()));
+    assert_eq!(directory_coverage(&v, "."), Included(".".into()));
+    assert_eq!(directory_coverage(&v, ""), Included(".".into()));
+    assert_eq!(directory_coverage(&v, "legacy"), Excluded("legacy".into()));
+    assert_eq!(directory_coverage(&v, "legacy/a/b"), Excluded("legacy".into()));
+    assert_eq!(directory_coverage(&v, "legacyx"), Included(".".into()));
+    // An exclusion wins over a nested inclusion (the model drops everything below `-app/old`).
+    assert_eq!(directory_coverage(&v, "app/old/keep/x"), Excluded("app/old".into()));
+    let v = view("directories:\n  java\n  ./tools/\n  -java/gen\n");
+    assert_eq!(directory_coverage(&v, "java/com/x"), Included("java".into()));
+    assert_eq!(directory_coverage(&v, "tools/a"), Included("tools".into()));
+    assert_eq!(directory_coverage(&v, "java/gen/y"), Excluded("java/gen".into()));
+    assert_eq!(directory_coverage(&v, "legacy/src"), NotIncluded);
+    assert_eq!(directory_coverage(&v, "."), NotIncluded);
+    assert_eq!(directory_coverage(&v, "../out"), NotIncluded);
+    // No `directories` = `.`.
+    assert_eq!(directory_coverage(&view("targets: //x\n"), "a/b"), Included(".".into()));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 #[test]

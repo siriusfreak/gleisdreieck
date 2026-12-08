@@ -334,6 +334,46 @@ pub fn edit_directories(text: &str, project_rel_dir: &str, include: bool) -> Vec
     edit::edit_directories(text, project_rel_dir, include)
 }
 
+/// How the project view's `directories:` treat a directory ([`directory_coverage`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DirCoverage {
+    /// Included by this entry (the nearest included one at or above the directory; `.` when `directories` is empty).
+    Included(String),
+    /// Excluded by this `-entry` (the nearest excluded one at or above the directory).
+    Excluded(String),
+    /// Below no entry.
+    NotIncluded,
+}
+
+/// Whether the project-relative directory `project_rel_dir` is part of the view, with the semantics of the sync's
+/// model: an excluded entry at or above the directory wins over every included one (a `-dir` drops everything below
+/// it from the language-server files, even below an included `dir/sub`); no `directories` at all means `.`. Entries
+/// with absolute or `..` paths, and `-.`, are ignored. Entries are returned normalised (`.` for the root).
+pub fn directory_coverage(view: &ProjectView, project_rel_dir: &str) -> DirCoverage {
+    let dir = edit::norm_dir(project_rel_dir);
+    let covers = |e: &str| e == "." || e == dir || dir.starts_with(&format!("{e}/"));
+    let nearest = |excluded: bool| {
+        view.directories
+            .iter()
+            .filter(|d| d.excluded == excluded)
+            .map(|d| edit::norm_dir(&d.value))
+            // `-.` excludes nothing in the model.
+            .filter(|e| !(excluded && e == "."))
+            .filter(|e| !e.starts_with('/') && !e.starts_with("..") && covers(e))
+            .max_by_key(|e| if e == "." { 0 } else { e.len() + 1 })
+    };
+    if dir.starts_with('/') || dir.starts_with("..") {
+        return DirCoverage::NotIncluded;
+    }
+    if let Some(e) = nearest(true) {
+        return DirCoverage::Excluded(e);
+    }
+    if view.directories.is_empty() {
+        return DirCoverage::Included(".".into());
+    }
+    nearest(false).map_or(DirCoverage::NotIncluded, DirCoverage::Included)
+}
+
 /// For sync-time pattern diagnostics: the range of the first item of `section` equal to `value` (exactly, else after
 /// normalising `./`, trailing `/` and a leading `//`).
 pub fn line_of_entry(text: &str, section: &str, value: &str) -> Option<TextRange> {

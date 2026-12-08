@@ -8,10 +8,12 @@
 //!   (OpenIDEA drops change events of ignored files, so jdtls/pyright never reload them) and offers negation lines
 //!   (command [`UNIGNORE_CMD`]), and warns about Gradle/Maven/IntelliJ build files that make the servers import
 //!   another model.
-//! - When a `.java`/`.kt` file is focused: a file that belongs to no synced target gets "Add to project view"
-//!   (`pv-add-dir` with its directory), once per directory and session; when jdtls/kotlin-lsp is still not running
-//!   [`PROBE_GRACE_MS`] after the first such file was focused (checked through `lsp:<server>`), the user is told where
-//!   to install or enable it, once per session.
+//! - When a `.java`/`.kt` file is focused: a file in a directory the project view excludes gets "excluded by
+//!   .bazelproject" with "Remove exclusion" (`pv-add-dir` with the excluded entry); a file that belongs to no synced
+//!   target gets "Add to project view" (`pv-add-dir` with its directory) when the view does not cover its directory,
+//!   else the explanation that no target has it as a source; once per directory and session. When jdtls/kotlin-lsp
+//!   is still not running [`PROBE_GRACE_MS`] after the first such file was focused (checked through `lsp:<server>`),
+//!   the user is told where to install or enable it, once per session.
 
 use crate::effects::notify;
 use crate::hostio::SdkHostIo;
@@ -39,8 +41,12 @@ pub const PROBE_GRACE_MS: u64 = 30_000;
 pub const IGNORED_TITLE: &str = "Language-server files are ignored by .gitignore";
 /// Title of the competing-build-files warning.
 pub const COMPETING_TITLE: &str = "Other build files compete with the Bazel model";
-/// Title of the file-outside-the-targets notification.
+/// Title of the file-outside-the-project-view notification.
 pub const UNSYNCED_TITLE: &str = "File is not part of the synced Bazel targets";
+/// Title of the file-in-an-excluded-directory notification.
+pub const EXCLUDED_TITLE: &str = "File is excluded by .bazelproject";
+/// Title of the no-owning-target notification (the project view already covers the directory).
+pub const NO_TARGET_TITLE: &str = "No Bazel target owns this file";
 
 #[derive(Default)]
 struct JvmUi {
@@ -48,8 +54,10 @@ struct JvmUi {
     reloaded: BTreeSet<String>,
     /// Roots whose project files were checked after a sync.
     checked: BTreeSet<String>,
-    /// (root, directory) pairs the unsynced-file notification was shown for.
-    unsynced: BTreeSet<(String, String)>,
+    /// (root, directory) pairs whose focused JVM file was checked since the last sync of the root.
+    checked_dirs: BTreeSet<(String, String)>,
+    /// (root, directory, title) of the file notifications shown.
+    notified: BTreeSet<(String, String, &'static str)>,
     /// (root, server) → when a file of that server was first focused.
     pending: BTreeMap<(String, &'static str), u64>,
     /// (root, server) pairs decided (running, reported or not checkable).
@@ -78,6 +86,8 @@ fn written(p: &Gleisdreieck, root: &str) -> BTreeSet<String> {
 
 /// After a successful sync or model write of `root`.
 pub fn after_model_job(p: &Gleisdreieck, root: &str) {
+    // The model, the index and the project view may have changed: focused files are checked again.
+    with(|s| s.checked_dirs.retain(|(r, _)| r != root));
     let written = written(p, root);
     if written.contains(kotlin_lsp::WORKSPACE_JSON) {
         reload_kotlin_lsp(p, root);
@@ -231,42 +241,128 @@ pub fn on_editor_focused_at(p: &mut Gleisdreieck, path: &str, now: u64) {
     probe_servers(p, &root, now);
 }
 
-/// "Add to project view" for a JVM file that no target of the synced index owns.
+/// Why the language servers may not know a focused JVM file, from the index and the project view: the file's
+/// directory is excluded by a `-dir` entry ([`EXCLUDED_TITLE`], with or without an owning target), it is outside the
+/// view's `directories` and no synced target owns it ([`UNSYNCED_TITLE`], "Add to project view"), or the view covers
+/// it but no target has it as a source ([`NO_TARGET_TITLE`]: the project view cannot help; there is no command that
+/// creates a BUILD target, so the text says what to edit). Each directory is checked once per sync, each
+/// notification shown once per directory and session.
 fn unsynced_file(p: &Gleisdreieck, root: &str, abs: &str) {
     let Some(rel) = crate::run::ws_rel(p, root, abs) else { return };
     let dir = gd_core::paths::parent(abs).unwrap_or(root).to_string();
-    if with(|s| s.unsynced.contains(&(root.to_string(), dir.clone()))) {
+    let key = (root.to_string(), dir.clone());
+    if with(|s| s.checked_dirs.contains(&key)) {
         return;
     }
-    let (synced, owners) = crate::daemon::backend::with_index(p, root, gd_proto::CallClass::Editor, |q| {
+    let rel_dir = gd_core::paths::parent(&rel).unwrap_or("").to_string();
+    let (synced, owners, dir_state) = crate::daemon::backend::with_index(p, root, gd_proto::CallClass::Editor, |q| {
         let synced = matches!(
             q.dir_state("").ready(),
             Some(gd_index::DirState::Package { .. } | gd_index::DirState::Dir { has_packages_below: true })
         );
-        (synced, q.targets_for_file(&rel).ready())
+        let owners = if synced { q.targets_for_file(&rel).ready() } else { None };
+        let dir_state = if owners.as_ref().is_some_and(Vec::is_empty) { q.dir_state(&rel_dir).ready() } else { None };
+        (synced, owners, dir_state)
     });
     // Unknown (daemon busy, not indexed yet) is not "no target".
-    if !synced || owners.is_none_or(|o| !o.is_empty()) {
-        return;
-    }
-    with(|s| s.unsynced.insert((root.to_string(), dir.clone())));
-    let shown = gd_core::paths::strip_root(root, &dir).filter(|d| !d.is_empty()).unwrap_or(".");
-    notify(
-        Some(root),
-        true,
-        Level::Info,
-        UNSYNCED_TITLE,
-        &format!(
-            "No Bazel target of the last sync has {} as a source, so jdtls and kotlin-lsp know nothing about it \
-             (Go to Definition does not work there). Add its directory {shown} to the project view (.bazelproject \
-             directories:) and sync, or add the file to a target's srcs.",
-            gd_core::paths::file_name(abs)
+    let (true, Some(owners)) = (synced, owners) else { return };
+    with(|s| s.checked_dirs.insert(key));
+    let pv_dir = gd_core::paths::strip_root(root, &dir).filter(|d| !d.is_empty()).unwrap_or(".");
+    let view = crate::commands::current_view(p, root);
+    // No project view yet: the sync uses the default one (`directories: .`, derived targets).
+    let (coverage, derive, only_derived, view_file) = match &view {
+        Some(v) => (
+            gd_projectview::directory_coverage(&v.view, pv_dir),
+            v.view.derive_targets_from_directories,
+            v.view.derive_targets_from_directories && v.view.targets.iter().all(|t| t.excluded),
+            v.files.first().cloned().unwrap_or_else(|| ".bazelproject".into()),
         ),
-        &[
-            UiAction { label: "Add to project view".into(), command: "pv-add-dir".into(), arg: Some(dir.clone()) },
-            UiAction::new("Sync", "sync"),
-        ],
-    );
+        None => (gd_projectview::DirCoverage::Included(".".into()), true, true, ".bazelproject".into()),
+    };
+    let file = gd_core::paths::file_name(abs);
+    let (title, body, actions) = match coverage {
+        gd_projectview::DirCoverage::Excluded(entry) => {
+            let owned = match owners.first() {
+                Some(t) => format!(" It belongs to {}, but", t.label),
+                None => String::new(),
+            };
+            let excluded = gd_core::paths::join(root, &entry);
+            (
+                EXCLUDED_TITLE,
+                format!(
+                    "{file} lies in {entry}, which the project view {view_file} excludes (-{entry} in directories:).\
+                     {owned} {} sources there are not given to jdtls and kotlin-lsp, so Go to Definition does not \
+                     work in this file and other code sees it only as a compiled library. Remove the exclusion and \
+                     sync to work on it.",
+                    if owned.is_empty() { "The" } else { "its" },
+                ),
+                vec![
+                    UiAction { label: "Remove exclusion".into(), command: "pv-add-dir".into(), arg: Some(excluded) },
+                    UiAction::new("Open project view", "open-project-view"),
+                ],
+            )
+        }
+        // The daemon's index knows every package: an owning target outside the view's directories is not synced
+        // when all targets are derived from the directories (else `targets:` may name it).
+        gd_projectview::DirCoverage::NotIncluded if owners.is_empty() || only_derived => {
+            let why = match owners.first() {
+                Some(t) => format!(
+                    "{file} belongs to {}, but its directory is not in the project view, so the sync leaves it out and",
+                    t.label
+                ),
+                None => format!("No Bazel target of the last sync has {file} as a source, so"),
+            };
+            (
+                UNSYNCED_TITLE,
+                format!(
+                    "{why} jdtls and kotlin-lsp know nothing about it (Go to Definition does not work there). Add its \
+                     directory {pv_dir} to the project view ({view_file} directories:) and sync{}.",
+                    if owners.is_empty() { ", or add the file to a target's srcs" } else { "" }
+                ),
+                vec![
+                    UiAction {
+                        label: "Add to project view".into(),
+                        command: "pv-add-dir".into(),
+                        arg: Some(dir.clone()),
+                    },
+                    UiAction::new("Sync", "sync"),
+                ],
+            )
+        }
+        // Owned, and `targets:` may sync it.
+        gd_projectview::DirCoverage::NotIncluded => return,
+        gd_projectview::DirCoverage::Included(_) if !owners.is_empty() => return,
+        gd_projectview::DirCoverage::Included(entry) => {
+            let build = match dir_state {
+                Some(gd_index::DirState::Package { build_file }) => build_file,
+                _ => "a BUILD file".into(),
+            };
+            let how = if derive {
+                format!(
+                    "Adding it to the project view would not help: add {file} to the srcs of a target in {build} (or \
+                     write a new target for it there) and sync."
+                )
+            } else {
+                format!(
+                    "derive_targets_from_directories is off, so only the targets: entries of {view_file} are synced: \
+                     add the target that has {file} as a source to targets:, or add the file to the srcs of a target \
+                     in {build}, and sync."
+                )
+            };
+            (
+                NO_TARGET_TITLE,
+                format!(
+                    "No Bazel target has {file} as a source, so jdtls and kotlin-lsp know nothing about it (Go to \
+                     Definition does not work there). Its directory {pv_dir} is already part of the project view \
+                     ({entry} in directories: of {view_file}). {how}"
+                ),
+                Vec::new(),
+            )
+        }
+    };
+    if with(|s| s.notified.insert((root.to_string(), dir.clone(), title))) {
+        notify(Some(root), true, Level::Info, title, &body, &actions);
+    }
 }
 
 /// Reports a server that is still not running [`PROBE_GRACE_MS`] after its first file was focused.
@@ -308,7 +404,8 @@ pub fn not_running(server: &str) -> (&'static str, &'static str) {
             "Java language server is not running",
             "jdtls is not running for this project (Go to Definition reports \"No language server available\"). \
              Open Settings › Languages & Frameworks › Language Servers: install jdtls there, or read its status \
-             message. jdtls 1.63 and later needs a JDK 25 to start; with only an older JDK it shows a launch error.",
+             message. jdtls 1.63 and later needs a JDK 25 to start (\"jdtls needs JDK 25 or newer\"): install \
+             one, or pick one in Settings › Languages & Frameworks › Java › Language Server › JDK.",
         )
     }
 }

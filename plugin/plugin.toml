@@ -1,11 +1,11 @@
 id = "gleisdreieck.bazel"
 name = "Bazel (gleisdreieck)"
-version = "0.1.1"
+version = "0.1.2"
 description = "Bazel for OpenIDEA: project sync with the IntelliJ aspect, targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark/.bazelproject/.bazelrc/.bazelversion editing. A port of JetBrains' hirschgarten."
 authors = ["gleisdreieck contributors"]
 license = "Apache-2.0"
 homepage = "https://github.com/siriusfreak/gleisdreieck"
-change-notes = "0.1.1 — Fixes. Sync no longer hangs at `bazel mod graph`: direct module dependencies are read from MODULE.bazel, and every metadata Bazel call has a time limit with a fallback. Without gleisdreieck-daemon installed, Bazel: Sync right after opening no longer fails with \"not connected to gleisdreieck-daemon\": commands run in the IDE at once. The \"installed after you allowed it\" warning appears only when a daemon was seen before. Daemon: external repositories are indexed with their packages (labels with apparent names such as @rules_java//… resolve and complete), no re-index after the first reopen, Bazel 9 repo contents cache supported, gleisdreieckd --version. Update gleisdreieck-daemon to 0.1.1 together with the plugin (brew upgrade or install.sh)."
+change-notes = "0.1.2 — Go to Definition for Go and Kotlin, Java model fixes. Go (rules_go): Configure Go sets up rules_go's packages driver for gopls; reopen the project once afterwards. Kotlin: the sync writes workspace.json for JetBrains kotlin-lsp (modules, dependencies, Maven jars with sources, the Bazel JDK). Java: .classpath keeps targets of excluded directories as libraries, points Maven libraries at the downloaded jars and orders conflicting versions; jdtls 1.63+ needs a JDK 25 to start (check its status in Settings › Languages & Frameworks › Language Servers). The plugin explains why a Java or Kotlin file is not seen by the language servers (not in the project view, excluded by .bazelproject, or in no target's srcs) and warns about ignored language-server files. Update gleisdreieck-daemon to 0.1.2 together with the plugin (brew upgrade or install.sh)."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/bazel.svg"
 engines.openidea = "^1.21"
