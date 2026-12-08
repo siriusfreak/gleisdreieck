@@ -392,5 +392,88 @@ fn canonical_name(name: Option<RulesetName>, mapping: &gd_label::RepoMapping) ->
     }
 }
 
+// ---- Go (DESIGN.md A22) ---------------------------------------------------------------------------------------------
+
+/// Apparent names of rules_go's repository, preferred first (bzlmod `bazel_dep(name = "rules_go")` and its
+/// `repo_name`; the WORKSPACE name of rules_go's own instructions).
+const RULES_GO_NAMES: [&str; 2] = ["rules_go", "io_bazel_rules_go"];
+
+/// The module of a canonical repository name: `rules_go+`, `rules_go~` and `rules_go~0.50.1` → `rules_go`.
+fn module_of_canonical(canonical: &str) -> &str {
+    canonical.split(['+', '~']).next().unwrap_or(canonical)
+}
+
+/// The apparent name under which the root module sees rules_go, for `@<name>//go/tools/gopackagesdriver`:
+/// 1. a direct dependency on rules_go (`direct`: bzlmod `bazel_dep(name = "rules_go", repo_name = …)` from MODULE.bazel
+///    or `mod graph`; WORKSPACE repository names): its apparent name (`rules_go`, or the `repo_name`, e.g.
+///    `io_bazel_rules_go`);
+/// 2. bzlmod mapping: the apparent name mapped to rules_go's canonical repository, `rules_go` / `io_bazel_rules_go`
+///    preferred over other names;
+/// 3. WORKSPACE: `io_bazel_rules_go` (rules_go's documented name), or `rules_go` when only that repository exists;
+/// 4. otherwise (mapping unknown, rules_go not a direct dependency): `rules_go`.
+pub fn rules_go_repo(mapping: &gd_label::RepoMapping, direct: &[ModuleDep]) -> String {
+    let rank = |n: &str| RULES_GO_NAMES.iter().position(|k| *k == n).unwrap_or(RULES_GO_NAMES.len());
+    let from_direct = direct
+        .iter()
+        .filter_map(|d| {
+            let apparent = d.apparent_name.as_deref();
+            let is_rules_go = d.name == "rules_go" || apparent.is_some_and(|a| RULES_GO_NAMES.contains(&a));
+            // `repo_name = None`: no repository visible to the root module.
+            is_rules_go.then(|| apparent.unwrap_or(d.name.as_str())).filter(|a| !a.is_empty())
+        })
+        .min_by(|a, b| rank(a).cmp(&rank(b)).then(a.cmp(b)));
+    if let Some(a) = from_direct {
+        return a.to_string();
+    }
+    let has = |n: &str| mapping.apparent_to_canonical.contains_key(n);
+    match mapping.mode {
+        gd_label::RepoMode::Workspace => {
+            let name = if has("rules_go") && !has("io_bazel_rules_go") { "rules_go" } else { "io_bazel_rules_go" };
+            name.to_string()
+        }
+        _ => {
+            let mut names: Vec<&str> = mapping
+                .apparent_to_canonical
+                .iter()
+                .filter(|(a, c)| !a.is_empty() && module_of_canonical(c) == "rules_go")
+                .map(|(a, _)| a.as_str())
+                .collect();
+            names.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.len().cmp(&b.len())).then(a.cmp(b)));
+            match names.first() {
+                Some(n) => (*n).to_string(),
+                None => RULES_GO_NAMES.iter().find(|n| has(n)).copied().unwrap_or("rules_go").to_string(),
+            }
+        }
+    }
+}
+
+/// A Go rule (`go_library`, `go_binary`, `go_test`, `go_proto_library`, …).
+pub fn is_go_kind(kind: &str) -> bool {
+    kind.starts_with("go_")
+}
+
+/// The packages-driver settings of a sync (`ProjectModel::go_driver`): `None` unless the workspace uses Go
+/// (`uses_go`: the rule-set detection found rules_go, the model has Go packages or the index has `go_*` targets).
+/// `bazel_binary` is the project view's `bazel_binary:`; a relative path is resolved against `workspace`.
+/// `rules_go` is [`rules_go_repo`].
+pub fn go_driver(
+    uses_go: bool,
+    rules_go: String,
+    bazel_binary: Option<&str>,
+    workspace: &str,
+) -> Option<crate::model::GoDriver> {
+    if !uses_go {
+        return None;
+    }
+    let bazel = bazel_binary.map(str::trim).filter(|b| !b.is_empty()).map(|b| {
+        if b.starts_with('/') || b.starts_with('~') || workspace.is_empty() {
+            b.to_string()
+        } else {
+            gd_core::paths::normalize(&format!("{}/{b}", workspace.trim_end_matches('/')))
+        }
+    });
+    Some(crate::model::GoDriver { rules_go, bazel })
+}
+
 #[cfg(test)]
 mod tests;

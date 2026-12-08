@@ -141,6 +141,7 @@ pub(crate) fn sample_model() -> ProjectModel {
         go: None,
         excluded_dirs: vec!["experimental".into()],
         warnings: Vec::new(),
+        go_driver: None,
     }
 }
 
@@ -280,4 +281,26 @@ pub(crate) fn assert_clean(io: &FakeIo) {
 /// Stored meta of the test root.
 pub(crate) fn stored_meta(io: &FakeIo) -> Meta {
     Meta::parse(ROOT, io.storage_value(&keys::meta(&h())).unwrap()).unwrap()
+}
+
+/// Adds every UTF-8 file of `dir` below `root` (Bazel convenience symlinks and `.git` skipped).
+pub(crate) fn add_tree(io: &mut FakeIo, root: &str, dir: &str) {
+    fn walk(io: &mut FakeIo, root: &str, base: &std::path::Path, dir: &std::path::Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if name.starts_with("bazel-") || name == ".git" || name.starts_with(".e2e") {
+                continue;
+            }
+            if p.is_dir() {
+                walk(io, root, base, &p);
+            } else if let Ok(text) = std::fs::read_to_string(&p) {
+                let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                io.add_project_file(root, &rel, &text);
+            }
+        }
+    }
+    walk(io, root, std::path::Path::new(dir), std::path::Path::new(dir));
 }

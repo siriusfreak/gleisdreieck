@@ -598,8 +598,9 @@ fn recommended_settings_from_model() {
         go: Some(GoModel::default()),
         excluded_dirs: vec!["legacy".into(), "app/old".into()],
         warnings: Vec::new(),
+        go_driver: None,
     };
-    let r = recommended_settings(&m, "ws-multilang", "");
+    let r = recommended_settings(&m, "ws-multilang", "", "/ws-multilang");
     assert_eq!(
         r.excluded,
         vec!["bazel-bin", "bazel-out", "bazel-testlogs", "bazel-ws-multilang", ".bazelbsp", "legacy", "app/old"]
@@ -608,12 +609,22 @@ fn recommended_settings_from_model() {
     assert_eq!(r.python_interpreter, multilang_py().interpreter);
     assert_eq!(
         r.gopls_directory_filters,
-        vec!["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-ws-multilang", "-legacy", "-app/old"]
+        vec!["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-ws-multilang", "-.bazelbsp", "-legacy", "-app/old"]
     );
     assert_eq!(r.plugin_formatter, Some(("starlark".into(), "gleisdreieck.bazel".into())));
-    assert_eq!(r.go_packages_driver, None);
+    assert_eq!(r.go_packages_driver, None, "no rules_go driver detected by the sync");
+    // rules_go detected (A22): the absolute script path, gopls filters even without aspect Go packages
+    let driver = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None };
+    let with_driver = ProjectModel { go: None, go_driver: Some(driver), ..m.clone() };
+    let r = recommended_settings(&with_driver, "ws-multilang", "", "/ws-multilang/");
+    assert_eq!(r.go_packages_driver.as_deref(), Some("/ws-multilang/.bazelbsp/gopackagesdriver.sh"));
+    assert_eq!(r.gopls_directory_filters.first().map(String::as_str), Some("-bazel-bin"));
+    assert!(r.gopls_directory_filters.contains(&"-.bazelbsp".to_string()));
+    let go = r.go_only();
+    assert_eq!((go.go_packages_driver, go.gopls_directory_filters.len()), (r.go_packages_driver.clone(), 7));
+    assert!(go.excluded.is_empty() && go.java_jdk.is_none() && go.plugin_formatter.is_none());
     // project below the workspace root: no convenience symlinks there, excluded dirs rebased
-    let r = recommended_settings(&ProjectModel { go: None, ..m }, "ws", "app/");
+    let r = recommended_settings(&ProjectModel { go: None, ..m }, "ws", "app/", "/ws/app");
     assert_eq!(r.excluded, vec![".bazelbsp", "old"]);
     assert!(r.gopls_directory_filters.is_empty());
 }
@@ -694,6 +705,7 @@ fn rebase_for_a_project_below_the_workspace_root() {
         go: Some(GoModel { packages: vec![("x".into(), vec!["app/x.go".into(), "go/y.go".into()])], goroot: None }),
         excluded_dirs: vec!["app/legacy".into(), "other".into()],
         warnings: vec!["w".into()],
+        go_driver: None,
     };
     let r = rebase_model(&m, "app/");
     let roots: Vec<(&str, bool)> =
@@ -708,4 +720,146 @@ fn rebase_for_a_project_below_the_workspace_root() {
     // the rebased classpath: the project root as a source folder excludes the nested root and the output dir
     let text = eclipse_classpath(r.java.as_ref().unwrap(), &EclipseOpts::default());
     assert!(text.contains("path=\"\" excluding=\"bazel-ide-out/|src/main/java/\""), "{text}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// rules_go packages driver (A22)
+
+fn driver(repo: &str, bazel: Option<&str>) -> gd_sync::model::GoDriver {
+    gd_sync::model::GoDriver { rules_go: repo.into(), bazel: bazel.map(str::to_string) }
+}
+
+#[test]
+fn go_driver_script_for_both_repo_names() {
+    assert_eq!(go::DRIVER_REL, format!("{}/gopackagesdriver.sh", gd_sync::aspect::DIR_NAME));
+    for repo in ["rules_go", "io_bazel_rules_go"] {
+        let s = go::driver_script(&driver(repo, None));
+        assert!(s.starts_with("#!/usr/bin/env bash\n"), "{s}");
+        assert!(
+            s.ends_with(&format!(
+                "\nexec bazel run --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"$@\"\n"
+            )),
+            "{s}"
+        );
+        for var in [
+            "GOPACKAGESDRIVER_BAZEL ",
+            "GOPACKAGESDRIVER_BAZEL_FLAGS",
+            "GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS",
+            "GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE",
+            "GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS",
+        ] {
+            assert!(s.contains(var), "{var} documented");
+        }
+        assert!(!s.contains("export"), "nothing is overridden without bazel_binary");
+        assert_eq!(go::driver_script(&driver(&format!("@{repo}"), None)), s, "a leading @ is dropped");
+    }
+}
+
+#[test]
+fn go_driver_script_respects_bazel_binary() {
+    let s = go::driver_script(&driver("rules_go", Some("/opt/my bazel/bazel")));
+    assert!(s.contains("\nbazel='/opt/my bazel/bazel'\n"), "{s}");
+    assert!(s.contains("\nexport GOPACKAGESDRIVER_BAZEL=\"${GOPACKAGESDRIVER_BAZEL:-$bazel}\"\n"), "{s}");
+    assert!(s.contains("\nexec \"$bazel\" run --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//"), "{s}");
+    let s = go::driver_script(&driver("rules_go", Some("~/bin/bazel")));
+    assert!(s.contains("\nbazel=\"$HOME\"/bin/bazel\n"), "{s}");
+    let s = go::driver_script(&driver("rules_go", Some("/x/it's")));
+    assert!(s.contains(r"bazel='/x/it'\''s'"), "{s}");
+    assert_eq!(go::chmod_hint("/p/my ws"), "chmod 755 '/p/my ws/.bazelbsp/gopackagesdriver.sh'");
+    assert_eq!(go::chmod_hint("/p/ws/"), "chmod 755 /p/ws/.bazelbsp/gopackagesdriver.sh");
+    assert_eq!(go::chmod_args(), ["755", ".bazelbsp/gopackagesdriver.sh"]);
+}
+
+#[test]
+fn go_settings_patch_merges_with_user_settings() {
+    let r = RecommendedSettings {
+        go_packages_driver: Some("/ws/.bazelbsp/gopackagesdriver.sh".into()),
+        gopls_directory_filters: ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-ws", "-.bazelbsp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        ..Default::default()
+    };
+    let existing = "\
+# team settings
+[languages.go]
+buildTags = \"integration\"
+
+[languages.go.modules.env]
+GOFLAGS = \"-mod=mod\" # keep
+
+[languageServers.gopls.settings]
+staticcheck = true
+directoryFilters = [\"-node_modules\", \"-bazel-bin\"]
+";
+    let out = settings_toml_patch(Some(existing), &r).unwrap();
+    let doc: toml_edit::DocumentMut = out.parse().unwrap();
+    assert_eq!(doc["languages"]["go"]["buildTags"].as_str(), Some("integration"));
+    assert_eq!(doc["languages"]["go"]["modules"]["env"]["GOFLAGS"].as_str(), Some("-mod=mod"));
+    assert!(out.contains("GOFLAGS = \"-mod=mod\" # keep"), "comments kept:\n{out}");
+    assert_eq!(
+        doc["languages"]["go"]["modules"]["env"]["GOPACKAGESDRIVER"].as_str(),
+        Some("/ws/.bazelbsp/gopackagesdriver.sh")
+    );
+    assert_eq!(doc["languageServers"]["gopls"]["settings"]["staticcheck"].as_bool(), Some(true));
+    let filters: Vec<&str> = doc["languageServers"]["gopls"]["settings"]["directoryFilters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(filters, ["-node_modules", "-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-ws", "-.bazelbsp"]);
+    assert_eq!(settings_toml_patch(Some(&out), &r).unwrap(), out, "a fixed point");
+    assert_eq!(go::configured_driver(Some(&out)).as_deref(), Some("/ws/.bazelbsp/gopackagesdriver.sh"));
+    assert!(go::settings_need_gitignore(Some(&out)));
+
+    // Our script of an earlier project location is updated.
+    let moved = "[languages.go.modules.env]\nGOPACKAGESDRIVER = \"/old/ws/.bazelbsp/gopackagesdriver.sh\"\n";
+    let out = settings_toml_patch(Some(moved), &r.go_only()).unwrap();
+    assert!(out.contains("GOPACKAGESDRIVER = \"/ws/.bazelbsp/gopackagesdriver.sh\""), "{out}");
+
+    // The user's own driver (in either place) is kept; the filters are still merged.
+    for own in [
+        "[languages.go.modules.env]\nGOPACKAGESDRIVER = \"/ws/tools/gopackagesdriver.sh\"\n",
+        "[languageServers.gopls]\nenv = { GOPACKAGESDRIVER = \"/ws/tools/gopackagesdriver.sh\" }\n",
+    ] {
+        let out = settings_toml_patch(Some(own), &r).unwrap();
+        assert!(!out.contains(".bazelbsp/gopackagesdriver.sh"), "{out}");
+        assert!(out.contains("\"-.bazelbsp\""), "{out}");
+        assert_eq!(go::configured_driver(Some(&out)).as_deref(), Some("/ws/tools/gopackagesdriver.sh"));
+        assert!(!go::settings_need_gitignore(Some(&out)));
+    }
+    // A blank value does not configure anything (the host drops it) and is replaced.
+    let blank = "[languages.go.modules.env]\nGOPACKAGESDRIVER = \"  \"\n";
+    assert_eq!(go::configured_driver(Some(blank)), None);
+    assert!(settings_toml_patch(Some(blank), &r).unwrap().contains("/ws/.bazelbsp/gopackagesdriver.sh"));
+    assert_eq!(go::configured_driver(None), None);
+    assert_eq!(go::configured_driver(Some("not [toml")), None);
+}
+
+#[test]
+fn go_notification_state_machine() {
+    use go::GoSetup::*;
+    // (uses Go, GOPACKAGESDRIVER, shown before) → what the sync does
+    assert_eq!(go::go_setup(false, None, false), NoGo);
+    assert_eq!(go::go_setup(false, Some("/x"), true), NoGo);
+    assert_eq!(go::go_setup(true, None, false), Prompt, "first sync with Go: one notification");
+    assert_eq!(go::go_setup(true, None, true), Dismissed, "shown before (closed or ignored): never again");
+    assert_eq!(go::go_setup(true, Some("/ws/.bazelbsp/gopackagesdriver.sh"), false), Configured);
+    assert_eq!(go::go_setup(true, Some("/ws/tools/driver.sh"), true), Configured, "the user's own driver");
+    assert_eq!(go::go_setup(true, Some(" "), false), Prompt, "a blank value configures nothing");
+}
+
+#[test]
+fn go_script_is_regenerated_when_the_repo_name_changes() {
+    let ours = "/ws/.bazelbsp/gopackagesdriver.sh";
+    let old = go::driver_script(&driver("io_bazel_rules_go", None));
+    let new_driver = driver("rules_go", None);
+    let new = go::driver_script(&new_driver);
+    assert_eq!(go::script_update(Some(&new_driver), Some(ours), Some(&old)), Some(new.clone()), "repo renamed");
+    assert_eq!(go::script_update(Some(&new_driver), Some(ours), Some(&new)), None, "unchanged");
+    assert_eq!(go::script_update(Some(&new_driver), Some(ours), None), Some(new.clone()), "deleted: recreated");
+    assert_eq!(go::script_update(Some(&new_driver), None, None), None, "never configured: not created");
+    assert_eq!(go::script_update(Some(&new_driver), Some("/ws/tools/d.sh"), None), None, "the user's driver");
+    assert_eq!(go::script_update(None, Some(ours), Some(&old)), None, "no Go any more: left alone");
 }

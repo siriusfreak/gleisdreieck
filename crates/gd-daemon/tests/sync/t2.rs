@@ -669,6 +669,10 @@ fn run_configs_scope_suggest_and_model_methods() {
     assert!(std::fs::read_to_string(g.ws.join(".gitignore")).unwrap().contains("/.bazelbsp/"));
     let rep = c.call::<m::ModelAddGitignore>(&m::RootRef { root: root.clone() }).unwrap();
     assert_eq!(rep.unchanged, vec![".gitignore".to_string()]);
+    // A22: no Go in the generated workspace → "Configure Go" explains instead of writing.
+    let err = c.call::<m::ModelConfigureGo>(&m::RootRef { root: root.clone() }).unwrap_err();
+    assert!(err.to_string().contains("rules_go"), "{err}");
+    assert!(!g.ws.join(".bazelbsp/gopackagesdriver.sh").exists());
     // run.bep_poll only below the runs directory.
     let bad = c.call::<m::RunBepPoll>(&m::BepPollParams { root: root.clone(), path: "/etc/passwd".into(), after: 0 });
     assert!(bad.is_err());

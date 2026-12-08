@@ -859,6 +859,56 @@ fn jobs_map_to_daemon_requests() {
     assert_wait_within("submit", 1_000_000);
 }
 
+/// A22: "Configure Go" of a daemon-mode root is `model.configure_go` (the daemon writes the script with mode 0755);
+/// the apply-ide-settings preview is the daemon's; an older daemon gets an "update" notification.
+#[test]
+fn configure_go_and_settings_preview_go_to_the_daemon() {
+    let mut h = H::new(&[IPC]);
+    h.listen_with(|| {
+        let p = daemon_peer();
+        p.on_typed::<gd_proto::methods::ModelConfigureGo>(|_| {
+            Ok(gd_proto::WriteReport {
+                written: vec![".bazelbsp/gopackagesdriver.sh".into(), ".openidea/settings.toml".into()],
+                ..Default::default()
+            })
+        });
+        p.on_typed::<gd_proto::methods::ModelIdeSettingsPreview>(|_| Ok(None));
+        p
+    });
+    h.adopt();
+    let ctx = h.ctx();
+    let got = crate::commands::route(&mut h.p, "go-configure", &ctx, None).unwrap();
+    assert_eq!(got.as_deref(), Some(".bazelbsp/gopackagesdriver.sh, .openidea/settings.toml"));
+    crate::commands::route(&mut h.p, "apply-ide-settings", &ctx, None).unwrap();
+    let reqs = h.peer().requests();
+    for m in ["model.configure_go", "model.ide_settings_preview"] {
+        assert!(reqs.iter().any(|r| r.method == m && r.params["root"] == ROOT), "{m}");
+    }
+    assert!(
+        h.host.notifications().iter().any(|n| n.body.contains("already applied")),
+        "the daemon's preview: {:?}",
+        h.host.notifications()
+    );
+    assert!(h.host.process_runs().is_empty(), "no chmod in daemon mode");
+}
+
+#[test]
+fn configure_go_with_an_older_daemon_asks_for_an_update() {
+    let mut h = H::new(&[IPC]);
+    h.listen_with(|| {
+        let p = daemon_peer();
+        p.on("model.configure_go", |_| Script::error(gd_proto::ErrorCode::UnknownMethod, "model.configure_go"));
+        p
+    });
+    h.adopt();
+    let ctx = h.ctx();
+    assert_eq!(crate::commands::route(&mut h.p, "go-configure", &ctx, None).unwrap(), None);
+    let n = h.host.notifications_with_actions();
+    let n = n.iter().find(|n| n.notification.title == "Go packages driver not configured").unwrap();
+    assert!(n.notification.body.contains("Update gleisdreieck-daemon"), "{}", n.notification.body);
+    assert_eq!(n.actions[0].command, "daemon-install-help");
+}
+
 #[test]
 fn denied_jobs_notify_with_grant_access() {
     let mut h = H::new(&[IPC]);

@@ -14,7 +14,10 @@
 //! (`String`; `interpreterPaths` is project-restricted and never written), `languages.go.modules.env.GOPACKAGESDRIVER`
 //! (`BTreeMap<String, String>`), `languageServers.gopls.settings.directoryFilters` (free JSON),
 //! `languages.pluginFormatters.<lang>` (`BTreeMap<String, String>`, read by `ide-host/src/formatter.rs`; [U-11]
-//! verified by reading).
+//! verified by reading). `GOPACKAGESDRIVER` is only written when no driver of the user's own is configured
+//! (`languages.go.modules.env` or `languageServers.gopls.env`); `directoryFilters` is merged like the other arrays:
+//! the host merges `languageServers.gopls.settings` over its derived gopls settings key by key, but an array replaces
+//! the lower value as a whole (`OI/crates/ide-sdk/src/apply.rs` `merge`), so the user's entries must stay in it.
 
 use gd_sync::model::ProjectModel;
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
@@ -28,7 +31,7 @@ pub struct RecommendedSettings {
     pub java_jdk: Option<String>,
     /// `[languages.python] interpreter`.
     pub python_interpreter: Option<String>,
-    /// `[languages.go.modules.env] GOPACKAGESDRIVER` (Later, A22).
+    /// `[languages.go.modules.env] GOPACKAGESDRIVER` (A22): absolute path of `.bazelbsp/gopackagesdriver.sh`.
     pub go_packages_driver: Option<String>,
     /// `[languageServers.gopls.settings] directoryFilters` (`"-bazel-bin"`, …).
     pub gopls_directory_filters: Vec<String>,
@@ -38,12 +41,18 @@ pub struct RecommendedSettings {
 
 /// The settings DESIGN.md §4.2.6 recommends for a model: `excluded` = the Bazel convenience symlinks `bazel-bin`,
 /// `bazel-out`, `bazel-testlogs`, `bazel-<workspace name>` (only when the project root is the workspace root: they
-/// live there), `.bazelbsp` and the project view's excluded directories; the toolchain JDK; the interpreter; gopls
-/// directory filters for the same directories when the model has Go; Starlark formatting by this plugin. The Go
-/// packages driver is Later (A22) and left unset. `workspace_name` names the execroot convenience symlink, which Bazel
-/// derives from the base name of the workspace directory (not the module/repository name, which is `_main` under
-/// bzlmod).
-pub fn recommended_settings(m: &ProjectModel, workspace_name: &str, package_prefix: &str) -> RecommendedSettings {
+/// live there), `.bazelbsp` and the project view's excluded directories; the toolchain JDK; the interpreter; when the
+/// model has Go, rules_go's packages driver (A22: `<project_root>/.bazelbsp/gopackagesdriver.sh`, absolute because
+/// the host passes the value to gopls verbatim) and gopls `directoryFilters` for the same directories (`-bazel-bin`,
+/// …, `-.bazelbsp`); Starlark formatting by this plugin. `workspace_name` names the execroot convenience symlink,
+/// which Bazel derives from the base name of the workspace directory (not the module/repository name, which is
+/// `_main` under bzlmod).
+pub fn recommended_settings(
+    m: &ProjectModel,
+    workspace_name: &str,
+    package_prefix: &str,
+    project_root: &str,
+) -> RecommendedSettings {
     let at_root = package_prefix.trim_matches('/').is_empty();
     let mut dirs: Vec<String> = Vec::new();
     if at_root {
@@ -53,28 +62,37 @@ pub fn recommended_settings(m: &ProjectModel, workspace_name: &str, package_pref
             dirs.push(format!("bazel-{ws}"));
         }
     }
-    let mut excluded = dirs.clone();
+    let mut excluded = dirs;
     excluded.push(gd_sync::aspect::DIR_NAME.to_string());
     let rebased = crate::rebase_model(m, package_prefix);
     for d in &rebased.excluded_dirs {
         if !excluded.contains(d) {
             excluded.push(d.clone());
         }
-        if !dirs.contains(d) {
-            dirs.push(d.clone());
-        }
     }
+    let go = m.go.is_some() || m.go_driver.is_some();
     RecommendedSettings {
-        excluded,
         java_jdk: m.java.as_ref().and_then(|j| j.jdk_home.clone()),
         python_interpreter: m.python.as_ref().and_then(|p| p.interpreter.clone()),
-        go_packages_driver: None,
-        gopls_directory_filters: if m.go.is_some() {
-            dirs.iter().map(|d| format!("-{d}")).collect()
-        } else {
-            Vec::new()
-        },
+        go_packages_driver: m
+            .go_driver
+            .as_ref()
+            .filter(|_| !project_root.trim().is_empty())
+            .map(|_| crate::go::driver_path(project_root)),
+        gopls_directory_filters: if go { excluded.iter().map(|d| format!("-{d}")).collect() } else { Vec::new() },
+        excluded,
         plugin_formatter: Some(("starlark".to_string(), "gleisdreieck.bazel".to_string())),
+    }
+}
+
+impl RecommendedSettings {
+    /// Only the Go part (`GOPACKAGESDRIVER` and gopls `directoryFilters`): what "Configure Go" writes.
+    pub fn go_only(&self) -> RecommendedSettings {
+        RecommendedSettings {
+            go_packages_driver: self.go_packages_driver.clone(),
+            gopls_directory_filters: self.gopls_directory_filters.clone(),
+            ..RecommendedSettings::default()
+        }
     }
 }
 
@@ -222,7 +240,12 @@ pub fn settings_toml_patch(existing: Option<&str>, r: &RecommendedSettings) -> R
     if let Some(i) = r.python_interpreter.as_deref().filter(|s| !s.trim().is_empty()) {
         set_string(&mut doc, &["languages", "python"], "interpreter", i)?;
     }
-    if let Some(d) = r.go_packages_driver.as_deref().filter(|s| !s.trim().is_empty()) {
+    // A driver the user configured (their own script, in either place gopls reads it from) is kept; ours (of an
+    // earlier project location) is updated.
+    let users_driver = crate::go::configured_in(&doc).is_some_and(|v| !crate::go::is_our_driver(&v));
+    if let Some(d) = r.go_packages_driver.as_deref().filter(|s| !s.trim().is_empty())
+        && !users_driver
+    {
         set_string(&mut doc, &["languages", "go", "modules", "env"], "GOPACKAGESDRIVER", d)?;
     }
     if !r.gopls_directory_filters.is_empty() {

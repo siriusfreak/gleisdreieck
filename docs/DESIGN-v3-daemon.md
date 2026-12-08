@@ -783,6 +783,7 @@ on a consistent view even while commits continue (S-9); only an evicted or expir
 | 46 | `index.repo` | Job | `{ root, repo }` (explicit "Index @repo" action, S-21) | `JobId` | 4 KiB |
 | 44 | `diagnostics.get` | Command | `{ root, set, page }` | `Page<FileDiags>` | 256 KiB |
 | 45 | `scope.suggest` | Command | `{ root, from: OpenFiles(Vec<String>) \| WorkingSet \| Dirs(Vec<String>) }` | `ScopeSuggestion { view_text, targets_estimate, closure_estimate }` | 16 KiB |
+| 47 | `model.configure_go` | Job | `{ root }` ("Configure Go", DESIGN.md A22: `.bazelbsp/gopackagesdriver.sh` mode 0755 + the Go part of `.openidea/settings.toml`; `NotReady` before a sync, `BadParams` without Go) | `WriteReport` | 16 KiB |
 
 MCP tools (v2.1 §4.11) in daemon mode: `bazel_targets` → `target.search`, `bazel_target_info` → `target.info`,
 `bazel_owners` → `file.owners`, `bazel_query` → `bazel.query` (P0; in `qob` when enabled, otherwise main with

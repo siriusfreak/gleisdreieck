@@ -1993,9 +1993,19 @@ impl SyncJob {
             ModelInputs { graph: &graph, imported: &self.imported, resolver: &resolver, view: self.view.view() };
         self.built = self.model_built(cx);
         let opts = ModelOptions { package_prefix: self.prefix.clone(), built: self.built };
-        let model = (fns.build)(&inputs, &self.packages, &opts);
+        let mut model = (fns.build)(&inputs, &self.packages, &opts);
         self.packages.clear();
         let info = cx.state.info.clone().unwrap_or_default();
+        // A22: rules_go's packages driver, when the rule-set detection found rules_go or the workspace has Go targets.
+        let uses_go = self.aspect.as_ref().is_some_and(|c| c.bindings.contains_key(&aspect::RuleSet::Go))
+            || model.go.is_some()
+            || cx.state.index.targets.iter().any(|t| gd_sync::rulesets::is_go_kind(&t.kind));
+        model.go_driver = gd_sync::rulesets::go_driver(
+            uses_go,
+            gd_sync::rulesets::rules_go_repo(&self.mapping, &self.direct),
+            self.view.view().bazel_binary.as_deref(),
+            &info.workspace,
+        );
         let this = match self.build_status {
             Some(BazelStatus::BuildError) => Outcome::Partial { errors: self.failures.errors.max(1) },
             _ if self.bep_too_large => Outcome::Partial { errors: self.failures.errors },
@@ -2186,6 +2196,7 @@ impl SyncJob {
     // ---- S10 / S11 ---------------------------------------------------------------------------------------------
 
     fn s10_model_files(&mut self, cx: &mut JobCx<'_>) -> Step {
+        let go_driver = if self.outcome == Outcome::QueryOnly { None } else { self.model.go_driver.clone() };
         let enabled = cx.settings.write_eclipse || cx.settings.write_pyright;
         if self.outcome != Outcome::QueryOnly
             && enabled
@@ -2203,6 +2214,11 @@ impl SyncJob {
             && commit::onboarding(cx, n)
             && let Err(e) = cx.save_meta()
         {
+            self.note(format!("cannot save meta: {e}"));
+        }
+        let (lines, meta_changed) = crate::go::after_sync(cx, go_driver.as_ref());
+        self.log.extend(lines);
+        if meta_changed && let Err(e) = cx.save_meta() {
             self.note(format!("cannot save meta: {e}"));
         }
         self.phase = Phase::Finish;

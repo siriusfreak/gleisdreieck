@@ -162,6 +162,9 @@ methods! {
     DiagnosticsGet = "diagnostics.get", Command, 256 * KIB, false, DiagnosticsGetParams => Page<FileDiags>;
     /// #45 Suggest a project-view scope.
     ScopeSuggest = "scope.suggest", Command, 16 * KIB, false, ScopeSuggestParams => ScopeSuggestion;
+    /// #47 "Configure Go" (DESIGN.md A22): `.bazelbsp/gopackagesdriver.sh` (mode 0755) and `GOPACKAGESDRIVER` +
+    /// gopls `directoryFilters` in `.openidea/settings.toml`. Added after 0.1.1 (an older daemon answers `UnknownMethod`).
+    ModelConfigureGo = "model.configure_go", Job, 16 * KIB, false, RootRef => WriteReport;
 }
 
 /// Calls `$m! { $crate::methods::HelloM, … }` with every method type in catalogue order (for generated dispatch tables
@@ -186,7 +189,7 @@ macro_rules! for_each_method {
             $crate::methods::RunBepPoll, $crate::methods::OutputRead, $crate::methods::ModelWriteM,
             $crate::methods::ModelIdeSettingsPreview, $crate::methods::ModelApplyIdeSettings,
             $crate::methods::ModelAddGitignore, $crate::methods::ModelFiles, $crate::methods::IndexRepo,
-            $crate::methods::DiagnosticsGet, $crate::methods::ScopeSuggest
+            $crate::methods::DiagnosticsGet, $crate::methods::ScopeSuggest, $crate::methods::ModelConfigureGo
         }
     };
 }
@@ -627,7 +630,7 @@ mod tests {
 
     #[test]
     fn catalogue_is_complete_and_unique() {
-        assert_eq!(ALL.len(), 50);
+        assert_eq!(ALL.len(), 51);
         let names: BTreeSet<&str> = ALL.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), ALL.len(), "duplicate method name");
         let boot: Vec<&str> = ALL.iter().filter(|m| m.bootstrap).map(|m| m.name).collect();

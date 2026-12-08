@@ -38,6 +38,10 @@ pub struct ProjectModel {
     pub excluded_dirs: Vec<String>,
     /// Human-readable remarks about guesses the model had to make (bounded: one line per kind of problem).
     pub warnings: Vec<String>,
+    /// rules_go's packages driver for gopls (DESIGN.md A22): set by the sync when the workspace uses Go
+    /// ([`crate::rulesets::go_driver`]); `None` otherwise. Absent in snapshots of 0.1.1 and earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_driver: Option<GoDriver>,
 }
 
 /// One Eclipse source folder.
@@ -89,6 +93,16 @@ pub struct PyModel {
     pub interpreter: Option<String>,
     /// pyright `exclude` patterns: [`PYRIGHT_DEFAULT_EXCLUDE`] then the excluded directories (workspace-relative).
     pub exclude: Vec<String>,
+}
+
+/// How `.bazelbsp/gopackagesdriver.sh` runs rules_go's packages driver (`gd_model_writers::go`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct GoDriver {
+    /// Apparent name of rules_go's repository in the root module (`rules_go`, `io_bazel_rules_go`).
+    pub rules_go: String,
+    /// The project view's `bazel_binary` as an absolute path (or `~/…`); `None` = `bazel` from `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bazel: Option<String>,
 }
 
 /// The Go part of the model (data only: gopls is configured through `GOPACKAGESDRIVER`, verify-project-model §d).
@@ -506,7 +520,7 @@ pub fn build_with(inputs: &ModelInputs, packages: &BTreeMap<String, String>, opt
     let java = build_jvm(inputs, packages, opts, &excluded_dirs, &mut warnings);
     let python = build_python(inputs, &excluded_dirs);
     let go = build_go(inputs);
-    ProjectModel { java, python, go, excluded_dirs, warnings }
+    ProjectModel { java, python, go, excluded_dirs, warnings, go_driver: None }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

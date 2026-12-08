@@ -445,6 +445,11 @@ impl FakeIo {
         self.project_files.insert(gd_core::paths::join(root, rel), text.to_string());
     }
 
+    /// Removes a project file.
+    pub fn remove_project_file(&mut self, root: &str, rel: &str) {
+        self.project_files.remove(&gd_core::paths::join(root, rel));
+    }
+
     /// A project file.
     pub fn project_file(&self, root: &str, rel: &str) -> Option<&str> {
         self.project_files.get(&gd_core::paths::join(root, rel)).map(String::as_str)

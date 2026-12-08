@@ -512,3 +512,57 @@ fn recorded_ws_multilang() {
     }
     eprintln!("recorded ws-multilang versions checked: {ran}");
 }
+
+// ---- Go packages driver (A22) ----------------------------------------------------------------------------------------
+
+fn rules_go_repo_m(m: &RepoMapping) -> String {
+    rules_go_repo(m, &[])
+}
+
+#[test]
+fn rules_go_repo_names() {
+    // bzlmod: the apparent name of rules_go's canonical repository (Bazel 8 `+`, Bazel 7 `~`, versioned `~x.y`).
+    assert_eq!(rules_go_repo_m(&bzlmod(&[("rules_go", "rules_go+"), ("gazelle", "gazelle+")])), "rules_go");
+    assert_eq!(rules_go_repo_m(&bzlmod(&[("io_bazel_rules_go", "rules_go~")])), "io_bazel_rules_go");
+    assert_eq!(rules_go_repo_m(&bzlmod(&[("my_go", "rules_go~0.50.1")])), "my_go");
+    assert_eq!(
+        rules_go_repo_m(&bzlmod(&[("go_rules", "rules_go+"), ("io_bazel_rules_go", "rules_go+")])),
+        "io_bazel_rules_go",
+        "the conventional names win over others"
+    );
+    assert_eq!(rules_go_repo_m(&bzlmod(&[("rules_gold", "rules_gold+")])), "rules_go", "another module");
+    assert_eq!(rules_go_repo_m(&bzlmod(&[])), "rules_go", "not a direct dependency: the default name");
+    // WORKSPACE: rules_go's documented name, unless only `rules_go` exists.
+    assert_eq!(rules_go_repo_m(&workspace()), "io_bazel_rules_go");
+    let mut w = workspace();
+    w.apparent_to_canonical.insert("rules_go".into(), "rules_go".into());
+    assert_eq!(rules_go_repo_m(&w), "rules_go");
+    w.apparent_to_canonical.insert("io_bazel_rules_go".into(), "io_bazel_rules_go".into());
+    assert_eq!(rules_go_repo_m(&w), "io_bazel_rules_go");
+    // Unknown mapping.
+    assert_eq!(rules_go_repo_m(&RepoMapping::main_only("/ws")), "rules_go");
+    // MODULE.bazel `bazel_dep` (also when `mod dump_repo_mapping` failed and the mapping is unknown).
+    let unknown = RepoMapping::main_only("/ws");
+    assert_eq!(rules_go_repo(&unknown, &[d("gazelle"), d("rules_go")]), "rules_go");
+    assert_eq!(rules_go_repo(&unknown, &[dep("rules_go", Some("io_bazel_rules_go"))]), "io_bazel_rules_go");
+    assert_eq!(rules_go_repo(&workspace(), &[dep("rules_go", Some("rules_go"))]), "rules_go", "beats the mapping");
+    assert_eq!(rules_go_repo(&unknown, &[dep("rules_go", None)]), "rules_go", "Bazel <= 7.4.1: no apparent name");
+    // WORKSPACE repository names (`workspace_deps`).
+    assert_eq!(rules_go_repo(&workspace(), &workspace_deps(&["io_bazel_rules_go".into()])), "io_bazel_rules_go");
+}
+
+#[test]
+fn go_driver_needs_go_and_resolves_bazel_binary() {
+    let m = rules_go_repo_m(&bzlmod(&[("io_bazel_rules_go", "rules_go+")]));
+    assert_eq!(go_driver(false, m.clone(), None, "/ws"), None);
+    let d = go_driver(true, m.clone(), None, "/ws").unwrap();
+    assert_eq!((d.rules_go.as_str(), d.bazel), ("io_bazel_rules_go", None));
+    assert_eq!(
+        go_driver(true, m.clone(), Some("tools/bazel"), "/ws").unwrap().bazel.as_deref(),
+        Some("/ws/tools/bazel")
+    );
+    assert_eq!(go_driver(true, m.clone(), Some("/opt/bazel"), "/ws").unwrap().bazel.as_deref(), Some("/opt/bazel"));
+    assert_eq!(go_driver(true, m.clone(), Some("~/bin/bazel"), "/ws").unwrap().bazel.as_deref(), Some("~/bin/bazel"));
+    assert_eq!(go_driver(true, m.clone(), Some("  "), "/ws").unwrap().bazel, None);
+    assert!(is_go_kind("go_library") && is_go_kind("go_test") && !is_go_kind("cgo_x") && !is_go_kind("java_go"));
+}

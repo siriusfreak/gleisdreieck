@@ -13,6 +13,7 @@ pub mod editor;
 pub mod effects;
 pub mod events;
 mod exports;
+pub mod go;
 pub mod hostio;
 #[cfg(test)]
 mod manifest_lint;

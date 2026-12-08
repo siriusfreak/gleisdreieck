@@ -14,7 +14,7 @@
 //! [`Wiring::set_t1`]), `analysis.enable`, `analysis.hint`, `build.stage`, `build.start`, `bazel.command`,
 //! `job.list`, `job.cancel`, `job.output`, `runconfigs.list`, `runconfigs.for_target`, `run.bep_poll`,
 //! `output.read`, `model.write`, `model.ide_settings_preview`, `model.apply_ide_settings`, `model.add_gitignore`,
-//! `model.files`, `diagnostics.get`, `scope.suggest`.
+//! `model.configure_go`, `model.files`, `diagnostics.get`, `scope.suggest`.
 
 use super::jobs::Owner;
 use super::{Ctx, IndexAccess, SyncConfig, model, runconfigs, scope, t2, t3};
@@ -329,6 +329,16 @@ impl Wiring {
             let saved = model::load(&c.cfg.root_dir(&p.root));
             let (existing, patched) = model::settings_patch(&p.root, saved.as_ref()).map_err(|e| RpcError::new(ErrorCode::BadParams, e))?;
             let mut rep = gd_proto::WriteReport::default();
+            // A22: the settings name the Go packages driver; write the script (mode 0755) first.
+            let driver = gd_model_writers::go::configured_driver(Some(&patched));
+            if let Some(d) = saved.as_ref().and_then(|s| s.model.go_driver.as_ref())
+                && driver.as_deref().is_some_and(gd_model_writers::go::is_our_driver)
+            {
+                let text = gd_model_writers::go::driver_script(d);
+                if model::write_go_driver(&p.root, &text).map_err(|e| RpcError::new(ErrorCode::Internal, e))? {
+                    rep.written.push(gd_model_writers::go::DRIVER_REL.into());
+                }
+            }
             if existing.as_deref() == Some(patched.as_str()) {
                 rep.unchanged.push(model::SETTINGS_TOML.into());
             } else {
@@ -343,6 +353,40 @@ impl Wiring {
                     None,
                 );
             }
+            Ok(rep)
+        });
+        let c = self.ctx.clone();
+        table.register::<m::ModelConfigureGo, _>(move |cx, p| {
+            let consent = root_consent(cx, &p.root)?;
+            if !consent.may_write_project() {
+                return Err(RpcError::new(ErrorCode::Denied, "project.write is not granted"));
+            }
+            let Some(saved) = model::load(&c.cfg.root_dir(&p.root)) else {
+                return Err(RpcError::new(
+                    ErrorCode::NotReady,
+                    "Sync the project first: the packages driver is set up from the last full sync.",
+                ));
+            };
+            let (rep, configured) =
+                model::configure_go(&p.root, &saved).map_err(|e| RpcError::new(ErrorCode::BadParams, e))?;
+            let go = gd_model_writers::go::DRIVER_REL;
+            let mut body = format!("Wrote {go} (executable)");
+            match configured.as_deref() {
+                Some(v) if !gd_model_writers::go::is_our_driver(v) => {
+                    body.push_str(&format!(". Your own GOPACKAGESDRIVER ({v}) in {} is kept", model::SETTINGS_TOML));
+                }
+                _ => body.push_str(&format!(" and set GOPACKAGESDRIVER in {}", model::SETTINGS_TOML)),
+            }
+            body.push_str(". ");
+            body.push_str(gd_model_writers::go::REOPEN_HINT);
+            c.notify(
+                Ctx::audience(&p.root, Some(cx.session)),
+                Level::Info,
+                "Go packages driver configured",
+                &body,
+                Vec::new(),
+                None,
+            );
             Ok(rep)
         });
         let c = self.ctx.clone();

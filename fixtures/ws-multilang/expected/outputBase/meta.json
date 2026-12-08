@@ -6,7 +6,8 @@
   "last_sync_ms": 0,
   "onboarding": {
     "first-sync-notified": true,
-    "formatter-hint": true
+    "formatter-hint": true,
+    "go-driver-prompted": true
   },
   "outcome": "Complete",
   "root": "$WORKSPACE",

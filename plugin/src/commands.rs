@@ -65,7 +65,7 @@ const MAX_PICK: usize = 1000;
 pub const CHANNEL_BAZEL: &str = "Bazel";
 
 /// sync, sync-build, sync-quick, sync-path, sync-cancel, build-*, open-project-view, load-project-view, write-model,
-/// apply-ide-settings, gitignore-add, show-log, open-permissions, open-settings.
+/// apply-ide-settings, go-configure, gitignore-add, show-log, open-permissions, open-settings.
 pub fn core(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
     match id {
         "open-permissions" => return host::open_permissions().map(|()| None),
@@ -108,6 +108,7 @@ pub fn core(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>)
         "load-project-view" => load_project_view(p, ctx, &root, arg),
         "write-model" => submit(p, ctx, &root, Request::WriteModel).map(|_| None),
         "apply-ide-settings" => apply_ide_settings(p, ctx, &root),
+        crate::go::CMD => crate::go::configure(p, ctx, &root),
         "gitignore-add" => submit(p, ctx, &root, Request::AddGitignore).map(|_| None),
         _ => Err(Error::NotFound(format!("command {id}"))),
     }
@@ -445,9 +446,18 @@ fn load_project_view(
 }
 
 /// `apply-ide-settings`: shows the exact `.openidea/settings.toml` change and applies it after confirmation (§4.2.6).
+///
+/// With Go (A22) the settings point `GOPACKAGESDRIVER` at `.bazelbsp/gopackagesdriver.sh`: the daemon writes that
+/// script itself (mode 0755); in the in-IDE engine the plugin writes it and runs `chmod` first ([`crate::go`]).
 fn apply_ide_settings(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> Result<Option<String>, Error> {
+    let daemon = crate::daemon::is_daemon(p, root);
     let mut io = crate::hostio::SdkHostIo::new(&p.caps);
-    let diff = match p.engine.ide_settings_preview(&mut io, root) {
+    let preview = if daemon {
+        crate::daemon::commands::ide_settings_preview(p, root)
+    } else {
+        p.engine.ide_settings_preview(&mut io, root)
+    };
+    let diff = match preview {
         Ok(Some(d)) => d,
         Ok(None) => {
             host::notify(
@@ -462,6 +472,25 @@ fn apply_ide_settings(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> Res
     let body = format!("The IDE reads these settings when the project is reopened.\n\n{diff}");
     if !host::confirm("Apply recommended IDE settings?", &body)? {
         return Ok(None);
+    }
+    if !daemon
+        && p.caps.has("project.write")
+        && let Ok(plan) = p.engine.go_configure_plan(&mut io, root)
+        && plan.configured.as_deref().is_some_and(gd_engine::gd_model_writers::go::is_our_driver)
+    {
+        // The settings will name the driver script: write it (and make it executable) first.
+        match crate::go::write_script(p, ctx, root, &plan) {
+            Ok(crate::go::Chmod::Done) => {}
+            Ok(chmod) => crate::effects::notify(
+                Some(root),
+                true,
+                gd_engine::Level::Warning,
+                "Make the Go packages driver executable",
+                crate::go::chmod_note(&chmod, root).trim(),
+                &[gd_engine::UiAction::new("Grant permissions", "open-permissions")],
+            ),
+            Err(e) => return Err(Error::Failed(e)),
+        }
     }
     submit(p, ctx, root, Request::ApplyIdeSettings).map(|_| None)
 }
@@ -503,6 +532,7 @@ mod tests {
             ("write-model", Owner::Core),
             ("apply-ide-settings", Owner::Core),
             ("gitignore-add", Owner::Core),
+            ("go-configure", Owner::Core),
             ("show-log", Owner::Core),
             ("open-permissions", Owner::Core),
             ("open-settings", Owner::Core),

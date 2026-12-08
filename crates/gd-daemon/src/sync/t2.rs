@@ -1248,7 +1248,7 @@ pub fn finish_sync(
     let imported = graph.imported(view.import_depth);
     log.push(format!("target graph: {} targets, {} imported", graph.len(), imported.len()));
     let built = f.built && (!f.partial || model::load(&dir).is_some_and(|s| s.built));
-    let m = model::build(
+    let mut m = model::build(
         &graph,
         &imported,
         f.resolver,
@@ -1256,6 +1256,16 @@ pub fn finish_sync(
         &f.prepared.prefix,
         built,
         Path::new(&f.prepared.info.workspace),
+    );
+    // A22: rules_go's packages driver, when the rule-set detection found rules_go or the workspace has Go targets.
+    let uses_go = f.prepared.aspect.bindings.contains_key(&gd_sync::aspect::RuleSet::Go)
+        || m.go.is_some()
+        || graph.iter().any(|s| gd_sync::rulesets::is_go_kind(&s.kind));
+    m.go_driver = gd_sync::rulesets::go_driver(
+        uses_go,
+        f.prepared.rules_go.clone(),
+        view.bazel_binary.as_deref(),
+        &f.prepared.info.workspace,
     );
     let targets = graph.len();
     drop(graph);
@@ -1314,8 +1324,30 @@ pub fn finish_sync(
             );
         }
     }
+    if let Some(d) = &m.go_driver {
+        go_after_sync(ctx, f.root, d, f.consent.may_write_project(), &mut log);
+    }
     let _ = (f.job, f.session);
     Ok(Finished { log, model: m, targets })
+}
+
+/// A22 after a sync: the script kept current (mode 0755) and the "Configure Go" notification once per project.
+fn go_after_sync(ctx: &Ctx, root: &str, d: &gd_sync::model::GoDriver, may_write: bool, log: &mut Vec<String>) {
+    use gd_model_writers::go;
+    let prompted = ctx.meta(root).onboarding.get(go::FLAG_PROMPTED).copied().unwrap_or(false);
+    if model::go_after_sync(root, d, may_write, prompted, log) == go::GoSetup::Prompt {
+        let _ = ctx.update_meta(root, |mm| {
+            mm.onboarding.insert(go::FLAG_PROMPTED.into(), true);
+        });
+        ctx.notify(
+            Audience::Root(root.to_string()),
+            Level::Info,
+            go::PROMPT_TITLE,
+            go::PROMPT_BODY,
+            vec![action("Configure Go", "go-configure")],
+            Some("go-driver"),
+        );
+    }
 }
 
 /// Writes model files under the root's ledger, saves it and reports `ModelWritten`.

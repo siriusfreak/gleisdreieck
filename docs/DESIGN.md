@@ -101,7 +101,7 @@ MVP; **Host Hn** = impossible or unreasonable without host change *Hn* (§1.4), 
 | A19 | Auto-sync on startup when no snapshot / execroot changed | setting `syncOnOpen` | MVP | |
 | A20 | Java/Kotlin modules, source roots, libraries, JDK → IDE | Eclipse `.project` + `.classpath` (live), `[languages.java] jdk` once | MVP | Kotlin: jars only (A23) |
 | A21 | Python source roots, external site-packages, interpreter | `pyrightconfig.json` (live); `[languages.python] interpreter` once | MVP | never clobber a user-owned file |
-| A22 | Go packages for gopls | `GOPACKAGESDRIVER` via settings.toml once (needs executable driver script) | Later | user must `chmod +x` the driver (no chmod API) |
+| A22 | Go packages for gopls | rules_go's packages driver: `.bazelbsp/gopackagesdriver.sh` + `GOPACKAGESDRIVER` and gopls `directoryFilters` via settings.toml once ("Configure Go", §4.2.6) | MVP | executable bit: daemon mode 0755; in-IDE optional `process:/bin/chmod`, else the user runs the shown `chmod`; reopen needed ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)) |
 | A23 | Kotlin code insight | kotlin-lsp imports Gradle/Maven only | Host H1 | interim: Kotlin jars on Java `.classpath` |
 | A24 | C/C++ (`compile_commands.json`) | aquery `CppCompile` → own generator, or hedron `refresh_all` | Later | never write `buildServer.json`; aquery output must be parsed memory-bounded (no `streamed_jsonproto`, U-21) |
 | A25 | Scala (Metals/BSP) | — | Host H1 | out of scope |
@@ -2329,9 +2329,37 @@ otherwise it is user-owned → do not touch; one notification offering an explic
 - **settings.toml** — never automatic. `apply-ide-settings` shows `host::confirm` with the exact diff summary, then writes
   `.openidea/settings.toml` via `settings_toml_patch`: `[projectStructure] excluded += [bazel-bin, bazel-out,
   bazel-testlogs, bazel-<ws>, .bazelbsp]` (+ `-dir` entries of the project view), `[languages.java] jdk` (toolchain
-  `java_home`), `[languages.python] interpreter`, `[languages.pluginFormatters] starlark = "gleisdreieck.bazel"` [U-11].
-  Then notification "Reopen the project to apply" (settings are read only at open; verify-project-model §a.2).
-- `.gitignore` (`gitignore-add`): appends missing `/.bazelbsp/` and `/bazel-ide-out/` (only those we generated) under a
+  `java_home`), `[languages.python] interpreter`, `[languages.pluginFormatters] starlark = "gleisdreieck.bazel"` [U-11],
+  and with Go (A22) `[languages.go.modules.env] GOPACKAGESDRIVER` (absolute path of the driver script; the host passes
+  the value to gopls `build.env` verbatim) plus `[languageServers.gopls.settings] directoryFilters` (`-` + every
+  `excluded` entry; merged like the other arrays because the host replaces a whole array when it merges
+  `languageServers.gopls.settings` over its derived gopls settings). A `GOPACKAGESDRIVER` of the user's own (also in
+  `[languageServers.gopls.env]`) is never replaced. Then notification "Reopen the project to apply" (settings are read
+  only at open; verify-project-model §a.2).
+- **Go packages driver (A22)** (`gd_model_writers::go`). The sync sets `ProjectModel::go_driver` when the rule-set
+  detection found rules_go or the index/graph has `go_*` targets; `rules_go` = the apparent name the root module uses
+  (`bazel_dep(name = "rules_go")` / its `repo_name` from MODULE.bazel or `mod graph`, else the repository mapping, else
+  `io_bazel_rules_go` in WORKSPACE mode), `bazel` = the project view's `bazel_binary` (absolute). The script
+  `.bazelbsp/gopackagesdriver.sh` is `#!/usr/bin/env bash` + `exec <bazel> run --tool_tag=gleisdreieck:gopackagesdriver
+  -- @<rules_go>//go/tools/gopackagesdriver "$@"` (with `bazel_binary`: also `GOPACKAGESDRIVER_BAZEL` defaulted to it;
+  rules_go's `GOPACKAGESDRIVER_BAZEL_*` variables pass through and are documented in the script).
+  - After a sync with Go and no configured driver: one notification "Go navigation needs the rules_go packages driver"
+    [Configure Go] (`go-configure`), once per project (`onboarding["go-driver-prompted"]`, engine meta / daemon root
+    meta); closing it counts as dismissed (notifications report no dismissal), the command stays in the Tools menu.
+  - `go-configure` writes the script and the Go-only settings patch (`RecommendedSettings::go_only`), then says to
+    reopen the project (OpenIDEA has no plugin-executable action that reopens a project: `ide-commands` would be
+    needed for any host action, and none reloads `settings.toml`). Daemon mode: `model.configure_go` (script mode 0755).
+    In-IDE: the plugin writes the files and runs `/bin/chmod 755 .bazelbsp/gopackagesdriver.sh` with the project root
+    as working directory when the optional `process:/bin/chmod` is granted (an absolute program path is a valid
+    `process:` capability; the grant pins the file by path + hash, so an OS update that replaces `/bin/chmod` needs a
+    new approval); otherwise the notification shows `chmod 755 '<root>/.bazelbsp/gopackagesdriver.sh'`.
+    `apply-ide-settings` writes (and chmods) the script the same way before the settings that name it.
+  - Every sync with Go rewrites an existing script whose text differs (rules_go's name or `bazel_binary` changed) and
+    recreates a deleted one while the settings point at it (daemon: mode 0755, also fixing a non-executable script;
+    in-IDE: the host keeps the mode of a replaced file, a recreated one gets a once-per-session chmod notification).
+    A sync never creates an unconfigured script.
+- `.gitignore` (`gitignore-add`): appends missing `/.bazelbsp/`, `/bazel-ide-out/` and, once it sets `GOPACKAGESDRIVER` to
+  our script (an absolute per-machine path), `/.openidea/settings.toml` (only those we generated) under a
   `# gleisdreieck (Bazel)` header. Never `/.project`, `/.classpath` or `/pyrightconfig.json`: OpenIDEA honours
   `.gitignore` (also outside git) and drops create/modify events of ignored files, so jdtls and pyright would stop
   reloading them after a sync (runtime M3). Those three entries are removed from our block when earlier versions added them.

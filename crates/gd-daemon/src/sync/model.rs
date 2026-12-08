@@ -338,6 +338,89 @@ pub fn write_rel(root: &Path, rel: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ---- rules_go packages driver (DESIGN.md A22; gd_model_writers::go) ------------------------------------------------
+
+/// Whether a file has an execute bit.
+fn executable(abs: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(abs).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+/// Writes `.bazelbsp/gopackagesdriver.sh` (atomic) with mode 0755 (`gd_model_writers::go::DRIVER_MODE`); also makes
+/// an existing, unchanged script executable (e.g. one the in-IDE engine wrote without `chmod`). Returns whether
+/// anything changed.
+pub fn write_go_driver(root: &str, text: &str) -> Result<bool, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let rel = gd_model_writers::go::DRIVER_REL;
+    let abs = Path::new(root).join(rel);
+    let same = read_rel(Path::new(root), rel)?.as_deref() == Some(text);
+    if same && executable(&abs) {
+        return Ok(false);
+    }
+    if !same {
+        write_rel(Path::new(root), rel, text)?;
+    }
+    std::fs::set_permissions(&abs, std::fs::Permissions::from_mode(gd_model_writers::go::DRIVER_MODE))
+        .map_err(|e| format!("cannot make {rel} executable: {e}"))?;
+    Ok(true)
+}
+
+/// What a sync does about Go (A22) for a root whose model has a driver: keeps an existing (or configured but
+/// deleted) script current and executable when the plugin may write, and returns the notification state.
+pub fn go_after_sync(
+    root: &str,
+    d: &gd_sync::model::GoDriver,
+    may_write: bool,
+    prompted: bool,
+    log: &mut Vec<String>,
+) -> gd_model_writers::go::GoSetup {
+    use gd_model_writers::go;
+    let settings = read_rel(Path::new(root), SETTINGS_TOML).ok().flatten();
+    let configured = go::configured_driver(settings.as_deref());
+    if may_write && let Ok(current) = read_rel(Path::new(root), go::DRIVER_REL) {
+        let ours = configured.as_deref().is_some_and(go::is_our_driver);
+        let text = go::script_update(Some(d), configured.as_deref(), current.as_deref())
+            .or_else(|| (ours && current.is_some()).then(|| go::driver_script(d)));
+        if let Some(text) = text {
+            match write_go_driver(root, &text) {
+                Ok(true) => log.push(format!("Go packages driver updated: {} (@{})", go::DRIVER_REL, d.rules_go)),
+                Ok(false) => {}
+                Err(e) => log.push(e),
+            }
+        }
+    }
+    go::go_setup(true, configured.as_deref(), prompted)
+}
+
+/// What `model.configure_go` writes: the script (0755) and the Go part of the recommended settings. Returns the
+/// report and the driver the settings configure afterwards.
+pub fn configure_go(root: &str, saved: &Saved) -> Result<(gd_proto::WriteReport, Option<String>), String> {
+    use gd_model_writers::go;
+    let d = saved
+        .model
+        .go_driver
+        .as_ref()
+        .ok_or_else(|| "The last sync found neither rules_go nor Go targets in this project.".to_string())?;
+    let ws = if saved.workspace.is_empty() { root } else { saved.workspace.as_str() };
+    let ws_name = gd_core::paths::file_name(ws.trim_end_matches('/')).to_string();
+    let rec = gd_model_writers::recommended_settings(&saved.model, &ws_name, &saved.prefix, root).go_only();
+    let existing = read_rel(Path::new(root), SETTINGS_TOML)?;
+    let patched = gd_model_writers::settings_toml_patch(existing.as_deref(), &rec)?;
+    let mut rep = gd_proto::WriteReport::default();
+    if write_go_driver(root, &go::driver_script(d))? {
+        rep.written.push(go::DRIVER_REL.into());
+    } else {
+        rep.unchanged.push(go::DRIVER_REL.into());
+    }
+    if existing.as_deref() == Some(patched.as_str()) {
+        rep.unchanged.push(SETTINGS_TOML.into());
+    } else {
+        write_rel(Path::new(root), SETTINGS_TOML, &patched)?;
+        rep.written.push(SETTINGS_TOML.into());
+    }
+    Ok((rep, go::configured_driver(Some(&patched))))
+}
+
 /// Writes the language-server files of `model` (workspace-relative; rebased onto the root with `prefix`) under the
 /// ownership rule, updating `ledger`.
 pub fn write_files(
@@ -444,7 +527,7 @@ pub fn settings_patch(root: &str, saved: Option<&Saved>) -> Result<(Option<Strin
     let s = saved.unwrap_or(&default);
     let ws = if s.workspace.is_empty() { root } else { s.workspace.as_str() };
     let ws_name = gd_core::paths::file_name(ws.trim_end_matches('/')).to_string();
-    let rec = gd_model_writers::recommended_settings(&s.model, &ws_name, &s.prefix);
+    let rec = gd_model_writers::recommended_settings(&s.model, &ws_name, &s.prefix, root);
     let existing = read_rel(Path::new(root), SETTINGS_TOML)?;
     let patched = gd_model_writers::settings_toml_patch(existing.as_deref(), &rec)?;
     Ok((existing, patched))
@@ -501,8 +584,9 @@ pub fn line_diff(old: &str, new: &str) -> String {
     out
 }
 
-/// The `.gitignore` entries of what this plugin generated (`/.bazelbsp/`, `/bazel-ide-out/` once `.classpath` is
-/// ours).
+/// The `.gitignore` entries of what this plugin generated (`/.bazelbsp/` with the aspect and the Go packages driver,
+/// `/bazel-ide-out/` once `.classpath` is ours, `/.openidea/settings.toml` once it points `GOPACKAGESDRIVER` at our
+/// script).
 pub fn gitignore_entries(root: &str, ledger: &BTreeMap<String, u64>) -> Vec<&'static str> {
     let mut entries = Vec::new();
     if Path::new(root).join(gd_sync::aspect::DIR_NAME).exists() {
@@ -510,6 +594,11 @@ pub fn gitignore_entries(root: &str, ledger: &BTreeMap<String, u64>) -> Vec<&'st
     }
     if ledger.contains_key(DOT_CLASSPATH) {
         entries.push("/bazel-ide-out/");
+    }
+    // A22: settings that carry this machine's absolute packages-driver path.
+    let settings = read_rel(Path::new(root), SETTINGS_TOML).ok().flatten();
+    if gd_model_writers::go::settings_need_gitignore(settings.as_deref()) {
+        entries.push(gd_model_writers::go::SETTINGS_GITIGNORE_ENTRY);
     }
     entries
 }
@@ -633,6 +722,92 @@ mod tests {
         let (text, added) = gitignore_update(&root, &BTreeMap::new()).unwrap().unwrap();
         assert!(text.contains("/.bazelbsp/"));
         assert_eq!(added, vec!["/.bazelbsp/".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- A22: rules_go packages driver ---------------------------------------------------------------------------
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    fn go_saved(repo: &str) -> Saved {
+        Saved {
+            model: ProjectModel {
+                go_driver: Some(gd_sync::model::GoDriver { rules_go: repo.into(), bazel: None }),
+                ..Default::default()
+            },
+            ..Saved::default()
+        }
+    }
+
+    #[test]
+    fn configure_go_writes_an_executable_script_and_merges_settings() {
+        use gd_model_writers::go;
+        let d = temp("go-configure");
+        let root = d.to_string_lossy().to_string();
+        std::fs::create_dir_all(d.join(".openidea")).unwrap();
+        std::fs::write(d.join(SETTINGS_TOML), "# mine\n[languageServers.gopls.settings]\nstaticcheck = true\n")
+            .unwrap();
+        let (rep, configured) = configure_go(&root, &go_saved("io_bazel_rules_go")).unwrap();
+        assert_eq!(rep.written, vec![go::DRIVER_REL.to_string(), SETTINGS_TOML.to_string()]);
+        let script = d.join(go::DRIVER_REL);
+        assert_eq!(mode(&script), 0o755, "written executable by the daemon");
+        let text = std::fs::read_to_string(&script).unwrap();
+        assert!(text.contains("-- @io_bazel_rules_go//go/tools/gopackagesdriver \"$@\""), "{text}");
+        let settings = std::fs::read_to_string(d.join(SETTINGS_TOML)).unwrap();
+        assert!(settings.starts_with("# mine\n[languageServers.gopls.settings]\nstaticcheck = true\n"), "{settings}");
+        assert!(settings.contains("\"-.bazelbsp\"") && !settings.contains("projectStructure"), "Go only: {settings}");
+        assert_eq!(configured, Some(go::driver_path(&root)));
+        // Again: nothing changes.
+        let (rep, _) = configure_go(&root, &go_saved("io_bazel_rules_go")).unwrap();
+        assert_eq!(rep.unchanged, vec![go::DRIVER_REL.to_string(), SETTINGS_TOML.to_string()]);
+        // .gitignore lists the per-machine settings next to .bazelbsp/.
+        let (gi, added) = gitignore_update(&root, &BTreeMap::new()).unwrap().unwrap();
+        assert!(gi.contains("/.bazelbsp/\n/.openidea/settings.toml\n"), "{gi}");
+        assert_eq!(added.len(), 2);
+        // No Go in the model.
+        assert!(configure_go(&root, &Saved::default()).unwrap_err().contains("rules_go"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sync_keeps_the_go_script_current_and_executable() {
+        use gd_model_writers::go;
+        let d = temp("go-sync");
+        let root = d.to_string_lossy().to_string();
+        let script = d.join(go::DRIVER_REL);
+        let renamed = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None };
+        let mut log = Vec::new();
+        // Not configured, no script: the sync asks once and creates nothing.
+        assert_eq!(go_after_sync(&root, &renamed, true, false, &mut log), go::GoSetup::Prompt);
+        assert_eq!(go_after_sync(&root, &renamed, true, true, &mut log), go::GoSetup::Dismissed);
+        assert!(!script.exists());
+        // Configured with an older script (other repository name), not executable (written by the in-IDE engine).
+        configure_go(&root, &go_saved("io_bazel_rules_go")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert_eq!(go_after_sync(&root, &renamed, true, false, &mut log), go::GoSetup::Configured);
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), go::driver_script(&renamed));
+        assert_eq!(mode(&script), 0o755);
+        assert!(log.iter().any(|l| l.contains("Go packages driver updated")), "{log:?}");
+        // Unchanged but not executable: fixed. Deleted: recreated, executable.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        go_after_sync(&root, &renamed, true, true, &mut log);
+        assert_eq!(mode(&script), 0o755);
+        std::fs::remove_file(&script).unwrap();
+        go_after_sync(&root, &renamed, true, true, &mut log);
+        assert_eq!(mode(&script), 0o755);
+        // Without project.write nothing is written.
+        std::fs::remove_file(&script).unwrap();
+        go_after_sync(&root, &renamed, false, true, &mut log);
+        assert!(!script.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

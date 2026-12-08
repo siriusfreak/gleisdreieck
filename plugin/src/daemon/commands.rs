@@ -145,6 +145,49 @@ fn job<M: gd_proto::Method<Reply = gd_proto::JobId>>(
     }
 }
 
+/// `go-configure` of a daemon-mode root (docs/DESIGN.md A22): `model.configure_go`. The daemon writes
+/// `.bazelbsp/gopackagesdriver.sh` with mode 0755 and the settings, and notifies the result.
+pub fn configure_go(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> Result<Option<String>, Error> {
+    use gd_engine::{Level, UiAction};
+    use gd_proto::ErrorCode;
+    let mut budget = IpcBudget::command();
+    let client = client_of(p, root)?;
+    let r = client.with(|c| c.call::<m::ModelConfigureGo>(&m::RootRef { root: root.to_string() }, &mut budget));
+    want_tick(p, root, ctx, super::TICK_FAST_MS);
+    let title = "Go packages driver not configured";
+    match r {
+        Ok(rep) => Ok(Some(rep.written.join(", "))),
+        Err(super::client::CallError::Rpc(e)) => {
+            let (level, body, actions) = match e.code {
+                ErrorCode::UnknownMethod => (
+                    Level::Warning,
+                    "This gleisdreieck-daemon is older than the plugin and cannot configure Go. Update \
+                     gleisdreieck-daemon to the plugin's version."
+                        .to_string(),
+                    vec![UiAction::new("How to install", cmd::INSTALL_HELP)],
+                ),
+                ErrorCode::NotReady => (Level::Info, e.msg.clone(), vec![UiAction::new("Sync", "sync")]),
+                ErrorCode::Denied | ErrorCode::Untrusted => {
+                    (Level::Warning, format!("{}.", e.msg), vec![UiAction::new("Grant access", cmd::OPEN_PERMISSIONS)])
+                }
+                _ => (Level::Info, e.msg.clone(), Vec::new()),
+            };
+            crate::effects::notify(Some(root), true, level, title, &body, &actions);
+            Ok(None)
+        }
+        Err(e) => Err(Error::Failed(e.to_string())),
+    }
+}
+
+/// `model.ide_settings_preview` of a daemon-mode root (the daemon's model, which the in-IDE engine does not have).
+pub fn ide_settings_preview(p: &mut Gleisdreieck, root: &str) -> Result<Option<String>, String> {
+    let mut budget = IpcBudget::command();
+    let client = client_of(p, root).map_err(|e| e.to_string())?;
+    client
+        .with(|c| c.call::<m::ModelIdeSettingsPreview>(&m::RootRef { root: root.to_string() }, &mut budget))
+        .map_err(|e| e.to_string())
+}
+
 fn connect(
     p: &mut Gleisdreieck,
     root: &str,

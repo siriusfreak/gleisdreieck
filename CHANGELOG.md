@@ -4,6 +4,28 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## Unreleased
+
+### Added
+- Go navigation in rules_go workspaces (DESIGN.md A22): gopls now gets rules_go's packages driver, so *Go to
+  Declaration*, completion and diagnostics work across Bazel Go packages (they failed with "Cannot find declaration to
+  go to" and red files). After a sync that finds rules_go or `go_*` targets while `GOPACKAGESDRIVER` is not set, one
+  notification offers **Configure Go** (also *Bazel: Configure Go Packages Driver (gopls)* in the Tools menu): it
+  writes `.bazelbsp/gopackagesdriver.sh` (`bazel run @rules_go//go/tools/gopackagesdriver` with rules_go's repository
+  name in your workspace, e.g. `io_bazel_rules_go`, and the project view's `bazel_binary`), sets `GOPACKAGESDRIVER` and
+  gopls `directoryFilters` in `.openidea/settings.toml` (keeping your settings and your own driver), and asks you to
+  reopen the project. *Apply Recommended IDE Settings* includes the same keys. Syncs keep the script current when
+  rules_go's repository name changes. See the user guide's Go section.
+- The script must be executable: gleisdreieck-daemon writes it with mode 0755; the in-IDE engine runs `/bin/chmod`
+  when you grant the new optional permission `process:/bin/chmod`, and otherwise shows the `chmod` command to run.
+- *Add Generated Files to .gitignore* also lists `/.openidea/settings.toml` once it holds this machine's driver path.
+
+### Changed
+- Daemon protocol: new method `model.configure_go` (additive). Update plugin and daemon together; with an older daemon
+  *Configure Go* asks you to update it.
+- *Apply Recommended IDE Settings* in daemon mode previews the daemon's settings change (it showed the in-IDE
+  engine's, which has no model in daemon mode).
+
 ## 0.1.1 — 2026-12-08
 
 Plugin `gleisdreieck.bazel` 0.1.1 and gleisdreieck-daemon 0.1.1 (launcher-v1 unchanged). Bug fixes only.

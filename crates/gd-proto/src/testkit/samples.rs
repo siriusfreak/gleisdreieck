@@ -534,6 +534,7 @@ pub fn requests() -> Vec<Sample> {
         p::<m::ModelApplyIdeSettings>("", root()),
         p::<m::ModelAddGitignore>("", root()),
         p::<m::ModelFiles>("", root()),
+        p::<m::ModelConfigureGo>("", root()),
         p::<m::IndexRepo>("", m::IndexRepoParams { root: s("/src/mono/app"), repo: s("@rules_java") }),
         p::<m::DiagnosticsGet>(
             "",
@@ -869,7 +870,8 @@ pub fn replies() -> Vec<Sample> {
         r::<m::ModelIdeSettingsPreview>("", Some(s("--- a\n+++ b\n"))),
         r::<m::ModelIdeSettingsPreview>("none", None),
         r::<m::ModelApplyIdeSettings>("", report.clone()),
-        r::<m::ModelAddGitignore>("", report),
+        r::<m::ModelAddGitignore>("", report.clone()),
+        r::<m::ModelConfigureGo>("", report),
         r::<m::ModelFiles>(
             "",
             vec![

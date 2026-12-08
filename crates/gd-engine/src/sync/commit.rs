@@ -15,7 +15,8 @@ pub(crate) const FLAG_FIRST_SYNC: &str = "first-sync-notified";
 pub(crate) const FLAG_FORMATTER_HINT: &str = "formatter-hint";
 
 /// The `.gitignore` entries `gitignore-add` adds (§4.2.6, only what this plugin generated): `/.bazelbsp/` when it
-/// exists and `/bazel-ide-out/` once `.classpath` was written. The language-server files themselves are not ignored
+/// exists (the aspect and the Go packages driver script), `/bazel-ide-out/` once `.classpath` was written and
+/// `/.openidea/settings.toml` once it points `GOPACKAGESDRIVER` at our script (an absolute, per-machine path). The language-server files themselves are not ignored
 /// (the IDE stops delivering changes of ignored files, so jdtls / pyright would not reload them).
 ///
 /// `model_write::ModelJob::gitignore` adds exactly these, so the onboarding action is offered exactly when that job
@@ -27,6 +28,11 @@ pub(crate) fn gitignore_entries(cx: &mut JobCx<'_>) -> Vec<&'static str> {
     }
     if cx.meta.written.contains_key(DOT_CLASSPATH) {
         entries.push("/bazel-ide-out/");
+    }
+    // A22: settings that carry this machine's absolute packages-driver path.
+    let settings = cx.io.read_project_file(cx.root, crate::model_write::SETTINGS_TOML).ok();
+    if gd_model_writers::go::settings_need_gitignore(settings.as_deref()) {
+        entries.push(gd_model_writers::go::SETTINGS_GITIGNORE_ENTRY);
     }
     entries
 }

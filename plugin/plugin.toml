@@ -16,7 +16,8 @@ activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", 
 required = ["project.read", "events", "storage"]
 optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.write",
             "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls",
-            "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon"]
+            "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon",
+            "process:/bin/chmod"]
 
 [capabilities.reasons]
 "process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
@@ -32,6 +33,7 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "ipc:~/.cache/gleisdreieck/run/*" = "Talks to gleisdreieck-daemon, a background helper you install separately that indexes large Bazel repositories, runs syncs and builds, and answers target searches."
 "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
 "process:gleisdreieck-daemon" = "Starts gleisdreieck-daemon for the open Bazel workspace when it is not running yet."
+"process:/bin/chmod" = "Makes the generated Go packages driver (.bazelbsp/gopackagesdriver.sh) executable when you click Configure Go, so that gopls can run it. Only that file, only on your click. Without it you run the chmod command yourself."
 
 # ---------------- languages ----------------
 [[contributes.languages]]
@@ -182,6 +184,9 @@ title = "Bazel: Regenerate Language Server Files"
 id = "apply-ide-settings"
 title = "Bazel: Apply Recommended IDE Settings…"
 [[contributes.commands]]
+id = "go-configure"
+title = "Bazel: Configure Go Packages Driver (gopls)"
+[[contributes.commands]]
 id = "gitignore-add"
 title = "Bazel: Add Generated Files to .gitignore"
 [[contributes.commands]]
@@ -244,6 +249,9 @@ command = "sync-build"
 [[contributes.menus]]
 menu = "tools"
 command = "apply-ide-settings"
+[[contributes.menus]]
+menu = "tools"
+command = "go-configure"
 [[contributes.menus]]
 menu = "tools"
 command = "write-model"

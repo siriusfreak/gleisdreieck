@@ -1,0 +1,8 @@
+{
+  "d": 500,
+  "m": "model.configure_go",
+  "p": {
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

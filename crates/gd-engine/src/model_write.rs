@@ -376,7 +376,7 @@ fn settings_patch(
     let ws = workspace_of(state, info.as_ref(), root);
     let prefix = crate::build::package_prefix(Some(&ws), root);
     let ws_name = gd_core::paths::file_name(ws.trim_end_matches('/')).to_string();
-    let rec = gd_model_writers::recommended_settings(&model, &ws_name, &prefix);
+    let rec = gd_model_writers::recommended_settings(&model, &ws_name, &prefix, root);
     let existing = match io.read_project_file(root, SETTINGS_TOML) {
         Ok(t) => Some(t),
         Err(IoError::NotFound(_)) => None,
@@ -452,6 +452,82 @@ impl Engine {
             return Ok(None);
         }
         Ok(Some(format!("{SETTINGS_TOML}:\n{}", line_diff(&old, &patched))))
+    }
+}
+
+/// What "Configure Go" writes in the in-IDE engine (A22; the plugin writes the files and runs `chmod`, the engine
+/// cannot set file modes): see [`Engine::go_configure_plan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoPlan {
+    /// Text of [`gd_model_writers::go::DRIVER_REL`].
+    pub script: String,
+    /// The script on disk (`None` = absent).
+    pub current_script: Option<String>,
+    /// Absolute path of the script (the `GOPACKAGESDRIVER` value).
+    pub driver_path: String,
+    /// `.openidea/settings.toml` now (`None` = absent).
+    pub settings_existing: Option<String>,
+    /// `.openidea/settings.toml` with the Go part of the recommended settings.
+    pub settings: String,
+    /// The driver `.openidea/settings.toml` configures after the patch (the user's own driver is kept).
+    pub configured: Option<String>,
+}
+
+/// Why "Configure Go" has nothing to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoPlanError {
+    /// No usable sync result yet.
+    NoSync,
+    /// The last sync found no rules_go and no Go targets.
+    NoGo,
+    /// `.openidea/settings.toml` cannot be read or patched (invalid TOML, a conflicting type).
+    Settings(String),
+}
+
+impl std::fmt::Display for GoPlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSync => {
+                f.write_str("Sync the project first: the packages driver is set up from the last full sync.")
+            }
+            Self::NoGo => f.write_str("The last sync found neither rules_go nor Go targets in this project."),
+            Self::Settings(e) => f.write_str(e),
+        }
+    }
+}
+
+impl Engine {
+    /// The script and the Go-only `.openidea/settings.toml` patch of "Configure Go" (A22), from the committed model.
+    /// Spawn-free; reads the snapshot header, the settings file and the script.
+    pub fn go_configure_plan(&self, io: &mut dyn HostIo, root: &str) -> Result<GoPlan, GoPlanError> {
+        let state = self.project(root).cloned().unwrap_or_else(|| crate::ProjectState::new(root));
+        let meta = Meta::load(io, root).unwrap_or_else(|| Meta::new(root));
+        let Some((model, info, outcome)) = committed(io, &meta) else { return Err(GoPlanError::NoSync) };
+        if outcome == Some(Outcome::QueryOnly) {
+            return Err(GoPlanError::NoSync);
+        }
+        let Some(driver) = model.go_driver.clone() else { return Err(GoPlanError::NoGo) };
+        let ws = workspace_of(&state, Some(&info), root);
+        let prefix = crate::build::package_prefix(Some(&ws), root);
+        let ws_name = gd_core::paths::file_name(ws.trim_end_matches('/')).to_string();
+        let rec = gd_model_writers::recommended_settings(&model, &ws_name, &prefix, root).go_only();
+        let read = |io: &mut dyn HostIo, rel: &str| match io.read_project_file(root, rel) {
+            Ok(t) => Ok(Some(t)),
+            Err(IoError::NotFound(_)) => Ok(None),
+            Err(e) => Err(GoPlanError::Settings(format!("cannot read {rel}: {e}"))),
+        };
+        let settings_existing = read(io, SETTINGS_TOML)?;
+        let current_script = read(io, gd_model_writers::go::DRIVER_REL).unwrap_or(None);
+        let settings =
+            gd_model_writers::settings_toml_patch(settings_existing.as_deref(), &rec).map_err(GoPlanError::Settings)?;
+        Ok(GoPlan {
+            script: gd_model_writers::go::driver_script(&driver),
+            current_script,
+            driver_path: gd_model_writers::go::driver_path(root),
+            configured: gd_model_writers::go::configured_driver(Some(&settings)),
+            settings_existing,
+            settings,
+        })
     }
 }
 

@@ -51,6 +51,8 @@ pub struct Prepared {
     pub nonlocal: BTreeSet<String>,
     /// The aspect configuration.
     pub aspect: AspectConfig,
+    /// Apparent name of rules_go's repository in the root module (A22, `gd_sync::rulesets::rules_go_repo`).
+    pub rules_go: String,
     /// Builder options (tool tag, project-view flags + the root's sync flags).
     pub common: Common,
     /// Unsupported Bazel version (D11).
@@ -452,6 +454,7 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         drop_no_ide: v.view().drop_no_ide,
     };
     write_aspect(px, &cfg)?;
+    let rules_go = gd_sync::rulesets::rules_go_repo(&mapping, &direct);
     Ok(Prepared {
         view: v,
         prefix,
@@ -462,6 +465,7 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         mapping,
         nonlocal,
         aspect: cfg,
+        rules_go,
         common,
         unsupported,
         key,

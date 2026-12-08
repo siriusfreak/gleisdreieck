@@ -14,7 +14,7 @@ It has two parts:
 
 Contents: [Requirements](#requirements) · [Install the plugin](#install-the-plugin) ·
 [Permissions](#permissions-to-approve) · [Project view](#the-project-view-bazelproject) · [Sync](#sync) ·
-[Run, test, debug](#run-test-and-debug) · [Editing](#editing-bazel-files) ·
+[Run, test, debug](#run-test-and-debug) · [Go](#go-gopls-and-rules_go) · [Editing](#editing-bazel-files) ·
 [Large repositories](#large-repositories-gleisdreieck-daemon) · [Query server](#query-server-qob-and-the-main-lane-cost) ·
 [Settings](#settings) · [Known limitations](#known-limitations) · [Troubleshooting](#troubleshooting)
 
@@ -59,6 +59,7 @@ missing tells you which one it needs and offers [Grant access].
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
+| `process:/bin/chmod` | Makes the Go packages driver script executable when you click *Configure Go* ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
 
 The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
 
@@ -97,7 +98,8 @@ The editor completes and checks the section names, directories and labels, and s
 - Progress and Bazel's output are in the **Bazel** output channel (*Bazel: Show Log*). *Cancel Running Bazel Command*
   stops the current command.
 - After the first sync, a notification offers *Apply Recommended IDE Settings* and *Add Generated Files to
-  .gitignore* (`.bazelbsp/`, the language-server files).
+  .gitignore* (`.bazelbsp/`, the language-server files). In a Go workspace a second one offers *Configure Go*
+  ([Go](#go-gopls-and-rules_go)).
 
 ## Run, test and debug
 
@@ -115,6 +117,69 @@ The editor completes and checks the section names, directories and labels, and s
 - **Run Anything**: type `bazel build //foo:bar`, `bazel test …`, `bazel run …`, `bazel query …` or `bazel sync`.
 - **Build**: *Build Target…*, *Build Targets of Current File*, *Build Selected Packages*, *Build Project View Targets*.
   Compiler errors appear in the Problems view and in the editor.
+
+## Go (gopls and rules_go)
+
+In a rules_go workspace gopls cannot load packages on its own (there is usually no `go.mod` for the Bazel targets), so
+*Go to Declaration* across packages fails ("Cannot find declaration to go to") and Go files show unresolved imports.
+gopls needs rules_go's **packages driver**, set through `GOPACKAGESDRIVER`.
+
+What the plugin does:
+
+1. The sync detects Go: rules_go found by the rule-set detection, or `go_*` targets in the index. It also determines
+   rules_go's repository name as the root module sees it: the `bazel_dep(name = "rules_go")` in `MODULE.bazel` (or its
+   `repo_name`, e.g. `io_bazel_rules_go`), else the repository mapping; `io_bazel_rules_go` in a `WORKSPACE` setup.
+2. While `GOPACKAGESDRIVER` is not configured, the first such sync shows **one** notification, *Go navigation needs
+   the rules_go packages driver*, with [Configure Go]. It is not shown again for the project once it was shown, or
+   once a driver is configured; the command *Bazel: Configure Go Packages Driver (gopls)* (Tools menu) does the same
+   at any time.
+3. *Configure Go* writes `.bazelbsp/gopackagesdriver.sh`:
+
+   ```bash
+   #!/usr/bin/env bash
+   exec bazel run --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//go/tools/gopackagesdriver "$@"
+   ```
+
+   (with `bazel_binary` of the project view instead of `bazel` when it is set), makes it executable, and adds to
+   `.openidea/settings.toml`:
+
+   ```toml
+   [languages.go.modules.env]
+   GOPACKAGESDRIVER = "/absolute/path/to/project/.bazelbsp/gopackagesdriver.sh"
+
+   [languageServers.gopls.settings]
+   directoryFilters = ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-<workspace dir>", "-.bazelbsp"]
+   ```
+
+   Your other settings, comments and own `directoryFilters` entries are kept; a `GOPACKAGESDRIVER` of your own (also in
+   `[languageServers.gopls.env]`) is never replaced. *Bazel: Apply Recommended IDE Settings…* includes the same keys.
+4. **Reopen the project** (close it and open it again). OpenIDEA reads `.openidea/settings.toml` only when a project
+   opens ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)), and a plugin cannot reopen it for you.
+
+Making the script executable: with gleisdreieck-daemon the daemon writes it with mode 0755. In the in-IDE engine the
+plugin runs `/bin/chmod 755 .bazelbsp/gopackagesdriver.sh` in the project root when you granted the optional
+`process:/bin/chmod` permission; otherwise the notification shows the command to run in a terminal, for example
+`chmod 755 /path/to/project/.bazelbsp/gopackagesdriver.sh`. (OpenIDEA pins `/bin/chmod` by its content; after an OS
+update that replaces it, approve the permission again or run the command yourself.)
+
+Later syncs keep the script current: when rules_go's repository name or `bazel_binary` changes, or when `.bazelbsp/`
+was deleted while the settings still point at the script. A sync never creates the script before you configured it.
+
+The driver passes rules_go's own variables through unchanged; set them next to `GOPACKAGESDRIVER` in
+`[languages.go.modules.env]` (or in the environment the IDE starts with): `GOPACKAGESDRIVER_BAZEL` (Bazel program of the
+driver's own query and build), `GOPACKAGESDRIVER_BAZEL_FLAGS` (startup flags), `GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS`,
+`GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` (limits the packages it considers; useful in big monorepos) and
+`GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS`. Every gopls request runs Bazel, so it waits while a sync or build holds Bazel's
+lock.
+
+*Add Generated Files to .gitignore* lists `/.bazelbsp/` and, once it holds this machine's driver path,
+`/.openidea/settings.toml`. If your team commits `.openidea/settings.toml`, remove that line again and keep
+`GOPACKAGESDRIVER` out of the shared file (the value must be an absolute path, so it differs per machine).
+
+**Manual setup** (without the plugin's action): create an executable script with the `exec bazel run …` line above
+(use `@io_bazel_rules_go//…` when that is rules_go's name in your workspace), then put its absolute path into
+`[languages.go.modules.env] GOPACKAGESDRIVER` of `.openidea/settings.toml` (or Settings › Language Servers › gopls ›
+Environment) and reopen the project. rules_go must be visible to the root module (a direct `bazel_dep`).
 
 ## Editing Bazel files
 
@@ -243,6 +308,10 @@ Most limitations need changes in OpenIDEA's plugin API. They are filed upstream;
   `process:bazelisk` is granted (*Bazel: Grant Permissions…*). *Bazel: Status…* shows the state.
 - **"bazel not found"**: the IDE's `PATH` may differ from your shell's (an IDE started from the Dock on macOS). Choose
   the program file for the permission in Settings › Plugins.
+- **Go: "Cannot find declaration to go to", Go files red**: run *Bazel: Configure Go Packages Driver (gopls)* and
+  reopen the project ([Go](#go-gopls-and-rules_go)). Still failing: run `.bazelbsp/gopackagesdriver.sh` in a terminal
+  with an empty JSON request (`echo '{}' | .bazelbsp/gopackagesdriver.sh file=main.go`) to see Bazel's error, e.g. an
+  unknown `@rules_go` repository.
 - **Bazel's output and the plugin's log**: *Bazel: Show Log*; the daemon's log: *Bazel: Show Daemon Log*.
 - **Daemon problems**: [`daemon-install.md` › Troubleshooting](daemon-install.md#troubleshooting).
 - Bugs and feature requests: [GitHub issues](https://github.com/siriusfreak/gleisdreieck/issues).

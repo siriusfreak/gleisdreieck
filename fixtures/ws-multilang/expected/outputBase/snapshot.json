@@ -43,6 +43,9 @@
             ]
           ]
         },
+        "go_driver": {
+          "rules_go": "rules_go"
+        },
         "java": {
           "java_level": "11",
           "jdk_home": "$OUTPUT_BASE/external/rules_java++toolchains+remotejdk21_macos_aarch64",

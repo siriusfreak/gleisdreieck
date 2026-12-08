@@ -1456,3 +1456,28 @@ No `iface-v3` signature changed; no Cargo file and no `Cargo.lock` touched; no o
   and writers stay at `USER_INITIATED`. Editor requests with a longer explicit deadline keep the pool path.
   Cancelling a fast-path request is moot (it runs before the reader reads the `cancel`).
 - **gd-daemon sys**: `send_nowait(stream, buf)` (`MSG_DONTWAIT`, `MSG_NOSIGNAL` on Linux), `set_editor_qos()`.
+
+## A22 Go packages driver (after 0.1.1): gd-sync, gd-model-writers, gd-engine, gd-proto, gd-daemon, plugin
+
+- **gd-sync (additive)**: `model::GoDriver { rules_go, bazel: Option<String> }` and `ProjectModel::go_driver:
+  Option<GoDriver>` (`serde(default)`, omitted when `None`: snapshots/`model.json` of 0.1.1 still load; snapshot version
+  unchanged). `rulesets::rules_go_repo(mapping, direct)`, `rulesets::go_driver(uses_go, rules_go, bazel_binary,
+  workspace)`, `rulesets::is_go_kind`.
+- **gd-model-writers**: `recommended_settings(m, workspace_name, package_prefix, project_root)` (new parameter: the
+  absolute driver path); gopls `directoryFilters` now also contain `-.bazelbsp` and are set when `go_driver` is set;
+  `RecommendedSettings::go_only()`; `settings_toml_patch` keeps a user's own `GOPACKAGESDRIVER`. New module `go`
+  (script text, `configured_driver`, `go_setup` state machine, `script_update`, constants).
+- **gd-engine (additive)**: `Engine::go_configure_plan(io, root) -> Result<GoPlan, GoPlanError>`; S10 runs the Go
+  step after the onboarding notifications (new notification, `meta.onboarding["go-driver-prompted"]`);
+  `gitignore-add` may add `/.openidea/settings.toml`. `fake::FakeIo::remove_project_file`.
+- **gd-proto (additive)**: method #47 `model.configure_go` (`Job`, `RootRef` → `WriteReport`, 16 KiB); `ALL` has 51
+  methods. A 0.1.1 daemon answers `UnknownMethod`; the plugin then asks to update the daemon. Goldens: only the two
+  new files `fixtures/proto/0.1/{requests,replies}/model.configure_go.json` (no existing golden changed).
+- **gd-daemon**: `Prepared::rules_go`; `finish_sync` sets `go_driver`, keeps the script current (mode 0755) and
+  notifies once (`onboarding["go-driver-prompted"]`, key `go-driver`); `model.apply_ide_settings` also writes the
+  script; `model::{write_go_driver, go_after_sync, configure_go}`.
+- **plugin**: command `go-configure` (Tools menu), optional capability `process:/bin/chmod`; `apply-ide-settings`
+  previews through `model.ide_settings_preview` in daemon mode (was the in-IDE engine's model, which a daemon-mode
+  root does not have).
+- **Goldens**: `fixtures/ws-multilang/expected/outputBase/{snapshot.json, meta.json, effects.jsonl}` gain the driver,
+  the flag and the notification.

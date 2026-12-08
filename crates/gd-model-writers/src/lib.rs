@@ -11,6 +11,7 @@ use gd_sync::model::{JvmModel, ProjectModel, PyModel, SourceRoot};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+pub mod go;
 mod json;
 mod settings;
 
