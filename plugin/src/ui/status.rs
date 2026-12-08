@@ -128,6 +128,9 @@ pub fn badge_for(text: &str) -> Option<Option<&'static str>> {
 /// `EditorFocused(path)`: update the `bazel-file` window status item from `TargetIndex::targets_for_file`.
 pub fn on_editor_focused(p: &mut Gleisdreieck, path: Option<&str>, ctx: &Invocation) {
     let _ = ctx;
+    if let Some(path) = path {
+        crate::jvm::on_editor_focused(p, path);
+    }
     let shown = path.and_then(|path| file_item(p, path));
     let _ = match shown {
         Some((item, menu)) => host::set_window_status_item_menu(FILE_ITEM, &item, &menu),

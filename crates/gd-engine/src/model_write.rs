@@ -2,12 +2,14 @@
 //! ([`sync_writer`]), `Request::WriteModel` (command `write-model`), `Request::ApplyIdeSettings` (after the plugin's
 //! `host::confirm` of [`crate::Engine::ide_settings_preview`]) and `Request::AddGitignore`.
 //!
-//! Ownership rule for every generated file (`.project`, `.classpath`, `pyrightconfig.json`): written when absent or
+//! Ownership rule for every generated file (`.project`, `.classpath`, `workspace.json`, `pyrightconfig.json`): written
+//! when absent or
 //! when `fnv1a64(current)` equals `meta.written[path]` (ours, `gd_model_writers::ownership`); otherwise it is the
 //! user's and an automatic write leaves it alone and offers, once per session, the explicit "Regenerate" action
 //! (command `write-model`). The explicit request then merges a user-owned `pyrightconfig.json`
 //! (`merge_pyright` keeps every user key) and replaces a `.project`/`.classpath` only when it still carries our
-//! [`gd_model_writers::GENERATED_MARK`] (a generated file the user edited); a hand-written Eclipse file is kept.
+//! [`gd_model_writers::GENERATED_MARK`] (a generated file the user edited), and a `workspace.json` only when it has
+//! the shape of ours (`kotlin_lsp::looks_generated`: JSON has no comments); a hand-written file is kept.
 //! Unchanged files are not rewritten (no needless file-watcher churn), but their hash is recorded.
 
 use crate::engine::job::{Job, JobCx, JobEnd, Step};
@@ -27,6 +29,8 @@ pub(crate) const DOT_CLASSPATH: &str = ".classpath";
 pub(crate) const JDT_PREFS: &str = gd_model_writers::JDT_CORE_PREFS;
 /// pyright / basedpyright configuration.
 pub(crate) const PYRIGHT: &str = "pyrightconfig.json";
+/// kotlin-lsp's project model (A23).
+pub(crate) const WORKSPACE_JSON: &str = gd_model_writers::kotlin_lsp::WORKSPACE_JSON;
 /// The project settings file patched by `apply-ide-settings`.
 pub(crate) const SETTINGS_TOML: &str = ".openidea/settings.toml";
 /// The project's `.gitignore`.
@@ -167,10 +171,14 @@ pub(crate) struct Want {
 /// The generated files (project-relative) a model needs.
 fn wanted(model: &ProjectModel, want: Want) -> Vec<&'static str> {
     let mut v = Vec::new();
-    if want.eclipse && model.java.is_some() {
+    if let Some(j) = model.java.as_ref().filter(|_| want.eclipse) {
         v.push(DOT_PROJECT);
         v.push(DOT_CLASSPATH);
         v.push(JDT_PREFS);
+        // kotlin-lsp reads only `.kt` files: the model is written when the project has Kotlin.
+        if j.kotlin_present && !j.modules.is_empty() {
+            v.push(WORKSPACE_JSON);
+        }
     }
     if want.pyright && model.python.is_some() {
         v.push(PYRIGHT);
@@ -269,6 +277,13 @@ fn generate(
                 EclipseOpts { jre_container: None, output_dir: gd_model_writers::DEFAULT_OUTPUT_DIR.to_string() };
             Ok(Some(gd_model_writers::eclipse_classpath(j, &opts)))
         }
+        WORKSPACE_JSON => {
+            let generated = current.is_some_and(gd_model_writers::kotlin_lsp::looks_generated);
+            if !(ours_or_absent || (explicit && generated)) {
+                return Ok(None);
+            }
+            Ok(m.java.as_ref().map(gd_model_writers::kotlin_lsp::workspace_json))
+        }
         _ => {
             let Some(py) = m.python.as_ref() else { return Ok(None) };
             match (own, current) {
@@ -303,21 +318,49 @@ fn notify_user_owned(cx: &mut JobCx<'_>, files: &[String]) {
 /// The S10 implementation handed to every sync job (`crate::sync::job_for`).
 pub(crate) const SYNC_WRITER: ModelWriter = sync_writer;
 
+/// What S10 did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SyncWrite {
+    /// Log lines.
+    pub log: Vec<String>,
+    /// Why the model is not (completely) on disk, for the status tooltip; `None` when it is.
+    pub problem: Option<String>,
+}
+
+/// The notification about files S10 could not write (also an unsaved `.classpath` open in an editor).
+pub(crate) const WRITE_ERROR_TITLE: &str = "Language-server files could not be written";
+
 /// S10 of a sync (`crate::sync::ModelWriter`): writes the files of the committed model when enabled (the sync checks
-/// `project.write` and the settings first); returns log lines.
-pub(crate) fn sync_writer(cx: &mut JobCx<'_>, model: &ProjectModel) -> Vec<String> {
+/// `project.write` and the settings first); logs the model's remarks and notifies about write errors.
+pub(crate) fn sync_writer(cx: &mut JobCx<'_>, model: &ProjectModel) -> SyncWrite {
     let prefix = crate::build::package_prefix(cx.state.workspace_root.as_deref(), cx.root);
     let want = Want { eclipse: cx.settings.write_eclipse, pyright: cx.settings.write_pyright, explicit: false };
     let before = cx.meta.written.clone();
     let rep = write_files(cx.io, cx.root, cx.meta, model, &prefix, want);
-    let mut log = rep.log_lines();
+    let mut log: Vec<String> = model.warnings.iter().map(|w| format!("model: {w}")).collect();
+    log.extend(rep.log_lines());
     if cx.meta.written != before
         && let Err(e) = cx.save_meta()
     {
         log.push(format!("cannot save the generated-file hashes: {e}"));
     }
     notify_user_owned(cx, &rep.user_owned);
-    log
+    let mut problem = None;
+    if !rep.errors.is_empty() {
+        cx.notify(
+            Level::Error,
+            WRITE_ERROR_TITLE,
+            &format!(
+                "{}\nSave or close the file if it is open with unsaved changes, then run Regenerate.",
+                rep.errors.join("\n")
+            ),
+            vec![UiAction::new("Regenerate", "write-model"), UiAction::new("Show log", "show-log")],
+        );
+        problem = Some(format!("language-server files not written ({})", rep.errors.join("; ")));
+    } else if !rep.user_owned.is_empty() {
+        problem = Some(format!("language-server files kept as edited: {}", rep.user_owned.join(", ")));
+    }
+    SyncWrite { log, problem }
 }
 
 // ---- the committed snapshot's header --------------------------------------------------------------------------

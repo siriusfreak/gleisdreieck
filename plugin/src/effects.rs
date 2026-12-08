@@ -236,6 +236,7 @@ pub fn apply(p: &mut Gleisdreieck, root: &str, effects: Vec<gd_engine::Effect>, 
                 refresh = true;
                 if ok && matches!(kind, JobKind::Sync | JobKind::PartialSync | JobKind::ModelWrite) {
                     nudge_jdtls(p, &r);
+                    crate::jvm::after_model_job(p, &r);
                 }
             }
         }

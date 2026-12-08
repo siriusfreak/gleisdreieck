@@ -79,15 +79,28 @@ fn model_of_recorded_ws_multilang() {
         assert_eq!(java, Some(&SourceRoot { path: "java".into(), test: false, excluding: Vec::new() }), "{ver}");
         assert!(j.source_roots.iter().any(|r| r.path == "kotlin" && !r.test), "{ver}: {:?}", j.source_roots);
         let guava = j.libraries.iter().find(|l| l.name.ends_with("//:com_google_guava_guava")).unwrap();
-        assert!(guava.class_jar.starts_with("/ob/execroot/_main/bazel-out/"), "{ver}: {guava:?}");
+        // the downloaded Maven jar (exists after the repository fetch), not the header jar of a build
+        assert!(guava.class_jar.starts_with("/ob/external/rules_jvm_external"), "{ver}: {guava:?}");
+        assert!(guava.class_jar.ends_with("/guava-32.0.1-jre.jar"), "{ver}: {guava:?}");
         assert!(guava.source_jar.as_deref().is_some_and(|s| s.ends_with("-sources.jar")), "{ver}: {guava:?}");
         assert!(j.libraries.iter().any(|l| l.name.ends_with("//:junit_junit")), "{ver}");
         // Kotlin classes reach jdtls as jars; the module's own jar and the stdlib are on the classpath.
         assert!(j.kotlin_present);
         assert!(j.libraries.iter().any(|l| l.name == "//kotlin:library"), "{ver}");
         assert!(j.libraries.iter().any(|l| l.name == model::KOTLIN_STDLIB_LIBRARY_NAME), "{ver}");
-        // no workspace module is a library
+        // no workspace module is a library; test targets' jars are not either
         assert!(!j.libraries.iter().any(|l| l.name == "//java:library"), "{ver}");
+        assert!(!j.libraries.iter().any(|l| l.name == "//kotlin:test"), "{ver}");
+        // kotlin-lsp modules: one per source directory (`java/`, `kotlin/`), with the Kotlin compiler settings
+        let names: Vec<&str> = j.modules.iter().map(|m| m.name.as_str()).collect();
+        assert!(names.contains(&"java") && names.contains(&"kotlin"), "{ver}: {names:?}");
+        let kt = j.modules.iter().find(|m| m.name == "kotlin").unwrap();
+        assert_eq!(kt.roots, vec!["kotlin".to_string()], "{ver}");
+        assert_eq!(kt.libraries.first().map(String::as_str), Some(model::KOTLIN_STDLIB_LIBRARY_NAME), "{ver}");
+        assert!(kt.libraries.iter().any(|l| l.ends_with("//:junit_junit")), "{ver}: {kt:?}");
+        let opts = kt.kotlin.as_ref().unwrap();
+        assert_eq!(opts.language_version.as_deref(), Some("2.1"), "{ver}");
+        assert!(opts.jvm_target.is_some(), "{ver}: {opts:?}");
         assert!(j.java_level.is_some(), "{ver}");
         assert!(j.jdk_home.as_deref().is_some_and(|h| h.starts_with("/ob/external/")), "{ver}: {:?}", j.jdk_home);
 

@@ -1,0 +1,179 @@
+{
+  "modules": [
+    {
+      "name": "plugins.server-base",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "bazel-jdk",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "library",
+          "name": "rules_kotlin_kotlin-stdlibs",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@maven//:guava",
+          "scope": "compile"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/plugins/server-base/src/main/kotlin",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/plugins/server-base/src/main/kotlin",
+              "type": "java-source"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "plugins.server-base.test",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "bazel-jdk",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "module",
+          "name": "plugins.server-base",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@maven//:junit_junit",
+          "scope": "compile"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/plugins/server-base/src/test/kotlin",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/plugins/server-base/src/test/kotlin",
+              "type": "java-test"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "libraries": [
+    {
+      "name": "@maven//:guava",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/m/guava-1.jar"
+        },
+        {
+          "path": "/ob/external/m/guava-1-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@maven//:junit_junit",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/m/junit.jar"
+        }
+      ]
+    },
+    {
+      "name": "rules_kotlin_kotlin-stdlibs",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/k/kotlin-stdlib.jar"
+        },
+        {
+          "path": "/ob/k/annotations-13.0.jar"
+        },
+        {
+          "path": "/ob/k/kotlin-stdlib-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    }
+  ],
+  "sdks": [
+    {
+      "name": "bazel-jdk",
+      "type": "JavaSDK",
+      "version": "21",
+      "homePath": "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "additionalData": ""
+    }
+  ],
+  "kotlinSettings": [
+    {
+      "name": "Kotlin",
+      "module": "plugins.server-base",
+      "isTestModule": false,
+      "additionalVisibleModuleNames": [],
+      "sourceRoots": [],
+      "configFileItems": [],
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "externalProjectId": "",
+      "isHmppEnabled": false,
+      "pureKotlinSourceFolders": [],
+      "kind": "default",
+      "compilerArguments": "J{\"optIn\":[\"kotlin.RequiresOptIn\"],\"pluginClasspaths\":[\"/ob/p/serialization.jar\"],\"pluginOptions\":[\"plugin:org.jetbrains.kotlinx.serialization:x=y\"]}",
+      "additionalArguments": "-Xcontext-receivers",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": null,
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "module": "plugins.server-base.test",
+      "isTestModule": true,
+      "additionalVisibleModuleNames": [
+        "plugins.server-base"
+      ],
+      "sourceRoots": [],
+      "configFileItems": [],
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "externalProjectId": "",
+      "isHmppEnabled": false,
+      "pureKotlinSourceFolders": [],
+      "kind": "default",
+      "compilerArguments": "J{\"apiVersion\":\"2.1\",\"jvmTarget\":\"21\",\"languageVersion\":\"2.1\"}",
+      "additionalArguments": null,
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": null,
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    }
+  ]
+}

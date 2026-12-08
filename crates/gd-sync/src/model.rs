@@ -56,6 +56,30 @@ pub struct SourceRoot {
     pub excluding: Vec<String>,
 }
 
+/// Where a library jar comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+pub enum LibOrigin {
+    /// A target of another repository (Maven artifacts, `java_import` of a fetched repository, …).
+    #[default]
+    External,
+    /// A main-repository target that is not a module: beyond `import_depth`, in a directory the project view
+    /// excludes, or outside the project root.
+    Workspace,
+    /// The output jar of a module whose classes jdtls cannot see from its sources (Kotlin, Scala, generated sources;
+    /// [`module_needs_output_jar`]). `.classpath` only: kotlin-lsp reads those modules' sources.
+    Module,
+    /// Annotation-processing output of a module (`<label>_generated`).
+    Generated,
+    /// rules_kotlin's standard library ([`KOTLIN_STDLIB_LIBRARY_NAME`]).
+    Stdlib,
+}
+
+impl LibOrigin {
+    fn is_external(&self) -> bool {
+        *self == LibOrigin::External
+    }
+}
+
 /// One jar on the classpath.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct JvmLibrary {
@@ -66,14 +90,73 @@ pub struct JvmLibrary {
     pub class_jar: String,
     /// Absolute source jar.
     pub source_jar: Option<String>,
+    /// Where the jar comes from (absent = [`LibOrigin::External`]).
+    #[serde(default, skip_serializing_if = "LibOrigin::is_external")]
+    pub origin: LibOrigin,
 }
 
-/// The JVM part of the model (one Eclipse project).
+/// Kotlin compiler settings of a module (kotlin-lsp `kotlinSettings.compilerArguments`), from `kotlinc_opts`,
+/// the language/API version and the compiler plugins of its first Kotlin target.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct KotlinOpts {
+    /// `-jvm-target` (`"1.8"`, `"21"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jvm_target: Option<String>,
+    /// `-language-version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_version: Option<String>,
+    /// `-api-version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
+    /// `-opt-in` markers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opt_in: Vec<String>,
+    /// Absolute compiler plugin jars.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_classpaths: Vec<String>,
+    /// `plugin:<id>:<key>=<value>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_options: Vec<String>,
+    /// `-X` flags that change what the compiler accepts ([`ANALYSIS_X_FLAGS`]); code-generation flags are dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional: Vec<String>,
+}
+
+/// One kotlin-lsp module (`workspace.json`, docs/research/jvm-spike.md §4): the imported JVM targets that share source
+/// roots (IntelliJ keeps one owner per content root, so targets of one directory are merged).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct JvmModule {
+    /// Unique module name (package path with `.`, plus the target name when a package holds several modules).
+    pub name: String,
+    /// Workspace-relative source roots (paths of [`JvmModel::source_roots`]), sorted.
+    pub roots: Vec<String>,
+    /// Every target of the module is a test target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test: bool,
+    /// Every module reachable over compile edges (kotlin-lsp does not follow module dependencies transitively, so
+    /// the closure is listed), nearest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_deps: Vec<String>,
+    /// Names of [`JvmModel::libraries`] reachable over compile edges, in classpath order: the Kotlin standard library
+    /// first (Kotlin modules), then nearest first, so the module's own versions win. Module output jars are not
+    /// listed (their sources are modules).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<String>,
+    /// Modules of `associates` (their `internal` declarations are visible).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub friends: Vec<String>,
+    /// Compiler settings when the module has Kotlin targets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kotlin: Option<KotlinOpts>,
+}
+
+/// The JVM part of the model (one Eclipse project; per-target modules for kotlin-lsp).
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct JvmModel {
     /// Sorted by path.
     pub source_roots: Vec<SourceRoot>,
-    /// Sorted by name, then class jar; one entry per class jar.
+    /// One entry per class jar, in classpath order: sorted by name, except that the versions of one artifact
+    /// ([`artifact_key`]) are adjacent with the one most modules depend on first ([`order_libraries`]).
     pub libraries: Vec<JvmLibrary>,
     /// Highest Java language level of the modules, normalised (`"8"`, `"11"`, `"21"`).
     pub java_level: Option<String>,
@@ -81,6 +164,9 @@ pub struct JvmModel {
     pub jdk_home: Option<String>,
     /// Some module is a Kotlin target or has Kotlin sources.
     pub kotlin_present: bool,
+    /// kotlin-lsp modules (only when [`JvmModel::kotlin_present`]; sorted by name). Absent in snapshots of 0.1.1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<JvmModule>,
 }
 
 /// The Python part of the model (`pyrightconfig.json`).
@@ -659,16 +745,49 @@ struct Libraries {
 }
 
 impl Libraries {
-    fn add_jars(&mut self, name: &str, jars: &[JarSummary], built: bool) {
+    fn add_jars(&mut self, name: &str, jars: &[JarSummary], built: bool, origin: LibOrigin, r: &paths::PathResolver) {
         for j in jars {
-            let Some(class) = pick_jar(j, built) else { continue };
+            let Some(picked) = pick_jar(j, built) else { continue };
+            // rules_jvm_external's `header_`/`processed_` jars exist only after a build; the downloaded jar they are
+            // made from exists once the repository is fetched (docs/research/jvm-spike.md §2).
+            let raw = if origin == LibOrigin::External { raw_repository_jar(picked, r) } else { None };
+            let class = raw.unwrap_or_else(|| picked.clone());
             if !self.seen.insert(class.clone()) {
                 continue;
             }
-            let source_jar = j.source_jar.clone().filter(|s| s != class);
-            self.out.push(JvmLibrary { name: name.to_string(), class_jar: class.clone(), source_jar });
+            let source_jar = j.source_jar.clone().filter(|s| *s != class);
+            self.out.push(JvmLibrary { name: name.to_string(), class_jar: class, source_jar, origin });
         }
     }
+}
+
+/// The library name and origin of a non-module JVM target: rules_kotlin's standard library targets (also reached as
+/// ordinary dependencies) are [`KOTLIN_STDLIB_LIBRARY_NAME`], so every module finds them under one name.
+fn library_of(t: &InfoSummary) -> (String, LibOrigin) {
+    if is_kotlin_stdlib(t) {
+        (KOTLIN_STDLIB_LIBRARY_NAME.to_string(), LibOrigin::Stdlib)
+    } else if t.external {
+        (t.label.clone(), LibOrigin::External)
+    } else {
+        (t.label.clone(), LibOrigin::Workspace)
+    }
+}
+
+/// The jar of an external repository that a `bazel-out/<cfg>/bin/external/<repo>/<dir>/header_<file>` (or
+/// `processed_<file>`) jar was made from: `<output_base>/external/<repo>/<dir>/<file>` (rules_jvm_external's
+/// `jvm_import`). `None` for any other jar.
+fn raw_repository_jar(jar: &str, r: &paths::PathResolver) -> Option<String> {
+    const MARK: &str = "/bin/external/";
+    if r.output_base.is_empty() || !jar.contains("/bazel-out/") {
+        return None;
+    }
+    let rest = jar.get(jar.find(MARK)? + MARK.len()..)?;
+    let (dir, file) = rest.rsplit_once('/')?;
+    let name = file.strip_prefix("header_").or_else(|| file.strip_prefix("processed_"))?;
+    if name.is_empty() || dir.is_empty() {
+        return None;
+    }
+    Some(format!("{}/external/{dir}/{name}", r.output_base.trim_end_matches('/')))
 }
 
 /// HG `shouldCreateOutputJarsLibrary`, extended for jdtls: a module whose own output jar must be on the classpath
@@ -737,6 +856,149 @@ fn normalize_level(level: &str) -> Option<(u32, String)> {
     Some((n, n.to_string()))
 }
 
+/// `-X` flags of `kotlinc_opts` that change what the compiler accepts (kept for kotlin-lsp); every other `-X` flag
+/// is about code generation and dropped.
+pub const ANALYSIS_X_FLAGS: [&str; 14] = [
+    "-Xcontext-receivers",
+    "-Xcontext-parameters",
+    "-Xjsr305",
+    "-Xexplicit-api",
+    "-Xexpect-actual-classes",
+    "-Xinline-classes",
+    "-Xjvm-default",
+    "-Xskip-prerelease-check",
+    "-Xallow-unstable-dependencies",
+    "-Xconsistent-data-class-copy-visibility",
+    "-Xnested-type-aliases",
+    "-Xmulti-dollar-interpolation",
+    "-Xwhen-guards",
+    "-Xnon-local-break-continue",
+];
+
+/// Upper bound of the dependency entries of all kotlin-lsp modules (each module lists its transitive closure); above
+/// it the modules collapse into one (docs/research/jvm-spike.md §4 "Flat variant").
+pub const MAX_MODULE_DEP_ENTRIES: usize = 1_000_000;
+
+/// Name of the single module of the flat fallback.
+pub const FLAT_MODULE_NAME: &str = "bazel-workspace";
+
+/// The compiler settings of a Kotlin target.
+fn kotlin_opts(k: &crate::reduce::KotlinSummary) -> KotlinOpts {
+    let mut o = KotlinOpts {
+        language_version: k.language_version.clone(),
+        api_version: k.api_version.clone(),
+        plugin_classpaths: k.plugin_jars.clone(),
+        plugin_options: k.plugin_options.clone(),
+        ..KotlinOpts::default()
+    };
+    let mut it = k.opts.iter().map(|s| s.trim());
+    while let Some(opt) = it.next() {
+        let (flag, inline) = match opt.split_once('=') {
+            Some((f, v)) => (f, Some(v.to_string())),
+            None => (opt, None),
+        };
+        let mut value = |inline: Option<String>| inline.or_else(|| it.next().map(str::to_string));
+        match flag {
+            "-jvm-target" | "-jvm_target" => o.jvm_target = value(inline),
+            "-opt-in" | "-Xopt-in" => {
+                if let Some(v) = value(inline) {
+                    o.opt_in.extend(v.split(',').map(str::trim).filter(|v| !v.is_empty()).map(str::to_string));
+                }
+            }
+            "-language-version" => o.language_version = value(inline).or(o.language_version.take()),
+            "-api-version" => o.api_version = value(inline).or(o.api_version.take()),
+            f if ANALYSIS_X_FLAGS.contains(&f) => o.additional.push(opt.to_string()),
+            _ => {}
+        }
+    }
+    o
+}
+
+/// The conflict key of a library: the target name of a label in the root package of another repository (two Maven
+/// repositories name an artifact alike, `@maven//:com_google_guava_guava` and `@maven_teamcity//:…`), the Maven name
+/// of the Kotlin standard library for [`KOTLIN_STDLIB_LIBRARY_NAME`], else the name itself.
+pub fn artifact_key(name: &str) -> &str {
+    if name == KOTLIN_STDLIB_LIBRARY_NAME {
+        return "org_jetbrains_kotlin_kotlin_stdlib";
+    }
+    match name.strip_prefix('@').and_then(|r| r.split_once("//:")) {
+        Some((_, target)) if !target.is_empty() => target,
+        _ => name,
+    }
+}
+
+/// Orders `.classpath` libraries (jdtls resolves a type from the first entry that has it): by name, except that the
+/// versions of one artifact ([`artifact_key`]) are adjacent, at the position of the one that the most modules reach
+/// over compile edges (`uses`), which comes first; ties by name; the Kotlin standard library of rules_kotlin first.
+/// Returns the warning naming the conflicts, if any.
+fn order_libraries(libs: &mut [JvmLibrary], uses: &HashMap<String, usize>) -> Option<String> {
+    let mut groups: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for l in libs.iter().filter(|l| matches!(l.origin, LibOrigin::External | LibOrigin::Stdlib)) {
+        groups.entry(artifact_key(&l.name)).or_default().insert(l.name.as_str());
+    }
+    // name → (primary name of its group, rank in the group)
+    let mut place: HashMap<String, (String, usize)> = HashMap::new();
+    let mut conflicts: Vec<String> = Vec::new();
+    for (key, names) in groups.iter().filter(|(_, n)| n.len() > 1) {
+        let count =
+            |n: &str| if n == KOTLIN_STDLIB_LIBRARY_NAME { usize::MAX } else { uses.get(n).copied().unwrap_or(0) };
+        let mut ranked: Vec<&str> = names.iter().copied().collect();
+        ranked.sort_by(|a, b| count(b).cmp(&count(a)).then(a.cmp(b)));
+        let primary = ranked.first().copied().unwrap_or_default().to_string();
+        let shown: Vec<String> = ranked
+            .iter()
+            .map(|n| match count(n) {
+                usize::MAX => format!("{n} (Kotlin toolchain)"),
+                c => format!("{n} ({c})"),
+            })
+            .collect();
+        conflicts.push(format!("{key}: {}", shown.join(" before ")));
+        for (i, n) in ranked.iter().enumerate() {
+            place.insert((*n).to_string(), (primary.clone(), i));
+        }
+    }
+    libs.sort_by(|a, b| {
+        let ka = place.get(&a.name).map_or((a.name.as_str(), 0), |(p, i)| (p.as_str(), *i));
+        let kb = place.get(&b.name).map_or((b.name.as_str(), 0), |(p, i)| (p.as_str(), *i));
+        ka.cmp(&kb).then_with(|| (&a.name, &a.class_jar).cmp(&(&b.name, &b.class_jar)))
+    });
+    (!conflicts.is_empty()).then(|| {
+        format!(
+            "{} libraries are on the classpath in more than one version ({}); .classpath lists the version that most \
+             modules depend on first (in parentheses: modules using it), so Java files of the other targets may \
+             resolve the other version; workspace.json gives each module its own",
+            conflicts.len(),
+            examples(&conflicts)
+        )
+    })
+}
+
+/// For each of `labels`: how many of `modules` reach it over compile edges (reverse breadth-first search).
+fn reach_counts(g: &graph::TargetGraph, modules: &HashSet<&str>, labels: &[&str]) -> HashMap<String, usize> {
+    let mut rev: HashMap<&str, Vec<&str>> = HashMap::new();
+    for t in g.iter() {
+        for d in t.deps.iter().filter(|d| d.kind.is_compile()) {
+            rev.entry(d.label.as_str()).or_default().push(t.label.as_str());
+        }
+    }
+    let mut out = HashMap::new();
+    for &l in labels {
+        let mut seen: HashSet<&str> = HashSet::from([l]);
+        let mut queue: VecDeque<&str> = VecDeque::from([l]);
+        let mut n = 0usize;
+        while let Some(x) = queue.pop_front() {
+            for &up in rev.get(x).into_iter().flatten() {
+                if seen.insert(up) {
+                    n += usize::from(modules.contains(up));
+                    queue.push_back(up);
+                }
+            }
+        }
+        out.insert(l.to_string(), n);
+    }
+    out
+}
+
 fn build_jvm(
     inputs: &ModelInputs,
     packages: &BTreeMap<String, String>,
@@ -749,7 +1011,21 @@ fn build_jvm(
         return None;
     }
     let g = inputs.graph;
-    let modules: Vec<&InfoSummary> = g.iter().filter(|t| is_jvm_module(t, inputs.imported)).collect();
+    let r = inputs.resolver;
+    let prefix = opts.package_prefix.trim_matches('/');
+    // A module whose sources all lie in excluded directories or outside the project root has no source root: it is
+    // a library (its jar) like a target beyond `import_depth`, so its classes stay visible (targets without
+    // workspace sources, such as a checked-in `java_import`, stay modules).
+    let visible_file =
+        |f: &str| (prefix.is_empty() || p::is_within(prefix, f)) && !excluded_dirs.iter().any(|e| p::is_within(e, f));
+    let modules: Vec<&InfoSummary> = g
+        .iter()
+        .filter(|t| is_jvm_module(t, inputs.imported))
+        .filter(|t| {
+            let mut files = t.srcs.iter().filter_map(Place::workspace_rel).filter(|f| is_jvm_source(f)).peekable();
+            files.peek().is_none() || files.any(&visible_file)
+        })
+        .collect();
     let module_labels: HashSet<&str> = modules.iter().map(|t| t.label.as_str()).collect();
     let mut libs = Libraries::default();
     let mut kotlin_present = false;
@@ -758,11 +1034,12 @@ fn build_jvm(
         let Some(jvm) = &m.jvm else { continue };
         let kotlin = jvm.kotlin || m.srcs.iter().filter_map(Place::workspace_rel).any(|f| extension(f) == "kt");
         kotlin_present |= kotlin;
-        if module_needs_output_jar(m) {
-            libs.add_jars(&m.label, &jvm.jars, opts.built);
+        // Test rules are nobody's dependency: their jars would only duplicate classes.
+        if module_needs_output_jar(m) && !m.is_test() {
+            libs.add_jars(&m.label, &jvm.jars, opts.built, LibOrigin::Module, r);
         }
         if !jvm.generated_jars.is_empty() {
-            libs.add_jars(&format!("{}_generated", m.label), &jvm.generated_jars, opts.built);
+            libs.add_jars(&format!("{}_generated", m.label), &jvm.generated_jars, opts.built, LibOrigin::Generated, r);
         }
         if let Some(l) = java_level_of(&jvm.javac_opts).as_deref().and_then(normalize_level)
             && level.as_ref().is_none_or(|(n, _)| l.0 > *n)
@@ -781,20 +1058,293 @@ fn build_jvm(
             }
             let Some(dep) = g.get(&d.label) else { continue };
             let Some(jvm) = &dep.jvm else { continue };
-            libs.add_jars(&dep.label, &jvm.jars, opts.built);
+            let (name, origin) = library_of(dep);
+            libs.add_jars(&name, &jvm.jars, opts.built, origin, r);
             queue.push_back(dep);
         }
     }
     if kotlin_present {
         for t in g.iter().filter(|t| is_kotlin_stdlib(t)) {
             if let Some(jvm) = &t.jvm {
-                libs.add_jars(KOTLIN_STDLIB_LIBRARY_NAME, &jvm.jars, opts.built);
+                libs.add_jars(KOTLIN_STDLIB_LIBRARY_NAME, &jvm.jars, opts.built, LibOrigin::Stdlib, r);
             }
         }
     }
     let mut libraries = libs.out;
-    libraries.sort_by(|a, b| (&a.name, &a.class_jar).cmp(&(&b.name, &b.class_jar)));
-    Some(JvmModel { source_roots, libraries, java_level: level.map(|(_, s)| s), jdk_home: jdk_home(g), kotlin_present })
+    // Version conflicts: count the modules that reach each version of a conflicting artifact.
+    let mut by_key: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for l in libraries.iter().filter(|l| l.origin == LibOrigin::External) {
+        by_key.entry(artifact_key(&l.name)).or_default().insert(l.name.as_str());
+    }
+    let conflicting: Vec<String> =
+        by_key.values().filter(|n| n.len() > 1).flatten().map(|n| (*n).to_string()).collect();
+    let uses = if conflicting.is_empty() {
+        HashMap::new()
+    } else {
+        let labels: Vec<&str> = conflicting.iter().map(String::as_str).collect();
+        reach_counts(g, &module_labels, &labels)
+    };
+    if let Some(w) = order_libraries(&mut libraries, &uses) {
+        warnings.push(w);
+    }
+    let modules_out = if kotlin_present {
+        lsp_modules(g, &modules, &module_labels, &source_roots, &libraries, prefix, warnings)
+    } else {
+        Vec::new()
+    };
+    Some(JvmModel {
+        source_roots,
+        libraries,
+        java_level: level.map(|(_, s)| s),
+        jdk_home: jdk_home(g),
+        kotlin_present,
+        modules: modules_out,
+    })
+}
+
+/// The source root of a workspace-relative file: its nearest ancestor directory among `roots`.
+fn root_of<'a>(roots: &HashSet<&'a str>, file: &str) -> Option<&'a str> {
+    let mut dir = p::parent(file).unwrap_or_default();
+    loop {
+        if let Some(r) = roots.get(dir) {
+            return Some(r);
+        }
+        if dir.is_empty() {
+            return None;
+        }
+        dir = p::parent(dir).unwrap_or_default();
+    }
+}
+
+fn find(parent: &mut [usize], mut i: usize) -> usize {
+    while let Some(&up) = parent.get(i) {
+        if up == i {
+            break;
+        }
+        let grand = parent.get(up).copied().unwrap_or(up);
+        if let Some(slot) = parent.get_mut(i) {
+            *slot = grand;
+        }
+        i = up;
+    }
+    i
+}
+
+/// The module name of a group of targets (sorted by label): the package path with `.` (`root` for the root
+/// package), plus `.<target>` when the group is one target whose name differs from its package's last segment, or
+/// when the targets span several packages (then the first one's).
+fn module_name(members: &[&InfoSummary]) -> String {
+    let dotted = |pkg: &str| if pkg.is_empty() { "root".to_string() } else { pkg.replace('/', ".") };
+    let Some(first) = members.first() else { return "module".to_string() };
+    let pkg = first.package_path();
+    let one_package = members.iter().all(|t| t.package_path() == pkg);
+    if one_package && (members.len() > 1 || p::file_name(pkg) == first.name()) {
+        dotted(pkg)
+    } else if pkg.is_empty() {
+        first.name().to_string()
+    } else {
+        format!("{}.{}", dotted(pkg), first.name())
+    }
+}
+
+/// kotlin-lsp modules (docs/research/jvm-spike.md §4, §8): the visible modules grouped by shared source roots, each
+/// with its transitive module and library dependencies.
+fn lsp_modules(
+    g: &graph::TargetGraph,
+    modules: &[&InfoSummary],
+    module_labels: &HashSet<&str>,
+    source_roots: &[SourceRoot],
+    libraries: &[JvmLibrary],
+    prefix: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<JvmModule> {
+    let roots: HashSet<&str> =
+        source_roots.iter().map(|r| r.path.as_str()).filter(|r| prefix.is_empty() || p::is_within(prefix, r)).collect();
+    // Group targets that share a source root (union-find over target indices).
+    let mut parent: Vec<usize> = (0..modules.len()).collect();
+    let mut owner: HashMap<&str, usize> = HashMap::new();
+    let mut target_roots: Vec<BTreeSet<&str>> = vec![BTreeSet::new(); modules.len()];
+    for (i, t) in modules.iter().enumerate() {
+        for f in t.srcs.iter().filter_map(Place::workspace_rel).filter(|f| is_jvm_source(f)) {
+            let Some(root) = root_of(&roots, f) else { continue };
+            if let Some(set) = target_roots.get_mut(i) {
+                set.insert(root);
+            }
+            match owner.get(root) {
+                Some(&j) => {
+                    let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+                    if a != b
+                        && let Some(slot) = parent.get_mut(a.max(b))
+                    {
+                        *slot = a.min(b);
+                    }
+                }
+                None => {
+                    owner.insert(root, i);
+                }
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..modules.len() {
+        if target_roots.get(i).is_some_and(|r| !r.is_empty()) {
+            let r = find(&mut parent, i);
+            groups.entry(r).or_default().push(i);
+        }
+    }
+    // Groups sorted by their first label; unique names.
+    let mut ordered: Vec<Vec<&InfoSummary>> = groups
+        .into_values()
+        .map(|ix| {
+            let mut v: Vec<&InfoSummary> = ix.iter().filter_map(|&i| modules.get(i).copied()).collect();
+            v.sort_by(|a, b| a.label.cmp(&b.label));
+            v
+        })
+        .collect();
+    ordered.sort_by(|a, b| a.first().map(|t| &t.label).cmp(&b.first().map(|t| &t.label)));
+    let mut names: Vec<String> = Vec::with_capacity(ordered.len());
+    let mut taken: HashSet<String> = HashSet::new();
+    for members in &ordered {
+        let base = module_name(members);
+        let mut name = base.clone();
+        let mut n = 2;
+        while !taken.insert(name.clone()) {
+            name = format!("{base}-{n}");
+            n += 1;
+        }
+        names.push(name);
+    }
+    let mut group_of: HashMap<&str, usize> = HashMap::new();
+    for (gi, members) in ordered.iter().enumerate() {
+        for t in members {
+            group_of.insert(t.label.as_str(), gi);
+        }
+    }
+    let defined: HashSet<&str> =
+        libraries.iter().filter(|l| l.origin != LibOrigin::Module).map(|l| l.name.as_str()).collect();
+    let stdlib_defined = defined.contains(KOTLIN_STDLIB_LIBRARY_NAME);
+    let has_generated = |t: &InfoSummary| t.jvm.as_ref().is_some_and(|j| !j.generated_jars.is_empty());
+    let mut out: Vec<JvmModule> = Vec::with_capacity(ordered.len());
+    let mut entries = 0usize;
+    for (gi, members) in ordered.iter().enumerate() {
+        let mut module_deps: Vec<String> = Vec::new();
+        let mut libs: Vec<String> = Vec::new();
+        let mut seen_mod: HashSet<usize> = HashSet::from([gi]);
+        let mut seen_lib: HashSet<String> = HashSet::new();
+        let kotlin_member = members.iter().find(|t| t.jvm.as_ref().is_some_and(|j| j.kotlin));
+        let mut push_lib = |name: String, libs: &mut Vec<String>| {
+            if defined.contains(name.as_str()) && seen_lib.insert(name.clone()) {
+                libs.push(name);
+            }
+        };
+        if kotlin_member.is_some() && stdlib_defined {
+            push_lib(KOTLIN_STDLIB_LIBRARY_NAME.to_string(), &mut libs);
+        }
+        for t in members.iter().filter(|t| has_generated(t)) {
+            push_lib(format!("{}_generated", t.label), &mut libs);
+        }
+        let mut visited: HashSet<&str> = members.iter().map(|t| t.label.as_str()).collect();
+        let mut queue: VecDeque<&InfoSummary> = members.iter().copied().collect();
+        while let Some(t) = queue.pop_front() {
+            for d in t.deps.iter().filter(|d| d.kind.is_compile()) {
+                if !visited.insert(d.label.as_str()) {
+                    continue;
+                }
+                let Some(dep) = g.get(&d.label) else { continue };
+                if dep.jvm.is_none() {
+                    continue;
+                }
+                if module_labels.contains(dep.label.as_str()) {
+                    if let Some(&dg) = group_of.get(dep.label.as_str())
+                        && seen_mod.insert(dg)
+                        && let Some(n) = names.get(dg)
+                    {
+                        module_deps.push(n.clone());
+                    }
+                    if has_generated(dep) {
+                        push_lib(format!("{}_generated", dep.label), &mut libs);
+                    }
+                } else {
+                    push_lib(library_of(dep).0, &mut libs);
+                }
+                queue.push_back(dep);
+            }
+        }
+        entries += module_deps.len() + libs.len();
+        if entries > MAX_MODULE_DEP_ENTRIES {
+            warnings.push(format!(
+                "the kotlin-lsp model would list more than {MAX_MODULE_DEP_ENTRIES} module dependencies; \
+                 workspace.json has one module for all source roots instead (the first version of a library wins)"
+            ));
+            return vec![flat_module(&roots, modules, libraries)];
+        }
+        let mut friends: Vec<String> = Vec::new();
+        for t in members {
+            let Some(k) = t.jvm.as_ref().and_then(|j| j.kt.as_ref()) else { continue };
+            for a in &k.associates {
+                if let Some(&ag) = group_of.get(a.as_str())
+                    && ag != gi
+                    && let Some(n) = names.get(ag)
+                    && !friends.contains(n)
+                {
+                    friends.push(n.clone());
+                }
+            }
+        }
+        let mut module_roots: Vec<String> = members
+            .iter()
+            .flat_map(|t| {
+                t.srcs
+                    .iter()
+                    .filter_map(Place::workspace_rel)
+                    .filter(|f| is_jvm_source(f))
+                    .filter_map(|f| root_of(&roots, f))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        module_roots.sort();
+        module_roots.dedup();
+        out.push(JvmModule {
+            name: names.get(gi).cloned().unwrap_or_default(),
+            roots: module_roots,
+            test: members.iter().all(|t| is_test_target(t)),
+            module_deps,
+            libraries: libs,
+            friends,
+            kotlin: kotlin_member
+                .map(|t| t.jvm.as_ref().and_then(|j| j.kt.as_ref()).map(kotlin_opts).unwrap_or_default()),
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// The flat fallback: one module with every visible source root and every library except module output jars.
+fn flat_module(roots: &HashSet<&str>, modules: &[&InfoSummary], libraries: &[JvmLibrary]) -> JvmModule {
+    let mut all: Vec<String> = roots.iter().map(|r| (*r).to_string()).collect();
+    all.sort();
+    let mut libs: Vec<String> = Vec::new();
+    let stdlib = libraries.iter().any(|l| l.origin == LibOrigin::Stdlib);
+    if stdlib {
+        libs.push(KOTLIN_STDLIB_LIBRARY_NAME.to_string());
+    }
+    for l in libraries.iter().filter(|l| l.origin != LibOrigin::Module) {
+        if !libs.contains(&l.name) {
+            libs.push(l.name.clone());
+        }
+    }
+    let kotlin = modules.iter().find_map(|t| t.jvm.as_ref()?.kt.as_ref()).map(kotlin_opts);
+    JvmModule {
+        name: FLAT_MODULE_NAME.to_string(),
+        roots: all,
+        test: false,
+        module_deps: Vec::new(),
+        libraries: libs,
+        friends: Vec::new(),
+        kotlin: kotlin
+            .or_else(|| modules.iter().any(|t| t.jvm.as_ref().is_some_and(|j| j.kotlin)).then(KotlinOpts::default)),
+    }
 }
 
 /// HG `JdkResolver`: the most frequent toolchain `java_home` (ties: first in label order).

@@ -24,6 +24,8 @@ pub const DOT_CLASSPATH: &str = ".classpath";
 pub const JDT_PREFS: &str = gd_model_writers::JDT_CORE_PREFS;
 /// pyright / basedpyright configuration.
 pub const PYRIGHT: &str = "pyrightconfig.json";
+/// kotlin-lsp's project model (A23).
+pub const WORKSPACE_JSON: &str = gd_model_writers::kotlin_lsp::WORKSPACE_JSON;
 /// The project settings file patched by `model.apply_ide_settings`.
 pub const SETTINGS_TOML: &str = ".openidea/settings.toml";
 /// The project's `.gitignore`.
@@ -253,10 +255,13 @@ pub fn project_name(root: &str) -> String {
 /// The generated files (root-relative) a model needs.
 pub fn wanted(model: &ProjectModel, want: Want) -> Vec<&'static str> {
     let mut v = Vec::new();
-    if want.eclipse && model.java.is_some() {
+    if let Some(j) = model.java.as_ref().filter(|_| want.eclipse) {
         v.push(DOT_PROJECT);
         v.push(DOT_CLASSPATH);
         v.push(JDT_PREFS);
+        if j.kotlin_present && !j.modules.is_empty() {
+            v.push(WORKSPACE_JSON);
+        }
     }
     if want.pyright && model.python.is_some() {
         v.push(PYRIGHT);
@@ -289,6 +294,13 @@ fn generate(
             let opts =
                 EclipseOpts { jre_container: None, output_dir: gd_model_writers::DEFAULT_OUTPUT_DIR.to_string() };
             Ok(Some(gd_model_writers::eclipse_classpath(j, &opts)))
+        }
+        WORKSPACE_JSON => {
+            let generated = current.is_some_and(gd_model_writers::kotlin_lsp::looks_generated);
+            if !(ours_or_absent || (explicit && generated)) {
+                return Ok(None);
+            }
+            Ok(m.java.as_ref().map(gd_model_writers::kotlin_lsp::workspace_json))
         }
         _ => {
             let Some(py) = m.python.as_ref() else { return Ok(None) };
@@ -594,6 +606,10 @@ pub fn gitignore_entries(root: &str, ledger: &BTreeMap<String, u64>) -> Vec<&'st
     }
     if ledger.contains_key(DOT_CLASSPATH) {
         entries.push("/bazel-ide-out/");
+    }
+    // kotlin-lsp watches workspace.json itself; it holds per-machine paths.
+    if ledger.contains_key(WORKSPACE_JSON) {
+        entries.push(gd_model_writers::kotlin_lsp::GITIGNORE_ENTRY);
     }
     // A22: settings that carry this machine's absolute packages-driver path.
     let settings = read_rel(Path::new(root), SETTINGS_TOML).ok().flatten();

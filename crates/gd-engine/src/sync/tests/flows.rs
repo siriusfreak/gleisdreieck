@@ -295,7 +295,7 @@ fn auto_info_source_without_fs_read_is_query_only_once() {
     e.submit(&mut io, ROOT, &s, Request::Sync { build: false }).unwrap();
     let effects = run(&mut io, &mut e, ROOT);
     gd_core::golden::assert_golden("tests/golden/sync_query_only_no_read.jsonl", &jsonl(&effects));
-    assert_eq!(notifications(&effects), vec!["Bazel sync needs read access to the output base"]);
+    assert_eq!(notifications(&effects), vec!["Bazel sync cannot read the output base"]);
     let (text, tip) = last_status(&effects);
     assert_eq!(text, "Bazel: synced (query only)");
     assert!(tip.contains("fs.read") && tip.contains(FAKE_OUTPUT_BASE), "{tip}");

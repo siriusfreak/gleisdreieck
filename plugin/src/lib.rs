@@ -15,6 +15,7 @@ pub mod events;
 mod exports;
 pub mod go;
 pub mod hostio;
+pub mod jvm;
 #[cfg(test)]
 mod manifest_lint;
 pub mod prof;

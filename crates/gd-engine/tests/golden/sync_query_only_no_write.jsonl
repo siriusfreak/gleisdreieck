@@ -17,7 +17,7 @@
 {"JobFinished":{"root":"$WORKSPACE","job":1,"kind":"QuickSync","ok":true}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: running","tooltip":"Sync"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] no project view; using the default (.bazelbsp/.bazelproject is not written without project.write)\n"}}
-{"Notify":{"root":"$WORKSPACE","level":"Info","title":"Full Bazel sync needs write access","body":"Full sync writes the IntelliJ aspect into .bazelbsp/ — grant 'project.write' for libraries, Python paths and test data.","actions":[{"label":"Grant access","command":"open-permissions","arg":null}]}}
+{"Notify":{"root":"$WORKSPACE","level":"Warning","title":"Full Bazel sync needs write access","body":"Full sync writes the IntelliJ aspect into .bazelbsp/ and the language-server files (.classpath, workspace.json, pyrightconfig.json) — grant 'project.write'. Until then the sync is query-only and Java, Kotlin and Python navigation work only within open files.","actions":[{"label":"Grant access","command":"open-permissions","arg":null}]}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] Info source: query (grant 'project.write' for the aspect sync)\n"}}
 {"Output":{"channel":"Bazel","text":"[gleisdreieck] quick sync ran 1 s ago: S4 skipped\n"}}
 {"Status":{"root":"$WORKSPACE","text":"Bazel: saving sync result (1)","tooltip":"Writing the snapshot (one file per tick)"}}

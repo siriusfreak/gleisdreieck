@@ -241,10 +241,13 @@ fn sync_writes_language_server_files_recorded() {
     assert!(io.project_file(ROOT, DOT_PROJECT).is_some());
     assert!(io.project_file(ROOT, PYRIGHT).is_some());
     assert!(outputs(&effects).contains(
-        "language-server files written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, pyrightconfig.json"
+        "language-server files written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, workspace.json, \
+         pyrightconfig.json"
     ));
+    let ws = io.project_file(ROOT, WORKSPACE_JSON).unwrap();
+    assert!(ws.contains("\"name\": \"kotlin\"") && ws.contains("\"<WORKSPACE>/kotlin\""), "{ws}");
     let meta = stored_meta(&io);
-    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT] {
+    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, WORKSPACE_JSON, PYRIGHT] {
         assert_eq!(meta.written.get(f), Some(&content_hash(io.project_file(ROOT, f).unwrap())), "{f}");
     }
 
@@ -483,4 +486,85 @@ fn project_names() {
     assert_eq!(project_name("/a/b/ws"), "ws");
     assert_eq!(project_name("/a/b/ws/"), "ws");
     assert_eq!(project_name("/"), "bazel-project");
+}
+
+// ---- 0.1.2: workspace.json, S10 diagnostics ---------------------------------------------------------------------
+
+#[test]
+fn workspace_json_is_written_with_kotlin_and_respects_ownership() {
+    let model = sample_kotlin_model();
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    let rep = write_files(&mut io, ROOT, &mut meta, &model, "", ALL);
+    assert!(rep.written.contains(&WORKSPACE_JSON.to_string()), "{rep:?}");
+    let text = io.project_file(ROOT, WORKSPACE_JSON).unwrap().to_string();
+    assert!(text.contains("\"<WORKSPACE>/app/src/main/java\""), "{text}");
+    assert_eq!(meta.written.get(WORKSPACE_JSON), Some(&content_hash(&text)));
+    // Without Kotlin there is no workspace.json.
+    let mut io2 = FakeIo::new();
+    let rep = write_files(&mut io2, ROOT, &mut Meta::new(ROOT), &sample_model(), "", ALL);
+    assert!(!rep.written.contains(&WORKSPACE_JSON.to_string()));
+    // An Nx workspace.json is never touched, not even by the explicit request.
+    let mut io3 = FakeIo::new();
+    io3.add_project_file(ROOT, WORKSPACE_JSON, "{\"version\": 2, \"projects\": {}}\n");
+    let mut meta3 = Meta::new(ROOT);
+    let rep = write_files(&mut io3, ROOT, &mut meta3, &model, "", EXPLICIT);
+    assert_eq!(rep.user_owned, vec![WORKSPACE_JSON.to_string()]);
+    assert_eq!(io3.project_file(ROOT, WORKSPACE_JSON), Some("{\"version\": 2, \"projects\": {}}\n"));
+    // Our file without a recorded hash (plugin storage reset): kept by the sync, replaced by the explicit request.
+    let mut io4 = FakeIo::new();
+    io4.add_project_file(ROOT, WORKSPACE_JSON, &text.replace("\"app\"", "\"old\""));
+    let rep = write_files(&mut io4, ROOT, &mut Meta::new(ROOT), &model, "", ALL);
+    assert_eq!(rep.user_owned, vec![WORKSPACE_JSON.to_string()]);
+    let rep = write_files(&mut io4, ROOT, &mut Meta::new(ROOT), &model, "", EXPLICIT);
+    assert!(rep.written.contains(&WORKSPACE_JSON.to_string()), "{rep:?}");
+    assert_eq!(io4.project_file(ROOT, WORKSPACE_JSON), Some(text.as_str()));
+}
+
+fn recorded_sync(io: &mut FakeIo, s: &Settings) -> Vec<Effect> {
+    add_tree(io, ROOT, concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/ws-multilang"));
+    io.grant(&format!("fs.read:{FAKE_OUTPUT_BASE}"));
+    let mut e = crate::Engine::new();
+    let mut effects = e.open_project(io, ROOT, s).effects;
+    effects.extend(run(io, &mut e, s));
+    effects
+}
+
+fn status_tooltips(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Status { tooltip, .. } => Some(tooltip.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// B3 of jvm-navigation-diagnosis.md: a `.classpath` open with unsaved changes made S10 fail silently (log only).
+#[test]
+fn sync_write_errors_are_notified_and_shown_in_the_status() {
+    let mut io = FakeIo::from_transcripts(&format!("{REC_MULTI}/transcripts"));
+    io.set_unsaved(DOT_CLASSPATH);
+    let effects = recorded_sync(&mut io, &Settings::default());
+    let (level, body, actions) = notification(&effects, WRITE_ERROR_TITLE).expect("write error notification");
+    assert_eq!(level, crate::Level::Error);
+    assert!(body.contains("cannot write .classpath") && body.contains("unsaved"), "{body}");
+    assert!(actions.contains(&UiAction::new("Regenerate", "write-model")));
+    let tip = status_tooltips(&effects).last().cloned().unwrap_or_default();
+    assert!(tip.contains("language-server files not written (cannot write .classpath"), "{tip}");
+    // The other files were written.
+    assert!(io.project_file(ROOT, DOT_PROJECT).is_some() && io.project_file(ROOT, WORKSPACE_JSON).is_some());
+}
+
+#[test]
+fn a_sync_without_model_files_warns_with_the_reason() {
+    let mut io = FakeIo::from_transcripts(&format!("{REC_MULTI}/transcripts"));
+    let s = Settings { write_eclipse: false, write_pyright: false, ..Settings::default() };
+    let effects = recorded_sync(&mut io, &s);
+    let (level, body, _) = notification(&effects, "Language-server files were not written").expect("warning");
+    assert_eq!(level, crate::Level::Warning);
+    assert!(body.contains("writeEclipseFiles and writePyrightConfig are off"), "{body}");
+    let tip = status_tooltips(&effects).last().cloned().unwrap_or_default();
+    assert!(tip.contains("language-server files not written: settings writeEclipseFiles"), "{tip}");
+    assert!(io.project_file(ROOT, DOT_CLASSPATH).is_none());
 }

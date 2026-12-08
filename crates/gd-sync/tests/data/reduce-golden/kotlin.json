@@ -29,7 +29,14 @@
       "generated_jars": [],
       "javac_opts": [],
       "jdk_home": null,
-      "kotlin": true
+      "kotlin": true,
+      "kt": {
+        "language_version": "2.1",
+        "api_version": "2.1",
+        "opts": [
+          "-jvm-target=1.8"
+        ]
+      }
     },
     "python": null,
     "go": null,
@@ -70,7 +77,14 @@
       "generated_jars": [],
       "javac_opts": [],
       "jdk_home": null,
-      "kotlin": true
+      "kotlin": true,
+      "kt": {
+        "language_version": "2.1",
+        "api_version": "2.1",
+        "opts": [
+          "-jvm-target=1.8"
+        ]
+      }
     },
     "python": null,
     "go": null,
@@ -115,7 +129,14 @@
       "generated_jars": [],
       "javac_opts": [],
       "jdk_home": null,
-      "kotlin": true
+      "kotlin": true,
+      "kt": {
+        "language_version": "2.1",
+        "api_version": "2.1",
+        "opts": [
+          "-jvm-target=1.8"
+        ]
+      }
     },
     "python": null,
     "go": null,
@@ -153,7 +174,12 @@
       "generated_jars": [],
       "javac_opts": [],
       "jdk_home": null,
-      "kotlin": true
+      "kotlin": true,
+      "kt": {
+        "opts": [
+          "-jvm-target=1.8"
+        ]
+      }
     },
     "python": null,
     "go": null,

@@ -80,6 +80,33 @@ pub struct JvmSummary {
     pub jdk_home: Option<String>,
     /// Kotlin target (kotlin_target_info present).
     pub kotlin: bool,
+    /// The parts of `kotlin_target_info` kotlin-lsp's `workspace.json` needs (`None` for non-Kotlin targets; absent in
+    /// snapshots of 0.1.1 and earlier).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kt: Option<KotlinSummary>,
+}
+
+/// Kotlin compiler settings of a Kotlin target (`kotlin_target_info`), reduced to what an IDE model uses.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct KotlinSummary {
+    /// `-language-version` (blank → `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_version: Option<String>,
+    /// `-api-version` (blank → `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
+    /// The analysis-relevant `kotlinc_opts` (`-jvm-target=21`, `-opt-in=…`, some `-X…` flags), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opts: Vec<String>,
+    /// Absolute compiler plugin jars (`kotlinc_plugin_infos[].plugin_jars`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_jars: Vec<String>,
+    /// Compiler plugin options as kotlinc spells them: `plugin:<id>:<key>=<value>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_options: Vec<String>,
+    /// Display labels of `associates` (friend modules: `internal` declarations are visible).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub associates: Vec<String>,
 }
 
 /// Python part.
@@ -235,7 +262,64 @@ fn reduce_jvm(info: &info::TargetIdeInfo, r: &paths::PathResolver) -> Option<Jvm
         javac_opts: common.map(|c| language_level_opts(&c.javac_opts)).unwrap_or_default(),
         jdk_home: info.java_toolchain_info.as_ref().and_then(|t| non_blank(&t.java_home_path)).map(|h| r.exec_path(&h)),
         kotlin: info.kotlin_target_info.is_some(),
+        kt: info.kotlin_target_info.as_ref().map(|k| reduce_kotlin(k, r)),
     })
+}
+
+/// The `kotlinc_opts` an IDE model uses, in order with their values: `-jvm-target`, `-opt-in`, `-language-version`,
+/// `-api-version` and the `-X` flags of [`crate::model::ANALYSIS_X_FLAGS`]; code-generation flags are dropped (D12).
+fn kotlin_analysis_opts(opts: &[String]) -> Vec<String> {
+    const WITH_VALUE: [&str; 5] = ["-jvm-target", "-opt-in", "-Xopt-in", "-language-version", "-api-version"];
+    let mut out = Vec::new();
+    let mut it = opts.iter().map(|o| o.trim()).filter(|o| !o.is_empty());
+    while let Some(o) = it.next() {
+        let flag = o.split_once('=').map_or(o, |(f, _)| f);
+        if WITH_VALUE.contains(&flag) {
+            out.push(o.to_string());
+            if flag == o
+                && let Some(v) = it.next()
+            {
+                out.push(v.to_string());
+            }
+        } else if crate::model::ANALYSIS_X_FLAGS.contains(&flag) {
+            out.push(o.to_string());
+        }
+    }
+    out
+}
+
+fn reduce_kotlin(k: &info::KotlinTargetInfo, r: &paths::PathResolver) -> KotlinSummary {
+    let mut plugin_jars: Vec<String> = Vec::new();
+    let mut plugin_options: Vec<String> = Vec::new();
+    for p in &k.kotlinc_plugin_infos {
+        for j in &p.plugin_jars {
+            let abs = r.abs(j);
+            if !plugin_jars.contains(&abs) {
+                plugin_jars.push(abs);
+            }
+        }
+        for o in &p.kotlinc_plugin_options {
+            let opt = format!("plugin:{}:{}", o.plugin_id.trim(), o.option_value.trim());
+            if !o.plugin_id.trim().is_empty() && !plugin_options.contains(&opt) {
+                plugin_options.push(opt);
+            }
+        }
+    }
+    let mut associates: Vec<String> = Vec::new();
+    for a in k.associated_targets.iter().filter(|a| !a.label.trim().is_empty()) {
+        let l = gd_index::display_label(&a.label);
+        if !associates.contains(&l) {
+            associates.push(l);
+        }
+    }
+    KotlinSummary {
+        language_version: non_blank(&k.language_version),
+        api_version: non_blank(&k.api_version),
+        opts: kotlin_analysis_opts(&k.kotlinc_opts),
+        plugin_jars,
+        plugin_options,
+        associates,
+    }
 }
 
 fn reduce_python(

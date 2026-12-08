@@ -362,10 +362,10 @@ fn libraries_are_non_imported_jvm_deps_with_source_jars() {
         vec![
             ("//kotlin:library", "library.abi.jar"),
             ("//third_party:tool", "tool.jar"),
-            ("@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess", "header_failureaccess-1.0.1.jar"),
-            ("@@rules_jvm_external++maven+maven//:com_google_guava_guava", "header_guava-32.0.1-jre.jar"),
-            ("@@rules_jvm_external++maven+maven//:junit_junit", "header_junit-4.13.2.jar"),
-            ("@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core", "header_hamcrest-core-1.3.jar"),
+            ("@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess", "failureaccess-1.0.1.jar"),
+            ("@@rules_jvm_external++maven+maven//:com_google_guava_guava", "guava-32.0.1-jre.jar"),
+            ("@@rules_jvm_external++maven+maven//:junit_junit", "junit-4.13.2.jar"),
+            ("@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core", "hamcrest-core-1.3.jar"),
             ("rules_kotlin_kotlin-stdlibs", "kotlin-stdlib.jar"),
         ]
     );
@@ -384,8 +384,12 @@ fn libraries_are_non_imported_jvm_deps_with_source_jars() {
 fn built_sync_uses_class_jars() {
     let f = Fixture::multilang();
     let m = build_with(&f.inputs(), &packages_read(), &ModelOptions { built: true, ..Default::default() });
-    let guava = m.java.unwrap().libraries.into_iter().find(|l| l.name.ends_with("guava_guava")).unwrap();
-    assert_eq!(p::file_name(&guava.class_jar), "processed_guava-32.0.1-jre.jar");
+    let j = m.java.unwrap();
+    let kt = j.libraries.iter().find(|l| l.name == "//kotlin:library").unwrap();
+    assert_eq!(p::file_name(&kt.class_jar), "library.jar");
+    let guava = j.libraries.into_iter().find(|l| l.name.ends_with("guava_guava")).unwrap();
+    // rules_jvm_external's `processed_` jar is replaced by the downloaded jar it is made from (exists without a build)
+    assert_eq!(guava.class_jar, "/ob/external/rules_jvm_external++maven+maven/v1/guava/guava-32.0.1-jre.jar");
 }
 
 #[test]
@@ -669,7 +673,8 @@ fn annotation_processing_jars_and_empty_jars() {
         vec![JvmLibrary {
             name: "//java:ap_generated".into(),
             class_jar: format!("{BIN}/java/libap-gen.jar"),
-            source_jar: None
+            source_jar: None,
+            origin: LibOrigin::Generated,
         }]
     );
 }
@@ -938,4 +943,347 @@ fn kotlin_stdlib_labels() {
     ] {
         assert_eq!(is_kotlin_stdlib(&t(label, "kt_jvm_import").0), yes, "{label}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 0.1.2: own output jars, version conflicts, excluded modules, kotlin-lsp modules (docs/research/jvm-spike.md)
+// ---------------------------------------------------------------------------------------------------------------------
+
+fn kt_lib(label: &str, files: &[&str], jar_name: &str) -> T {
+    let pkg = label.trim_start_matches("//").split(':').next().unwrap_or_default().to_string();
+    t(label, "kt_jvm_library").srcs(files).jvm(move |j| {
+        j.kotlin = true;
+        j.kt = Some(crate::reduce::KotlinSummary {
+            language_version: Some("2.1".into()),
+            api_version: Some("2.1".into()),
+            opts: vec!["-Xlambdas=class".into(), "-jvm-target=21".into(), "-opt-in=kotlin.RequiresOptIn".into()],
+            ..Default::default()
+        });
+        j.jars = vec![jar(
+            Some(&format!("{BIN}/{pkg}/{jar_name}.jar")),
+            Some(&format!("{BIN}/{pkg}/{jar_name}.abi.jar")),
+            Some(&format!("{BIN}/{pkg}/{jar_name}-sources.jar")),
+        )];
+    })
+}
+
+fn mvn_jar(repo: &str, artifact: &str, version: &str) -> InfoSummary {
+    let label = format!("@@rules_jvm_external++maven+{repo}//:com_google_guava_{artifact}");
+    let dir = format!(
+        "rules_jvm_external++maven+{repo}/v1/https/repo1.maven.org/maven2/com/google/guava/{artifact}/{version}"
+    );
+    t(&label, "jvm_import")
+        .jars(vec![jar(
+            Some(&format!("{BIN}/external/{dir}/processed_{artifact}-{version}.jar")),
+            Some(&format!("{BIN}/external/{dir}/header_{artifact}-{version}.jar")),
+            None,
+        )])
+        .0
+}
+
+/// The report's layout (jvm-spike.md §1): a Kotlin plugin with a test (`associates`), a mixed Kotlin/Java target on
+/// the other Maven repository, a Java SPI, a Java tool.
+fn teamcity() -> Vec<InfoSummary> {
+    let guava = "@@rules_jvm_external++maven+maven//:com_google_guava_guava";
+    let guava_tc = "@@rules_jvm_external++maven+maven_teamcity//:com_google_guava_guava";
+    let mut test = kt_lib(
+        "//plugins/server-base:server-baseTest",
+        &["plugins/server-base/src/test/kotlin/com/acme/server/ServerBaseTest.kt"],
+        "server-baseTest",
+    )
+    .dep("//plugins/server-base:server-base")
+    .0;
+    test.kind = "kt_jvm_test".into();
+    if let Some(k) = test.jvm.as_mut().and_then(|j| j.kt.as_mut()) {
+        k.associates = vec!["//plugins/server-base:server-base".into()];
+    }
+    vec![
+        t("//shared/spi:shared-spi", "java_library")
+            .srcs(&["shared/spi/src/main/java/com/acme/spi/Spi.java"])
+            .dep(guava)
+            .jars(vec![jar(Some(&format!("{BIN}/shared/spi/libshared-spi.jar")), None, None)])
+            .0,
+        kt_lib(
+            "//plugins/server-base:server-base",
+            &["plugins/server-base/src/main/kotlin/com/acme/server/ServerBase.kt"],
+            "server-base",
+        )
+        .dep("//shared/spi:shared-spi")
+        .dep(guava)
+        .0,
+        test,
+        kt_lib(
+            "//plugins/agent:agent",
+            &[
+                "plugins/agent/src/main/kotlin/com/acme/agent/Agent.kt",
+                "plugins/agent/src/main/java/com/acme/agent/AgentJava.java",
+            ],
+            "agent",
+        )
+        .dep("//plugins/server-base:server-base")
+        .dep(guava_tc)
+        .0,
+        t("//tools/javaonly:javaonly", "java_library")
+            .srcs(&["tools/javaonly/src/main/java/com/acme/tools/Tool.java"])
+            .dep("//plugins/server-base:server-base")
+            .dep("//plugins/agent:agent")
+            .dep(guava)
+            .jvm(|_| {})
+            .0,
+        mvn_jar("maven", "guava", "32.0.1-jre"),
+        mvn_jar("maven_teamcity", "guava", "33.4.8-android"),
+    ]
+}
+
+fn teamcity_model(view: impl FnOnce(&mut gd_projectview::ProjectView)) -> (JvmModel, Vec<String>) {
+    let s = teamcity();
+    let roots = workspace_roots(&s);
+    let mut f = Fixture::new(s, roots, -1);
+    view(&mut f.view);
+    let m = build(&f.inputs(), &BTreeMap::new());
+    (m.java.unwrap(), m.warnings)
+}
+
+#[test]
+fn own_output_jars_only_for_kotlin_targets_that_are_not_tests() {
+    let (j, _) = teamcity_model(|_| {});
+    let own: Vec<(&str, LibOrigin)> =
+        j.libraries.iter().filter(|l| l.name.starts_with("//")).map(|l| (l.name.as_str(), l.origin)).collect();
+    // Java targets are source roots; the Kotlin test target's jar has no dependents. Kotlin libraries stay: jdtls
+    // reaches Kotlin classes only through them (jvm-spike.md §5: without them Java → Kotlin is unresolved).
+    assert_eq!(
+        own,
+        vec![("//plugins/agent:agent", LibOrigin::Module), ("//plugins/server-base:server-base", LibOrigin::Module)]
+    );
+    assert!(j.libraries.iter().all(|l| !l.class_jar.contains("server-baseTest")));
+}
+
+#[test]
+fn conflicting_versions_put_the_majority_version_first_and_warn() {
+    let (j, warnings) = teamcity_model(|_| {});
+    let guavas: Vec<&str> =
+        j.libraries.iter().filter(|l| l.name.ends_with("//:com_google_guava_guava")).map(|l| l.name.as_str()).collect();
+    // `maven`'s guava is reached by shared-spi, server-base, server-baseTest, agent and javaonly; `maven_teamcity`'s
+    // by agent and javaonly.
+    assert_eq!(
+        guavas,
+        vec![
+            "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+            "@@rules_jvm_external++maven+maven_teamcity//:com_google_guava_guava"
+        ]
+    );
+    let w = warnings.iter().find(|w| w.contains("more than one version")).expect("conflict warning");
+    assert!(w.contains("com_google_guava_guava") && w.contains("(5) before") && w.contains("(2)"), "{w}");
+    // The downloaded jars, adjacent.
+    let pos: Vec<usize> =
+        j.libraries.iter().enumerate().filter(|(_, l)| l.name.ends_with("guava_guava")).map(|(i, _)| i).collect();
+    assert_eq!(pos[1], pos[0] + 1);
+    assert!(j.libraries[pos[1]].class_jar.ends_with("/33.4.8-android/guava-33.4.8-android.jar"));
+}
+
+#[test]
+fn the_minority_version_wins_when_more_modules_use_it() {
+    // Only other2:y uses `maven`'s guava; agent, javaonly (through agent) and other:x use `maven_teamcity`'s, which
+    // therefore comes first although its label sorts later.
+    let mut s = teamcity();
+    for t in s.iter_mut().filter(|t| t.label == "//shared/spi:shared-spi" || t.label.ends_with(":server-base")) {
+        t.deps.retain(|d| !d.label.ends_with("+maven//:com_google_guava_guava"));
+    }
+    if let Some(t) = s.iter_mut().find(|t| t.label == "//tools/javaonly:javaonly") {
+        t.deps.retain(|d| !d.label.ends_with("+maven//:com_google_guava_guava"));
+    }
+    s.push(
+        t("//other:x", "java_library")
+            .srcs(&["other/java/com/acme/X.java"])
+            .dep("@@rules_jvm_external++maven+maven_teamcity//:com_google_guava_guava")
+            .jvm(|_| {})
+            .0,
+    );
+    s.push(
+        t("//other2:y", "java_library")
+            .srcs(&["other2/java/com/acme/Y.java"])
+            .dep("@@rules_jvm_external++maven+maven//:com_google_guava_guava")
+            .jvm(|_| {})
+            .0,
+    );
+    let roots = workspace_roots(&s);
+    let f = Fixture::new(s, roots, -1);
+    let j = build(&f.inputs(), &BTreeMap::new()).java.unwrap();
+    let guavas: Vec<&str> =
+        j.libraries.iter().filter(|l| l.name.ends_with("//:com_google_guava_guava")).map(|l| l.name.as_str()).collect();
+    assert_eq!(guavas[0], "@@rules_jvm_external++maven+maven_teamcity//:com_google_guava_guava");
+}
+
+#[test]
+fn artifact_keys() {
+    assert_eq!(artifact_key("@@rules_jvm_external++maven+maven//:junit_junit"), "junit_junit");
+    assert_eq!(artifact_key("@maven//:junit_junit"), "junit_junit");
+    assert_eq!(artifact_key("@@r//some/pkg:x"), "@@r//some/pkg:x");
+    assert_eq!(artifact_key("//java:lib"), "//java:lib");
+    assert_eq!(artifact_key(KOTLIN_STDLIB_LIBRARY_NAME), "org_jetbrains_kotlin_kotlin_stdlib");
+}
+
+#[test]
+fn a_module_in_an_excluded_directory_becomes_a_library() {
+    // jvm-spike.md §7: `-shared` in the project view made shared-spi vanish (no root and no jar).
+    let (j, _) = teamcity_model(|v| {
+        v.directories = vec![
+            gd_projectview::Excludable { value: ".".into(), excluded: false },
+            gd_projectview::Excludable { value: "shared".into(), excluded: true },
+        ]
+    });
+    assert!(j.source_roots.iter().all(|r| !r.path.starts_with("shared")));
+    let spi = j.libraries.iter().find(|l| l.name == "//shared/spi:shared-spi").expect("shared-spi jar");
+    assert_eq!(spi.origin, LibOrigin::Workspace);
+    assert!(spi.class_jar.ends_with("libshared-spi.jar"));
+    // kotlin-lsp: a library dependency instead of a module
+    let sb = j.modules.iter().find(|m| m.name == "plugins.server-base").unwrap();
+    assert!(sb.libraries.contains(&"//shared/spi:shared-spi".to_string()), "{sb:?}");
+    assert!(!j.modules.iter().any(|m| m.name.starts_with("shared")));
+}
+
+#[test]
+fn a_module_outside_the_project_root_becomes_a_library() {
+    let s = teamcity();
+    let roots = workspace_roots(&s);
+    let f = Fixture::new(s, roots, -1);
+    let opts = ModelOptions { package_prefix: "plugins/".into(), built: false };
+    let j = build_with(&f.inputs(), &BTreeMap::new(), &opts).java.unwrap();
+    assert!(j.libraries.iter().any(|l| l.name == "//shared/spi:shared-spi" && l.origin == LibOrigin::Workspace));
+    let names: Vec<&str> = j.modules.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, vec!["plugins.agent", "plugins.server-base", "plugins.server-base.server-baseTest"]);
+}
+
+#[test]
+fn kotlin_lsp_modules_per_source_root_with_transitive_dependencies() {
+    let (j, _) = teamcity_model(|_| {});
+    let names: Vec<&str> = j.modules.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "plugins.agent",
+            "plugins.server-base",
+            "plugins.server-base.server-baseTest",
+            "shared.spi.shared-spi",
+            "tools.javaonly"
+        ]
+    );
+    let get = |n: &str| j.modules.iter().find(|m| m.name == n).unwrap();
+    let agent = get("plugins.agent");
+    assert_eq!(agent.roots, vec!["plugins/agent/src/main/java", "plugins/agent/src/main/kotlin"]);
+    assert_eq!(agent.module_deps, vec!["plugins.server-base", "shared.spi.shared-spi"]);
+    // stdlib absent in this graph; own (teamcity) guava before server-base's (maven) one
+    assert_eq!(
+        agent.libraries,
+        vec![
+            "@@rules_jvm_external++maven+maven_teamcity//:com_google_guava_guava",
+            "@@rules_jvm_external++maven+maven//:com_google_guava_guava"
+        ]
+    );
+    let opts = agent.kotlin.as_ref().unwrap();
+    assert_eq!(opts.jvm_target.as_deref(), Some("21"));
+    assert_eq!(opts.language_version.as_deref(), Some("2.1"));
+    assert_eq!(opts.opt_in, vec!["kotlin.RequiresOptIn"]);
+    assert!(opts.additional.is_empty(), "code-generation flags are dropped: {opts:?}");
+    let test = get("plugins.server-base.server-baseTest");
+    assert!(test.test);
+    assert_eq!(test.friends, vec!["plugins.server-base"]);
+    assert_eq!(test.module_deps, vec!["plugins.server-base", "shared.spi.shared-spi"]);
+    let tool = get("tools.javaonly");
+    assert!(tool.kotlin.is_none());
+    assert_eq!(tool.module_deps, vec!["plugins.server-base", "plugins.agent", "shared.spi.shared-spi"]);
+    // module output jars are never kotlin-lsp libraries
+    assert!(j.modules.iter().flat_map(|m| &m.libraries).all(|l| !l.starts_with("//plugins")));
+}
+
+#[test]
+fn targets_sharing_a_directory_are_one_module() {
+    // fixtures/ws-multilang/kotlin: library and test in one directory (jvm-spike.md §2: two modules with one content
+    // root lose the test's junit).
+    let f = Fixture::multilang();
+    let j = build(&f.inputs(), &packages_read()).java.unwrap();
+    let kt = j.modules.iter().find(|m| m.name == "kotlin").expect("kotlin module");
+    assert_eq!(kt.roots, vec!["kotlin"]);
+    assert!(!kt.test, "library is not a test");
+    assert_eq!(kt.libraries.first().map(String::as_str), Some(KOTLIN_STDLIB_LIBRARY_NAME));
+    assert!(
+        kt.libraries.iter().any(|l| l.ends_with("junit_junit"))
+            && kt.libraries.iter().any(|l| l.ends_with("hamcrest_core"))
+    );
+    let java = j.modules.iter().find(|m| m.name == "java").expect("java module");
+    assert!(java.kotlin.is_none());
+    // no modules without Kotlin in the project
+    let f = Fixture::new(ws_multilang(), vec!["//java:binary".into()], -1);
+    assert!(build(&f.inputs(), &BTreeMap::new()).java.unwrap().modules.is_empty());
+}
+
+#[test]
+fn kotlin_option_parsing() {
+    let k = crate::reduce::KotlinSummary {
+        language_version: Some("1.9".into()),
+        opts: vec![
+            "-jvm-target".into(),
+            "17".into(),
+            "-Xcontext-receivers".into(),
+            "-Xjsr305=strict".into(),
+            "-Xsam-conversions=class".into(),
+            "-opt-in=a.B,c.D".into(),
+            "-api-version=1.8".into(),
+        ],
+        plugin_jars: vec!["/ob/p.jar".into()],
+        plugin_options: vec!["plugin:org.jetbrains.kotlin.serialization:x=y".into()],
+        ..Default::default()
+    };
+    let o = kotlin_opts(&k);
+    assert_eq!(o.jvm_target.as_deref(), Some("17"));
+    assert_eq!(o.language_version.as_deref(), Some("1.9"));
+    assert_eq!(o.api_version.as_deref(), Some("1.8"));
+    assert_eq!(o.opt_in, vec!["a.B", "c.D"]);
+    assert_eq!(o.additional, vec!["-Xcontext-receivers", "-Xjsr305=strict"]);
+    assert_eq!(o.plugin_classpaths, vec!["/ob/p.jar"]);
+}
+
+#[test]
+fn raw_repository_jars() {
+    let r = resolver();
+    assert_eq!(
+        raw_repository_jar(&format!("{BIN}/external/rules_jvm_external++maven+maven/v1/a/b/1/header_b-1.jar"), &r)
+            .as_deref(),
+        Some("/ob/external/rules_jvm_external++maven+maven/v1/a/b/1/b-1.jar")
+    );
+    assert_eq!(raw_repository_jar(&format!("{BIN}/java/liblib-hjar.jar"), &r), None);
+    assert_eq!(raw_repository_jar("/ob/external/r/lib/x.jar", &r), None);
+    assert_eq!(raw_repository_jar(&format!("{BIN}/external/r/_ijar/x/x-ijar.jar"), &r), None);
+}
+
+/// Runtime finding (kotlin-lsp on the report's layout): a Kotlin target that reaches rules_kotlin's stdlib as an
+/// ordinary dependency named the jar after the stdlib label, so no module listed the stdlib ("Unresolved reference
+/// 'listOf'").
+#[test]
+fn the_stdlib_reached_as_a_dependency_keeps_its_library_name() {
+    let stdlib = "@@rules_kotlin+//kotlin/compiler:kotlin-stdlib";
+    let s = vec![
+        kt_lib("//a:a", &["a/src/main/kotlin/com/a/A.kt"], "a").dep(stdlib).0,
+        t(stdlib, "kt_jvm_import")
+            .jvm(|j| {
+                j.kotlin = true;
+                j.jars = vec![jar(
+                    Some("/ob/external/k/lib/kotlin-stdlib.jar"),
+                    None,
+                    Some("/ob/external/k/lib/kotlin-stdlib-sources.jar"),
+                )];
+            })
+            .0,
+    ];
+    let roots = workspace_roots(&s);
+    let f = Fixture::new(s, roots, -1);
+    let j = build(&f.inputs(), &BTreeMap::new()).java.unwrap();
+    let std: Vec<(&str, LibOrigin)> = j
+        .libraries
+        .iter()
+        .filter(|l| l.class_jar.ends_with("kotlin-stdlib.jar"))
+        .map(|l| (l.name.as_str(), l.origin))
+        .collect();
+    assert_eq!(std, vec![(KOTLIN_STDLIB_LIBRARY_NAME, LibOrigin::Stdlib)]);
+    assert_eq!(j.modules[0].libraries, vec![KOTLIN_STDLIB_LIBRARY_NAME]);
 }

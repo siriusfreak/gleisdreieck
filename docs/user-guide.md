@@ -49,19 +49,33 @@ missing tells you which one it needs and offers [Grant access].
 | Permission | Why | Without it |
 |---|---|---|
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
-| `project.write` | Writes the IntelliJ aspect into `.bazelbsp/`, the default project view, and the Java/Python language-server files (`.project`, `.classpath`, `pyrightconfig.json`) | Sync uses `bazel query` only: targets, but no libraries, source roots or test data |
-| `fs.read:/private/var/tmp` (macOS) / `fs.read:~/.cache/bazel` (Linux) | Reads sync results, test reports and compiler messages from Bazel's output directory | Slower sync through `query`; fewer test details |
+| `project.write` | Writes the IntelliJ aspect into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `workspace.json`, `pyrightconfig.json`) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
+| `fs.read:~/.cache/bazel` or `fs.read:/private/var/tmp` — grant the one your output base is under ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
 | `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
 | `clipboard` | Copy Target Label | — |
 | `process:buildifier` | Formats Starlark files with buildifier (after selecting the plugin formatter) | No formatting |
-| `lsp:jdtls` | Reloads the Java language server after a sync | Reload it yourself |
+| `lsp:jdtls` | Reloads the Java language server after a sync; tells you when jdtls is not running | Reload it yourself |
+| `lsp:kotlin-lsp` | Makes kotlin-lsp read `workspace.json` after the first sync; tells you when it is not running | Restart the Kotlin language server once after the first sync |
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
 | `process:/bin/chmod` | Makes the Go packages driver script executable when you click *Configure Go* ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
 
 The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
+
+### Which `fs.read` grant
+
+Run `bazel info output_base` in the repository. The grant you need depends on that path, not on your operating system:
+
+| Output base starts with | Grant |
+|---|---|
+| `~/.cache/bazel/` (Linux default; any OS with `--output_user_root=~/.cache/bazel` in a `.bazelrc`) | `fs.read:~/.cache/bazel` |
+| `/private/var/tmp/` (macOS default) | `fs.read:/private/var/tmp` |
+| anything else (another `--output_user_root` or `--output_base`) | none can cover it: install [gleisdreieck-daemon](#large-repositories-gleisdreieck-daemon), which reads it directly |
+
+When the grant is missing, the sync warns "Bazel sync cannot read the output base" and names the grant to approve, or
+says that none matches. The status item then reads *Bazel: synced (query only)*.
 
 ## The project view (`.bazelproject`)
 
@@ -98,8 +112,47 @@ The editor completes and checks the section names, directories and labels, and s
 - Progress and Bazel's output are in the **Bazel** output channel (*Bazel: Show Log*). *Cancel Running Bazel Command*
   stops the current command.
 - After the first sync, a notification offers *Apply Recommended IDE Settings* and *Add Generated Files to
-  .gitignore* (`.bazelbsp/`, the language-server files). In a Go workspace a second one offers *Configure Go*
+  .gitignore* (`.bazelbsp/`, `bazel-ide-out/`, `workspace.json`). In a Go workspace a second one offers *Configure Go*
   ([Go](#go-gopls-and-rules_go)).
+- When a full sync ends without writing the language-server files, a warning says why (a missing grant, the settings
+  `writeEclipseFiles`/`writePyrightConfig`, a file open with unsaved changes), and the status tooltip keeps the reason.
+
+## Java and Kotlin
+
+The plugin gives the language servers a project model; it does not run them. Install them in Settings › Languages &
+Frameworks › Language Servers:
+
+- **jdtls** (Java) reads the generated Eclipse files `.project`, `.classpath` and `.settings/org.eclipse.jdt.core.prefs`.
+  jdtls 1.63 and later needs a **JDK 25** to start; with an older JDK its status shows a launch error and Java files
+  report "No language server available".
+- **kotlin-lsp** (JetBrains Kotlin LSP) reads the generated `workspace.json`, written when the project has Kotlin
+  targets. Other Kotlin servers (kotlin-language-server, kmp-lsp) cannot read it.
+
+Both files are written at the project root after every full sync (and by *Bazel: Regenerate Language Server Files*).
+What they contain:
+
+| | `.classpath` (jdtls, one Eclipse project) | `workspace.json` (kotlin-lsp, one module per source directory) |
+|---|---|---|
+| Your code | a source folder per source root (`src/main/java`, `java/`, …) | a module per group of targets that share a source root, with module dependencies |
+| Kotlin targets | their output jar (jdtls reads no `.kt`; Go to Definition from Java lands in the `.kt` inside the sources jar) | their sources |
+| Tests | test source folders; test targets' own jars are left out | test modules; `associates` make `internal` declarations visible |
+| Maven jars | the downloaded jar (exists after the repository fetch, without a build) with its sources jar when the repository fetched one (`fetch_sources = True`) | the same |
+| Two versions of one artifact (e.g. `@maven` and `@maven_teamcity` guava) | both, the version most modules depend on first (jdtls uses the first one); the sync log lists the conflicts | each module gets its own targets' versions |
+| JDK | the IDE's project JDK; the language level from the Bazel toolchain | the Bazel Java toolchain's JDK |
+
+Notes:
+
+- Files only reach the servers through the **project view**: a `.java` or `.kt` file that no synced target owns gets a
+  notification with *Add to project view*. A target in a directory the project view excludes (`-dir`), or below
+  `import_depth`, or outside the opened directory, is a library (its jar) instead of source.
+- Open the directory that holds `MODULE.bazel`. A project opened below it loses the source roots outside it.
+- If `.gitignore` lists `.project`, `.classpath` or `.settings/`, the IDE does not report their changes and jdtls keeps
+  the old model; the plugin warns and *Stop ignoring them* adds `!/…` lines. `workspace.json` may stay ignored:
+  kotlin-lsp watches it itself.
+- A `pom.xml`, `build.gradle*`, `settings.gradle*` or `.idea/modules.xml` makes the servers import that build instead,
+  for its directory (at the root: for everything). The plugin warns about them.
+- kotlin-lsp keeps its index under `~/Library/Caches/JetBrains/IntelliJServer` (macOS); the first import of a large
+  project takes a while and several GB of memory.
 
 ## Run, test and debug
 
@@ -272,8 +325,11 @@ Most limitations need changes in OpenIDEA's plugin API. They are filed upstream;
 [`UPSTREAM.md`](UPSTREAM.md).
 
 - **Project structure**: OpenIDEA's Project Structure (source roots, libraries, module JDK) cannot be set by a plugin.
-  The plugin writes `.classpath`/`.project` and `pyrightconfig.json` for the language servers instead
+  The plugin writes `.classpath`/`.project`, `workspace.json` and `pyrightconfig.json` for the language servers instead
   ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)).
+- **Java and Kotlin**: jdtls sees one flat project, so with two versions of a library only one wins in Java files, and
+  Go to Definition from Java into Kotlin opens the read-only `.kt` inside the target's sources jar. kotlin-lsp's
+  `workspace.json` import is a JetBrains format they call temporary; a later kotlin-lsp may change or drop it.
 - **Debug** works for JVM targets only, and not from gutters
   ([#8403](https://github.com/l0ng-ai/openidea/issues/8403), [#8413](https://github.com/l0ng-ai/openidea/issues/8413)).
 - **Run configurations** may be stale until the IDE re-lists them, for example after a sync
@@ -312,6 +368,11 @@ Most limitations need changes in OpenIDEA's plugin API. They are filed upstream;
   reopen the project ([Go](#go-gopls-and-rules_go)). Still failing: run `.bazelbsp/gopackagesdriver.sh` in a terminal
   with an empty JSON request (`echo '{}' | .bazelbsp/gopackagesdriver.sh file=main.go`) to see Bazel's error, e.g. an
   unknown `@rules_go` repository.
+- **Java/Kotlin: Go to Definition does nothing, or "No language server available"**: check, in order: the status
+  tooltip (query-only sync? which grant is missing, [above](#which-fsread-grant)); Settings › Languages & Frameworks ›
+  Language Servers (is jdtls or kotlin-lsp installed and running? jdtls needs JDK 25); *Bazel: Regenerate Language
+  Server Files* (its notification names the blocker); the sync log lines `language-server files …` and `model: …`.
+  With `lsp:jdtls`/`lsp:kotlin-lsp` granted, the plugin tells you when a server does not start.
 - **Bazel's output and the plugin's log**: *Bazel: Show Log*; the daemon's log: *Bazel: Show Daemon Log*.
 - **Daemon problems**: [`daemon-install.md` › Troubleshooting](daemon-install.md#troubleshooting).
 - Bugs and feature requests: [GitHub issues](https://github.com/siriusfreak/gleisdreieck/issues).

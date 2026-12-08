@@ -1,0 +1,278 @@
+{
+  "modules": [
+    {
+      "name": "java",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "bazel-jdk",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:junit_junit",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:com_google_code_findbugs_jsr305",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:com_google_errorprone_error_prone_annotations",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:com_google_guava_listenablefuture",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:com_google_j2objc_j2objc_annotations",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:org_checkerframework_checker_qual",
+          "scope": "compile"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/java",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/java",
+              "type": "java-source"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "kotlin",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "bazel-jdk",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "library",
+          "name": "rules_kotlin_kotlin-stdlibs",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:junit_junit",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core",
+          "scope": "compile"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/kotlin",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/kotlin",
+              "type": "java-source"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "libraries": [
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_code_findbugs_jsr305",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_errorprone_error_prone_annotations",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/guava-32.0.1-jre.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/guava-32.0.1-jre-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_guava_listenablefuture",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_j2objc_j2objc_annotations",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:junit_junit",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:org_checkerframework_checker_qual",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/checkerframework/checker-qual/3.33.0/checker-qual-3.33.0.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/checkerframework/checker-qual/3.33.0/checker-qual-3.33.0-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar"
+        },
+        {
+          "path": "/ob/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    },
+    {
+      "name": "rules_kotlin_kotlin-stdlibs",
+      "type": null,
+      "roots": [
+        {
+          "path": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar"
+        },
+        {
+          "path": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-sources.jar",
+          "type": "SOURCES"
+        }
+      ]
+    }
+  ],
+  "sdks": [
+    {
+      "name": "bazel-jdk",
+      "type": "JavaSDK",
+      "version": "21",
+      "homePath": "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "additionalData": ""
+    }
+  ],
+  "kotlinSettings": [
+    {
+      "name": "Kotlin",
+      "module": "kotlin",
+      "isTestModule": false,
+      "additionalVisibleModuleNames": [],
+      "sourceRoots": [],
+      "configFileItems": [],
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "externalProjectId": "",
+      "isHmppEnabled": false,
+      "pureKotlinSourceFolders": [],
+      "kind": "default",
+      "compilerArguments": "J{\"apiVersion\":\"2.1\",\"jvmTarget\":\"1.8\",\"languageVersion\":\"2.1\"}",
+      "additionalArguments": null,
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": null,
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    }
+  ]
+}

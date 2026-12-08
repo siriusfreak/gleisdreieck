@@ -65,13 +65,17 @@ const MAX_PICK: usize = 1000;
 pub const CHANNEL_BAZEL: &str = "Bazel";
 
 /// sync, sync-build, sync-quick, sync-path, sync-cancel, build-*, open-project-view, load-project-view, write-model,
-/// apply-ide-settings, go-configure, gitignore-add, show-log, open-permissions, open-settings.
+/// apply-ide-settings, go-configure, gitignore-add, gitignore-unignore, show-log, open-permissions, open-settings.
 pub fn core(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
     match id {
         "open-permissions" => return host::open_permissions().map(|()| None),
         "open-settings" => return host::open_settings(None).map(|()| None),
         "show-log" => return host::output_reveal(CHANNEL_BAZEL).map(|()| None),
         _ => {}
+    }
+    if id == crate::jvm::UNIGNORE_CMD {
+        let root = bazel_root(p, ctx)?;
+        return crate::jvm::run_command(p, ctx, &root);
     }
     // v3 (WP25 hook, docs/DESIGN-v3-daemon.md §9.4): daemon commands, and `sync-cancel` of a daemon-mode root.
     if crate::daemon::commands::handles(p, crate::effects::window_root(ctx).as_deref(), id) {
@@ -533,6 +537,7 @@ mod tests {
             ("apply-ide-settings", Owner::Core),
             ("gitignore-add", Owner::Core),
             ("go-configure", Owner::Core),
+            ("gitignore-unignore", Owner::Core),
             ("show-log", Owner::Core),
             ("open-permissions", Owner::Core),
             ("open-settings", Owner::Core),

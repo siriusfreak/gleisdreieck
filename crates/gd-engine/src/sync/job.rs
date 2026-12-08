@@ -46,7 +46,7 @@ const STEP_MS: u64 = 150;
 const LIBRARY_JAR_CHECKS: usize = 32;
 
 /// S10 seam for WP11c: writes the language-server files of a committed model (§4.2.6) and returns log lines.
-pub(crate) type ModelWriter = fn(&mut JobCx<'_>, &ProjectModel) -> Vec<String>;
+pub(crate) type ModelWriter = fn(&mut JobCx<'_>, &ProjectModel) -> crate::model_write::SyncWrite;
 
 /// What a sync job does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,9 +78,57 @@ impl QueryOnly {
         match self {
             Self::NoWrite => "Info source: query (grant 'project.write' for the aspect sync)".into(),
             Self::Setting => "Info source: query (setting infoSource)".into(),
-            Self::NoRead(ob) => format!("Info source: query (grant 'fs.read' for {ob} to read aspect results)"),
+            Self::NoRead(ob) => match output_base_grant(ob) {
+                Some(g) => format!("Info source: query (grant '{g}' to read aspect results from {ob})"),
+                None => format!(
+                    "Info source: query (no 'fs.read' grant of the plugin covers {ob}: use gleisdreieck-daemon)"
+                ),
+            },
         }
     }
+
+    /// Why a query-only sync wrote no language-server files (status tooltip, notification).
+    fn model_reason(&self) -> String {
+        match self {
+            Self::NoWrite => "the sync was query-only: 'project.write' is not granted".into(),
+            Self::Setting => "the sync was query-only: setting infoSource = query".into(),
+            Self::NoRead(ob) => match output_base_grant(ob) {
+                Some(g) => format!("the sync was query-only: '{g}' is not granted"),
+                None => "the sync was query-only: the output base is outside the plugin's fs.read grants".into(),
+            },
+        }
+    }
+}
+
+/// Whether the target index has Java, Kotlin, Scala or Python targets of the main repository (the languages whose
+/// servers read the generated files).
+fn model_languages_in_index(cx: &JobCx<'_>) -> bool {
+    cx.state
+        .index
+        .targets
+        .iter()
+        .any(|t| !t.external && ["java_", "kt_jvm_", "scala_", "py_"].iter().any(|k| t.kind.starts_with(k)))
+}
+
+/// The `fs.read` grants the plugin declares for Bazel output bases (plugin.toml).
+pub const OUTPUT_BASE_GRANTS: [&str; 2] = ["fs.read:~/.cache/bazel", "fs.read:/private/var/tmp"];
+
+/// The declared `fs.read` grant that covers an output base: `~/.cache/bazel` (Bazel's default on Linux, and on
+/// any OS with `--output_user_root=~/.cache/bazel`), `/private/var/tmp` (the default on macOS); `None` when no
+/// declared grant covers it (only gleisdreieck-daemon can read it then). `~` is the home directory of the user
+/// running the IDE, recognised as `/Users/<name>`, `/home/<name>` or `/root`.
+pub fn output_base_grant(output_base: &str) -> Option<&'static str> {
+    let ob = gd_core::paths::normalize(output_base);
+    let under = |dir: &str| ob == dir || ob.starts_with(&format!("{dir}/"));
+    if under("/private/var/tmp") || under("/var/tmp") {
+        return OUTPUT_BASE_GRANTS.get(1).copied();
+    }
+    let i = ob.find("/.cache/bazel")?;
+    let home = ob.get(..i)?;
+    let rest = ob.get(i + "/.cache/bazel".len()..)?;
+    let segs: Vec<&str> = home.split('/').filter(|s| !s.is_empty()).collect();
+    let home_like = matches!(segs.as_slice(), ["Users" | "home", _] | ["root"]);
+    (home_like && (rest.is_empty() || rest.starts_with('/'))).then(|| OUTPUT_BASE_GRANTS.first().copied()).flatten()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -930,10 +978,11 @@ impl SyncJob {
         if !cx.io.has_capability("project.write") {
             cx.notify_once(
                 "grant-project-write",
-                Level::Info,
+                Level::Warning,
                 "Full Bazel sync needs write access",
-                "Full sync writes the IntelliJ aspect into .bazelbsp/ — grant 'project.write' for libraries, Python \
-                 paths and test data.",
+                "Full sync writes the IntelliJ aspect into .bazelbsp/ and the language-server files (.classpath, \
+                 workspace.json, pyrightconfig.json) — grant 'project.write'. Until then the sync is query-only and \
+                 Java, Kotlin and Python navigation work only within open files.",
                 vec![UiAction::new("Grant access", "open-permissions")],
             );
             return Some(QueryOnly::NoWrite);
@@ -944,17 +993,34 @@ impl SyncJob {
         match cx.io.stat_external(&info.output_base) {
             Ok(_) => None,
             Err(_) => {
+                let ob = &info.output_base;
+                let (body, actions) = match output_base_grant(ob) {
+                    Some(g) => (
+                        format!(
+                            "Your Bazel output base ({ob}) is under '{}'. Grant it (Settings › Plugins › Bazel \
+                             (gleisdreieck) › Permissions) so the plugin can read the aspect's results. Until then the \
+                             sync is query-only: targets only, no .classpath, workspace.json or pyrightconfig.json, so \
+                             Java, Kotlin and Python navigation work only within open files.",
+                            g.trim_start_matches("fs.read:")
+                        ),
+                        vec![UiAction::new("Grant access", "open-permissions")],
+                    ),
+                    None => (
+                        format!(
+                            "Your Bazel output base ({ob}) is outside the directories this plugin may read (~/.cache/bazel \
+                             and /private/var/tmp; set by --output_user_root or --output_base). Install \
+                             gleisdreieck-daemon, which reads it directly. Until then the sync is query-only: targets \
+                             only, no language-server files."
+                        ),
+                        vec![UiAction::new("How to install the daemon", "daemon-install-help")],
+                    ),
+                };
                 cx.notify_once(
                     "grant-output-base",
-                    Level::Info,
-                    "Bazel sync needs read access to the output base",
-                    &format!(
-                        "Grant 'fs.read' for the Bazel output base ({}; macOS /private/var/tmp, Linux ~/.cache/bazel) \
-                         so the plugin can read the aspect's results. Until then the sync is query-only (targets, no \
-                         libraries).",
-                        info.output_base
-                    ),
-                    vec![UiAction::new("Grant access", "open-permissions")],
+                    Level::Warning,
+                    "Bazel sync cannot read the output base",
+                    &body,
+                    actions,
                 );
                 Some(QueryOnly::NoRead(info.output_base.clone()))
             }
@@ -2198,17 +2264,51 @@ impl SyncJob {
     fn s10_model_files(&mut self, cx: &mut JobCx<'_>) -> Step {
         let go_driver = if self.outcome == Outcome::QueryOnly { None } else { self.model.go_driver.clone() };
         let enabled = cx.settings.write_eclipse || cx.settings.write_pyright;
-        if self.outcome != Outcome::QueryOnly
-            && enabled
-            && cx.io.has_capability("project.write")
-            && let Some(w) = self.model_writer
-        {
+        let has_model = self.model.java.is_some() || self.model.python.is_some();
+        // Why the language-server files were not written (None = written, or nothing to write).
+        let mut not_written: Option<String> = None;
+        if self.outcome == Outcome::QueryOnly {
+            if model_languages_in_index(cx) {
+                not_written = Some(
+                    self.route.as_ref().map_or_else(|| "the sync was query-only".to_string(), QueryOnly::model_reason),
+                );
+            }
+        } else if !has_model {
+            if self.bep_too_large && model_languages_in_index(cx) {
+                not_written = Some("the build event file was too large to read target information".into());
+            }
+        } else if !enabled {
+            not_written = Some("settings writeEclipseFiles and writePyrightConfig are off".into());
+        } else if !cx.io.has_capability("project.write") {
+            not_written = Some("'project.write' is not granted".into());
+        } else if let Some(w) = self.model_writer {
             let model = std::mem::take(&mut self.model);
             if cx.settings.write_eclipse && !self.built {
                 self.check_library_jars(cx, &model);
             }
-            let lines = w(cx, &model);
-            self.log.extend(lines);
+            let out = w(cx, &model);
+            self.log.extend(out.log);
+            if let Some(p) = out.problem {
+                self.degraded.push(p);
+            }
+        }
+        if let Some(reason) = not_written {
+            let line = format!("language-server files not written: {reason}");
+            self.note(line.clone());
+            self.degraded.push(line);
+            // The route's own grant notification already explains a query-only sync.
+            if self.outcome != Outcome::QueryOnly {
+                cx.notify_once(
+                    &format!("model-not-written:{reason}"),
+                    Level::Warning,
+                    "Language-server files were not written",
+                    &format!(
+                        "The Bazel sync finished, but {reason}. Without .classpath, workspace.json and \
+                         pyrightconfig.json, Java, Kotlin and Python navigation work only within open files."
+                    ),
+                    vec![UiAction::new("Show log", "show-log")],
+                );
+            }
         }
         if let Some(n) = self.onboarding.take()
             && commit::onboarding(cx, n)
@@ -2499,5 +2599,23 @@ mod tests {
         assert_eq!(os_of(&info("/home/u/.cache/bazel/x", "/e/bazel-out/k8-fastbuild/bin")), "linux");
         assert_eq!(os_of(&info("C:/b/x", "")), "windows");
         assert_eq!(os_of(&info("/x", "/e/bazel-out/x64_windows-fastbuild/bin")), "windows");
+    }
+
+    /// The user report: macOS with `--output_user_root=~/.cache/bazel`; the grant is `~/.cache/bazel` on any OS.
+    #[test]
+    fn output_base_grants() {
+        let g = output_base_grant;
+        assert_eq!(g("/Users/me/.cache/bazel/_bazel_me/0123abcd"), Some("fs.read:~/.cache/bazel"));
+        assert_eq!(g("/home/me/.cache/bazel/_bazel_me/0123abcd"), Some("fs.read:~/.cache/bazel"));
+        assert_eq!(g("/root/.cache/bazel/_bazel_root/x"), Some("fs.read:~/.cache/bazel"));
+        assert_eq!(g("/private/var/tmp/_bazel_me/0123abcd"), Some("fs.read:/private/var/tmp"));
+        assert_eq!(g("/var/tmp/_bazel_me/0123abcd"), Some("fs.read:/private/var/tmp"));
+        assert_eq!(g("/Volumes/build/bazel/_bazel_me/x"), None);
+        assert_eq!(g("/Users/me/.cache/bazelisk/x"), None);
+        assert_eq!(g("/srv/ci/.cache/bazel/x"), None, "not a home directory");
+        let tip = QueryOnly::NoRead("/Volumes/b/x".into()).tooltip();
+        assert!(tip.contains("use gleisdreieck-daemon"), "{tip}");
+        let tip = QueryOnly::NoRead("/Users/me/.cache/bazel/x".into()).tooltip();
+        assert!(tip.contains("grant 'fs.read:~/.cache/bazel'"), "{tip}");
     }
 }

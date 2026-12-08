@@ -19,6 +19,36 @@ launcher, released once and never rebuilt).
 - The script must be executable: gleisdreieck-daemon writes it with mode 0755; the in-IDE engine runs `/bin/chmod`
   when you grant the new optional permission `process:/bin/chmod`, and otherwise shows the `chmod` command to run.
 - *Add Generated Files to .gitignore* also lists `/.openidea/settings.toml` once it holds this machine's driver path.
+- Kotlin navigation (DESIGN.md A23): Go to Definition in `.kt` files did nothing, because kotlin-lsp had no project
+  model in a Bazel tree. The sync now writes `workspace.json` at the project root for kotlin-lsp (JetBrains Kotlin
+  LSP) when the project has Kotlin targets: one module per source directory with its dependencies, test modules with
+  `associates` (so `internal` is visible), the downloaded Maven jars with their sources, rules_kotlin's standard
+  library, the Bazel toolchain JDK and the Kotlin compiler settings. A user-owned `workspace.json` (for example Nx's)
+  is never overwritten. New optional permission `lsp:kotlin-lsp`: after the first sync the plugin asks a running
+  kotlin-lsp to read the file. Both engines (in-IDE and daemon).
+- A `.java` or `.kt` file that no synced target owns gets a notification with *Add to project view*.
+- With `lsp:jdtls`/`lsp:kotlin-lsp` granted, the plugin tells you when jdtls or kotlin-lsp does not start for the
+  project, and where to install it (jdtls 1.63+ needs JDK 25).
+- After a sync the plugin warns when `.gitignore` ignores `.project`, `.classpath`, `.settings/` or
+  `pyrightconfig.json` (the IDE then never reports their changes, so jdtls/pyright keep the old model) and offers
+  *Stop ignoring them* (new command *Bazel: Stop Ignoring Language Server Files in .gitignore*, which appends `!/…`
+  lines). It also warns about `pom.xml`, `build.gradle*`, `settings.gradle*` and `.idea/modules.xml`, which make the
+  servers import another build.
+
+### Fixed
+- `.classpath`: a target in a directory the project view excludes (`-dir`), or outside the opened directory, vanished
+  (no source folder and no jar), so code depending on it was unresolved; it is now a library. Test targets' own
+  output jars are no longer listed. Maven libraries point at the downloaded jar (exists after the repository fetch)
+  instead of Bazel's `header_`/`processed_` copies, which exist only after a build. With two versions of one artifact
+  (two `rules_jvm_external` repositories) the version most modules depend on comes first (jdtls uses the first one;
+  it was the alphabetically first repository); the sync log names the conflicts. Kotlin targets' output jars stay:
+  they are jdtls' only view of Kotlin classes.
+- The `fs.read` grant texts said `~/.cache/bazel` was for Linux. It is the grant for any output base under
+  `~/.cache/bazel` (also macOS with `--output_user_root`). The sync's warning now names the grant that covers your
+  output base, or says that none does and suggests gleisdreieck-daemon.
+- A sync that ends without writing the language-server files (query-only sync, settings off, no `project.write`, a
+  file open with unsaved changes) now warns with the reason and keeps it in the status tooltip; write errors were only
+  logged. The model's remarks (version conflicts, guessed source roots) are logged as `model: …`.
 
 ### Changed
 - Daemon protocol: new method `model.configure_go` (additive). Update plugin and daemon together; with an older daemon

@@ -290,8 +290,9 @@ fn java_infos() -> Vec<(String, String)> {
     };
     let guava = format!(
         r#"{{"key":{{"label":"@@maven//:guava"}},"kind":"jvm_import","java_common":{{"jars":[{{"binary_jars":[{}],"interface_jars":[{}],"source_jars":[]}}],"generated_jars":[],"javac_opts":[],"jvm_target":true}}}}"#,
-        jar("processed_guava.jar"),
-        jar("header_guava.jar")
+        // not rules_jvm_external's `processed_`/`header_` names, which the model replaces by the downloaded jar
+        jar("libguava.jar"),
+        jar("libguava-hjar.jar")
     );
     vec![
         (format!("{bin}/lib/j.intellij-info.txt"), lib.to_string()),
@@ -337,7 +338,7 @@ fn library_jars_follow_build_and_sync() {
     let mut e = Engine::new();
     let effects = java_sync(&mut io, &mut e, false, true);
     let jars = library_jars(&io);
-    assert!(jars.iter().any(|j| j.ends_with("/header_guava.jar")), "interface jar: {jars:?}");
+    assert!(jars.iter().any(|j| j.ends_with("/libguava-hjar.jar")), "interface jar: {jars:?}");
     let notes: Vec<&Effect> = effects
         .iter()
         .filter(|e| matches!(e, Effect::Notify { title, .. } if title == "Run Build and Sync to resolve libraries"))
@@ -359,7 +360,7 @@ fn library_jars_follow_build_and_sync() {
     // Build and Sync: class jars, no hint.
     let effects = java_sync(&mut io, &mut e, true, false);
     let jars = library_jars(&io);
-    assert!(jars.iter().any(|j| j.ends_with("/processed_guava.jar")), "class jar: {jars:?}");
+    assert!(jars.iter().any(|j| j.ends_with("/libguava.jar")), "class jar: {jars:?}");
     assert!(!notifications(&effects).iter().any(|n| n.contains("Build and Sync")));
 }
 

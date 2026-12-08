@@ -36,8 +36,8 @@
     },
     "writeEclipseFiles": {
       "type": "boolean",
-      "title": "Write .project/.classpath",
-      "description": "Generate Eclipse .project/.classpath for the Java language server when Java/Kotlin targets exist.",
+      "title": "Write .project/.classpath and workspace.json",
+      "description": "Generate Eclipse .project/.classpath for the Java language server (jdtls) when Java/Kotlin targets exist, and workspace.json for the Kotlin language server (kotlin-lsp) when Kotlin targets exist.",
       "default": true
     },
     "writePyrightConfig": {

@@ -13,7 +13,7 @@ fn sr(path: &str, test: bool, excluding: &[&str]) -> SourceRoot {
 }
 
 fn lib(name: &str, class: &str, src: Option<&str>) -> JvmLibrary {
-    JvmLibrary { name: name.into(), class_jar: class.into(), source_jar: src.map(str::to_string) }
+    JvmLibrary { name: name.into(), class_jar: class.into(), source_jar: src.map(str::to_string), ..Default::default() }
 }
 
 /// The JVM model `gd_sync::model::build` gives for the hand-written ws-multilang set (gd-sync `model/tests.rs`).
@@ -46,6 +46,7 @@ fn multilang_jvm() -> JvmModel {
         java_level: Some("11".into()),
         jdk_home: Some("/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64".into()),
         kotlin_present: true,
+        modules: Vec::new(),
     }
 }
 
@@ -638,11 +639,11 @@ fn gitignore_cases() {
     let all = GITIGNORE_ENTRIES;
     assert_eq!(
         gitignore_patch(None, &all).unwrap(),
-        "# gleisdreieck (Bazel)\n/.bazelbsp/\n/.project\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n"
+        "# gleisdreieck (Bazel)\n/.bazelbsp/\n/.project\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n/workspace.json\n"
     );
     assert_eq!(
         gitignore_patch(Some("/bazel-*\n.bazelbsp\n.project/\n# /.classpath\n!/pyrightconfig.json"), &all).unwrap(),
-        "/bazel-*\n.bazelbsp\n.project/\n# /.classpath\n!/pyrightconfig.json\n\n# gleisdreieck (Bazel)\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n"
+        "/bazel-*\n.bazelbsp\n.project/\n# /.classpath\n!/pyrightconfig.json\n\n# gleisdreieck (Bazel)\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n/workspace.json\n"
     );
     let full = gitignore_patch(None, &all).unwrap();
     assert_eq!(gitignore_patch(Some(&full), &all), None);

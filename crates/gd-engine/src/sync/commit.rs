@@ -15,7 +15,8 @@ pub(crate) const FLAG_FIRST_SYNC: &str = "first-sync-notified";
 pub(crate) const FLAG_FORMATTER_HINT: &str = "formatter-hint";
 
 /// The `.gitignore` entries `gitignore-add` adds (§4.2.6, only what this plugin generated): `/.bazelbsp/` when it
-/// exists (the aspect and the Go packages driver script), `/bazel-ide-out/` once `.classpath` was written and
+/// exists (the aspect and the Go packages driver script), `/bazel-ide-out/` once `.classpath` was written,
+/// `/workspace.json` once it was written (kotlin-lsp watches it itself, so ignoring it costs no reloads) and
 /// `/.openidea/settings.toml` once it points `GOPACKAGESDRIVER` at our script (an absolute, per-machine path). The language-server files themselves are not ignored
 /// (the IDE stops delivering changes of ignored files, so jdtls / pyright would not reload them).
 ///
@@ -28,6 +29,10 @@ pub(crate) fn gitignore_entries(cx: &mut JobCx<'_>) -> Vec<&'static str> {
     }
     if cx.meta.written.contains_key(DOT_CLASSPATH) {
         entries.push("/bazel-ide-out/");
+    }
+    // kotlin-lsp watches workspace.json itself (no client file events needed); it holds per-machine paths.
+    if cx.meta.written.contains_key(crate::model_write::WORKSPACE_JSON) {
+        entries.push(gd_model_writers::kotlin_lsp::GITIGNORE_ENTRY);
     }
     // A22: settings that carry this machine's absolute packages-driver path.
     let settings = cx.io.read_project_file(cx.root, crate::model_write::SETTINGS_TOML).ok();

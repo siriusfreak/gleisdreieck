@@ -16,6 +16,7 @@ activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", 
 required = ["project.read", "events", "storage"]
 optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.write",
             "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls",
+            "lsp:kotlin-lsp",
             "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon",
             "process:/bin/chmod"]
 
@@ -23,13 +24,14 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
 "process:bazelisk" = "Same as bazel, when you use bazelisk as the launcher."
 "process:buildifier" = "Formats BUILD, .bzl and MODULE.bazel files with buildifier (Reformat Code, after selecting the plugin formatter)."
-"project.write" = "Writes the IntelliJ aspect into .bazelbsp/, the default project view, and Java/Python language-server files (.project, .classpath, pyrightconfig.json). Other files only when you click an action."
-"fs.read:~/.cache/bazel" = "Reads sync results, test reports and compiler messages from Bazel's default output directory on Linux."
-"fs.read:/private/var/tmp" = "Reads sync results, test reports and compiler messages from Bazel's default output directory on macOS."
+"project.write" = "Writes the IntelliJ aspect into .bazelbsp/, the default project view, and the language-server files for Java, Kotlin and Python (.project, .classpath, workspace.json, pyrightconfig.json). Other files only when you click an action."
+"fs.read:~/.cache/bazel" = "Reads sync results, test reports and compiler messages when your Bazel output base is under ~/.cache/bazel: Bazel's default on Linux, and on any OS with --output_user_root=~/.cache/bazel. Without a grant that covers your output base the sync is query-only: no Java, Kotlin or Python model."
+"fs.read:/private/var/tmp" = "Reads sync results, test reports and compiler messages when your Bazel output base is under /private/var/tmp, Bazel's default on macOS. Without a grant that covers your output base the sync is query-only: no Java, Kotlin or Python model."
 "run.output" = "Turns compiler errors printed by Bazel runs in the Run window into editor problems."
 "clipboard" = "Copies Bazel target labels."
 "editor.read" = "Finds the Bazel target under the caret for Copy Label, Jump to BUILD and Build/Target actions."
-"lsp:jdtls" = "Asks the Java language server to reload the generated .classpath after a sync."
+"lsp:jdtls" = "Asks the Java language server to reload the generated .classpath after a sync, and checks whether it is running when you open a Java file."
+"lsp:kotlin-lsp" = "Asks the Kotlin language server (kotlin-lsp) to re-read the generated workspace.json after the first sync, and checks whether it is running when you open a Kotlin file."
 "ipc:~/.cache/gleisdreieck/run/*" = "Talks to gleisdreieck-daemon, a background helper you install separately that indexes large Bazel repositories, runs syncs and builds, and answers target searches."
 "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
 "process:gleisdreieck-daemon" = "Starts gleisdreieck-daemon for the open Bazel workspace when it is not running yet."
@@ -189,6 +191,9 @@ title = "Bazel: Configure Go Packages Driver (gopls)"
 [[contributes.commands]]
 id = "gitignore-add"
 title = "Bazel: Add Generated Files to .gitignore"
+[[contributes.commands]]
+id = "gitignore-unignore"
+title = "Bazel: Stop Ignoring Language Server Files in .gitignore"
 [[contributes.commands]]
 id = "show-log"
 title = "Bazel: Show Log"

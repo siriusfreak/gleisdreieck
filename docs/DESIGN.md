@@ -99,10 +99,10 @@ MVP; **Host Hn** = impossible or unreasonable without host change *Hn* (§1.4), 
 | A17 | Gazelle pre-sync (`gazelle_target`) | `bazel run <label>` job | MVP | |
 | A18 | Snapshot persistence (skip sync on restart) | sharded JSON in `fs::plugin_dir()` + `storage` meta | MVP | ≤ 16 MiB per file → sharded |
 | A19 | Auto-sync on startup when no snapshot / execroot changed | setting `syncOnOpen` | MVP | |
-| A20 | Java/Kotlin modules, source roots, libraries, JDK → IDE | Eclipse `.project` + `.classpath` (live), `[languages.java] jdk` once | MVP | Kotlin: jars only (A23) |
+| A20 | Java/Kotlin modules, source roots, libraries, JDK → IDE | Eclipse `.project` + `.classpath` (live), `[languages.java] jdk` once | MVP | jdtls sees Kotlin as jars; kotlin-lsp gets `workspace.json` (A23) |
 | A21 | Python source roots, external site-packages, interpreter | `pyrightconfig.json` (live); `[languages.python] interpreter` once | MVP | never clobber a user-owned file |
 | A22 | Go packages for gopls | rules_go's packages driver: `.bazelbsp/gopackagesdriver.sh` + `GOPACKAGESDRIVER` and gopls `directoryFilters` via settings.toml once ("Configure Go", §4.2.6) | MVP | executable bit: daemon mode 0755; in-IDE optional `process:/bin/chmod`, else the user runs the shown `chmod`; reopen needed ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)) |
-| A23 | Kotlin code insight | kotlin-lsp imports Gradle/Maven only | Host H1 | interim: Kotlin jars on Java `.classpath` |
+| A23 | Kotlin code insight | kotlin-lsp's JSON importer: `<project root>/workspace.json` (live; `gd_model_writers::kotlin_lsp`), one module per group of imported JVM targets sharing a source root, transitive module/library dependencies, `associates` → friend modules, Bazel toolchain JDK as SDK; written when the model has Kotlin; optional `lsp:kotlin-lsp` sends `intellij/reloadWorkspace` once per session | MVP (0.1.2) | strict decoder: only the keys verified against kotlin-server 271 (docs/research/jvm-spike.md §4); JetBrains calls the JSON import temporary; Kotlin jars stay on `.classpath` for Java → Kotlin in jdtls |
 | A24 | C/C++ (`compile_commands.json`) | aquery `CppCompile` → own generator, or hedron `refresh_all` | Later | never write `buildServer.json`; aquery output must be parsed memory-bounded (no `streamed_jsonproto`, U-21) |
 | A25 | Scala (Metals/BSP) | — | Host H1 | out of scope |
 | A26 | Exclude `bazel-*` and `-dir` project-view entries | settings.toml `[projectStructure] excluded` (once, reopen); `.project` resource filter (live) | MVP | symlinked dirs are already not indexed |
@@ -2317,12 +2317,26 @@ otherwise it is user-owned → do not touch; one notification offering an explic
   - `kind="src"` per source root (package roots; rules_java segment convention `java/`, `javatests/`, `src/`, `testsrc/`,
     Maven `src/{main,test}/{java,kotlin}`; otherwise derived from the `package` declaration; nested roots get
     `excluding="child/"`; `test="true"` attribute when every owning target is a test).
-  - `kind="lib"` for jars of JVM dependencies that are not imported modules (external or beyond `import_depth`), of
-    generated/annotation-processing jars, and Kotlin stdlib jars: class jar = `binary_jars[0]` after a "Build and Sync",
-    otherwise `interface_jars[0]` (exists after analysis-only syncs? [U-12]); `sourcepath` = `source_jars[0]`. All absolute
-    (`exec_root`/`output_base` based; jdtls reads them itself, no plugin grant needed).
+  - `kind="lib"` for jars of JVM dependencies that are not imported modules (external or beyond `import_depth`, or
+    modules whose sources all lie in excluded directories or outside the project root), of generated/annotation-processing
+    jars, of non-test modules jdtls cannot read from sources (Kotlin, Scala, generated sources: jdtls' only view of their
+    classes), and Kotlin stdlib jars: class jar = `binary_jars[0]` after a "Build and Sync", otherwise
+    `interface_jars[0]` (exists after analysis-only syncs? [U-12]); rules_jvm_external's `header_`/`processed_` jars are
+    replaced by the downloaded jar under `<output_base>/external/<repo>/…` (exists after the fetch); `sourcepath` =
+    `source_jars[0]`. All absolute (`exec_root`/`output_base` based; jdtls reads them itself, no plugin grant needed).
+    Order: by name, except that the versions of one artifact (same target name in two repositories) are adjacent with
+    the one most modules reach first (jdtls takes a type from the first entry); conflicts go to `ProjectModel.warnings`
+    (logged as `model: …`).
   - `kind="con"` JRE container `JavaSE-<level>`; `kind="output" path="bazel-ide-out"`.
   - Afterwards, with `lsp:jdtls`, send `java/projectConfigurationUpdate` for the root `.project` URI (best effort).
+  - **kotlin-lsp** (A23, model has Kotlin): `workspace.json` (`gd_model_writers::kotlin_lsp`): modules =
+    `JvmModel.modules` (imported JVM targets grouped by shared source roots, transitive module and library
+    dependencies, Kotlin stdlib first, friends from `associates`, compiler settings), libraries = the model's
+    libraries without module output jars, `sdks` = the toolchain JDK. Ownership as above; JSON has no comment, so the
+    explicit request replaces a user-owned file only when `kotlin_lsp::looks_generated`. With `lsp:kotlin-lsp` the
+    plugin sends `intellij/reloadWorkspace` once per session.
+  - A sync that ends without writing these files (query-only route, settings off, no `project.write`, write errors)
+    warns with the reason and keeps it in the status tooltip.
 - **Python** (`writePyrightConfig`, model has Python targets): `pyrightconfig.json` with `include ["."]`,
   `exclude ["**/node_modules","**/__pycache__","**/.*","bazel-*",".bazelbsp"]`, `extraPaths` = import roots
   (`<pkg>/<imports>`), `bazel-bin`, external `site-packages` dirs (absolute).

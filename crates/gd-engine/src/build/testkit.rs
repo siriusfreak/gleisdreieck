@@ -115,6 +115,24 @@ pub(crate) fn commit_sync(io: &mut FakeIo, model: ProjectModel, outcome: Outcome
     meta.save(io).unwrap();
 }
 
+/// A model with a Kotlin module (kotlin-lsp `workspace.json`) on top of [`sample_model`].
+pub(crate) fn sample_kotlin_model() -> ProjectModel {
+    use gd_sync::model::{JvmModule, KotlinOpts};
+    let mut m = sample_model();
+    if let Some(j) = m.java.as_mut() {
+        j.kotlin_present = true;
+        j.modules = vec![JvmModule {
+            name: "app".into(),
+            roots: vec!["app/src/main/java".into()],
+            libraries: vec!["guava".into()],
+            kotlin: Some(KotlinOpts { language_version: Some("2.1".into()), ..Default::default() }),
+            ..Default::default()
+        }];
+    }
+    m.warnings = vec!["2 libraries are on the classpath in more than one version".into()];
+    m
+}
+
 /// A model with a Java source root, a library and a Python path.
 pub(crate) fn sample_model() -> ProjectModel {
     use gd_sync::model::{JvmLibrary, JvmModel, PyModel, SourceRoot};
@@ -128,10 +146,12 @@ pub(crate) fn sample_model() -> ProjectModel {
                 name: "guava".into(),
                 class_jar: format!("{FAKE_OUTPUT_BASE}/external/maven/guava.jar"),
                 source_jar: Some(format!("{FAKE_OUTPUT_BASE}/external/maven/guava-sources.jar")),
+                ..Default::default()
             }],
             java_level: Some("21".into()),
             jdk_home: Some("/jdk/21".into()),
             kotlin_present: false,
+            modules: Vec::new(),
         }),
         python: Some(PyModel {
             extra_paths: vec!["python/libs".into(), "bazel-bin".into()],

@@ -225,6 +225,8 @@ pub struct FakeIo {
     load_errors: Vec<String>,
     spawn_error: Option<IoError>,
     fail_storage: bool,
+    /// Project-relative paths whose writes fail (an editor with unsaved changes: the host's `check_unsaved`).
+    unsaved: BTreeSet<String>,
 }
 
 impl Default for FakeIo {
@@ -279,6 +281,7 @@ impl FakeIo {
             load_errors: Vec::new(),
             spawn_error: None,
             fail_storage: false,
+            unsaved: BTreeSet::new(),
         }
     }
 
@@ -468,6 +471,11 @@ impl FakeIo {
     /// A data-dir file.
     pub fn data_file(&self, name: &str) -> Option<&str> {
         self.data_files.get(name).map(String::as_str)
+    }
+
+    /// Makes writes of a project-relative file fail as the host does for a file open with unsaved changes.
+    pub fn set_unsaved(&mut self, rel: &str) {
+        self.unsaved.insert(rel.to_string());
     }
 
     /// While `on`, every `storage_set` fails (host storage errors).
@@ -786,6 +794,9 @@ impl HostIo for FakeIo {
     fn write_project_file(&mut self, root: &str, rel: &str, text: &str) -> Result<(), IoError> {
         if !self.has_capability("project.write") {
             return Err(IoError::Denied("project.write".into()));
+        }
+        if self.unsaved.contains(rel) {
+            return Err(IoError::Invalid(format!("{rel} has unsaved changes")));
         }
         self.write_log.push(("project".into(), rel.to_string()));
         self.project_files.insert(gd_core::paths::join(root, rel), text.to_string());

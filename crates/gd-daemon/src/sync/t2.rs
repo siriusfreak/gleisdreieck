@@ -882,6 +882,9 @@ impl Sync {
                 for d in &p.degraded {
                     tip.push_str(&format!(" · {d}"));
                 }
+                if let Some(n) = &fin.model_note {
+                    tip.push_str(&format!(" · {n}"));
+                }
                 let (text, tooltip) = match &outcome {
                     Outcome::Partial { .. } if too_large_events > 0 => {
                         self.notify(
@@ -1131,6 +1134,8 @@ pub struct Finished {
     pub model: gd_sync::model::ProjectModel,
     /// Labels in the graph.
     pub targets: usize,
+    /// Why the language-server files are not (completely) on disk, for the status tooltip.
+    pub model_note: Option<String>,
 }
 
 fn write_lines(p: &Path, lines: impl Iterator<Item = String>) -> std::io::Result<()> {
@@ -1279,6 +1284,7 @@ pub fn finish_sync(
         },
     )?;
     let s = &f.consent.settings.wire;
+    let mut model_note: Option<String> = None;
     if (s.write_eclipse || s.write_pyright) && f.consent.may_write_project() {
         if s.write_eclipse
             && !built
@@ -1307,7 +1313,22 @@ pub fn finish_sync(
         }
         let want = model::Want { eclipse: s.write_eclipse, pyright: s.write_pyright, explicit: false };
         let rep = write_model_files(ctx, f.root, &m, &f.prepared.prefix, want);
+        log.extend(m.warnings.iter().map(|w| format!("model: {w}")));
         log.extend(rep.log_lines());
+        if !rep.errors.is_empty() {
+            model_note = Some(format!("language-server files not written ({})", rep.errors.join("; ")));
+            ctx.notify(
+                Audience::Root(f.root.to_string()),
+                Level::Error,
+                "Language-server files could not be written",
+                &format!(
+                    "{}\nSave or close the file if it is open with unsaved changes, then run Regenerate.",
+                    rep.errors.join("\n")
+                ),
+                vec![action("Regenerate", "write-model"), action("Show log", "show-log")],
+                None,
+            );
+        }
         if !rep.user_owned.is_empty() {
             ctx.notify(
                 Audience::Root(f.root.to_string()),
@@ -1324,11 +1345,36 @@ pub fn finish_sync(
             );
         }
     }
+    let has_model = m.java.is_some() || m.python.is_some();
+    let reason = if !has_model {
+        None
+    } else if !(s.write_eclipse || s.write_pyright) {
+        Some("settings writeEclipseFiles and writePyrightConfig are off")
+    } else if !f.consent.may_write_project() {
+        Some("'project.write' is not granted")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        log.push(format!("language-server files not written: {reason}"));
+        model_note = Some(format!("language-server files not written: {reason}"));
+        ctx.notify(
+            Audience::Root(f.root.to_string()),
+            Level::Warning,
+            "Language-server files were not written",
+            &format!(
+                "The Bazel sync finished, but {reason}. Without .classpath, workspace.json and pyrightconfig.json, \
+                 Java, Kotlin and Python navigation work only within open files."
+            ),
+            vec![action("Show log", "show-log")],
+            Some("model-not-written"),
+        );
+    }
     if let Some(d) = &m.go_driver {
         go_after_sync(ctx, f.root, d, f.consent.may_write_project(), &mut log);
     }
     let _ = (f.job, f.session);
-    Ok(Finished { log, model: m, targets })
+    Ok(Finished { log, model: m, targets, model_note })
 }
 
 /// A22 after a sync: the script kept current (mode 0755) and the "Configure Go" notification once per project.
