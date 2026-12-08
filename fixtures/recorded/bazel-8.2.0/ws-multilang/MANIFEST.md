@@ -99,5 +99,10 @@ empty chunk carries the delay until exit), `exit`, `duration_ms`, `writes` (file
 | `run-scripts/go-test.sh` | `bazel run --script_path` of `//go:test`, exit 0 |
 | `run-scripts/cpp-binary.sh` | `bazel run --script_path` of `//cpp:binary`, exit 0 |
 | `run-scripts/cpp-test.sh` | `bazel run --script_path` of `//cpp:test` with --test_sharding_strategy=disabled, exit 0 |
+| `package_list-rules_java.txt` | stdout of `query --output=package --keep_going --order_output=no -- @rules_java//...` (no `--consistent_labels`: apparent `@rules_java//pkg`), exit 0 |
+| `package_list-rules_java-consistent.txt` | the same with `--consistent_labels` (canonical `@@rules_java+//pkg`, the daemon's T1 package list), exit 0 |
+| `package_list-main-consistent.txt` | stdout of `query --output=package --keep_going --order_output=no --consistent_labels -- //...` (`@@//pkg`), exit 0 |
+
+The three `package_list-*.txt` files were captured on 2026-12-08 after the recording above (same Bazel, same fixture, normalisation not needed: package names only), without transcripts; `scripts/record-fixtures.sh` now records them as the last transcripts of ws-multilang.
 
 Sizes: 1388 KiB total before trimming; trimmed files are listed above.

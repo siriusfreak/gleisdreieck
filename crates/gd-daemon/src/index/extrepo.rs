@@ -7,7 +7,11 @@
 //! `bazel` run of a workspace without one writes it) or records an unchanged repository re-indexes nothing. A repository
 //! whose lockfile entry changed but which Bazel did not fetch again yet is re-checked on its next use.
 //!
-//! The output base comes from one `bazel info output_base` on the main lane (P2), asked the first time it is needed.
+//! The output base comes from one `bazel info output_base` on the main lane (P2), asked the first time it is needed;
+//! so does the root module's repository mapping (`mod dump_repo_mapping ""`, [`crate::query::repos::RepoNames`]): a
+//! request names a repository by its apparent name (`@rules_java`), the index and Bazel's `external/` directory by its
+//! canonical one (`rules_java+` on Bazel 8/9, `rules_java~` on 7, `rules_jvm_external++maven+maven` for `@maven`). The
+//! mapping is asked again after the lockfile changed and persisted in `<state>/t0/repo_names.json`.
 
 use super::{Driver, Msg};
 use crate::lanes::{After, AttemptCx, AttemptEnd, Disposition, JobBody, JobSpec, LaneChoice, Prio};
@@ -29,12 +33,23 @@ pub struct ExtState {
     markers: std::collections::BTreeMap<String, u64>,
     /// Indexed repositories named by a lockfile diff while their fetched contents were unchanged: re-checked on use.
     suspect: BTreeSet<String>,
+    /// `mod dump_repo_mapping ""` was submitted in this daemon run (since the last lockfile change).
+    names_asked: bool,
+    /// Its answer arrived (or it failed: WORKSPACE mode, no mapping), so names can be resolved.
+    names_known: bool,
 }
 
-/// fnv1a64 of Bazel's marker file of the fetched repository `canonical` (`None`: not fetched or unreadable).
+/// fnv1a64 of Bazel's marker file of the fetched repository `canonical`, or, for a repository served from the repo
+/// contents cache (Bazel 9 default: `external/<name>` is a symlink into `<cache>/repos/v1/contents/<hash>/<uuid>` and
+/// there is no marker file), of the symlink's target, which changes when Bazel fetches other contents (`None`: not
+/// fetched or unreadable).
 pub fn marker_hash(output_base: &Path, canonical: &str) -> Option<u64> {
-    let bytes = std::fs::read(output_base.join("external").join(format!("@{canonical}.marker"))).ok()?;
-    Some(gd_core::fnv1a64(&bytes))
+    let ext = output_base.join("external");
+    if let Ok(bytes) = std::fs::read(ext.join(format!("@{canonical}.marker"))) {
+        return Some(gd_core::fnv1a64(&bytes));
+    }
+    let target = std::fs::read_link(ext.join(canonical)).ok()?;
+    ext.join(canonical).is_dir().then(|| gd_core::fnv1a64(target.as_os_str().as_encoded_bytes()))
 }
 
 impl ExtState {
@@ -87,6 +102,60 @@ impl ExtState {
     pub fn output_base(&self) -> Option<&Path> {
         self.output_base.as_deref()
     }
+
+    /// Repositories with a base in the store (a restarted daemon does not index them again on their next use).
+    pub fn restore(&mut self, indexed: impl IntoIterator<Item = String>) {
+        self.indexed.extend(indexed);
+    }
+
+    /// The repository mapping may have changed (lockfile changed): asked again on the next use of a repository.
+    pub fn mapping_changed(&mut self) {
+        self.names_asked = false;
+        self.names_known = false;
+        self.unfetched.clear();
+    }
+}
+
+/// `<state>/t0/repo_names.json`: the apparent → canonical names last known.
+pub fn names_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("t0").join("repo_names.json")
+}
+
+/// End of the `mod dump_repo_mapping ""` job (`map` `None`: failed, e.g. WORKSPACE mode; `cancelled`: asked again on
+/// the next use of a repository).
+pub struct NamesEnd {
+    pub map: Option<std::collections::BTreeMap<String, String>>,
+    pub cancelled: bool,
+}
+
+struct NamesBody {
+    tx: Sender<Msg>,
+    out: Vec<u8>,
+}
+
+impl JobBody for NamesBody {
+    fn command(&mut self, _cx: &AttemptCx<'_>) -> Result<Invocation, String> {
+        self.out.clear();
+        Ok(gd_bazel_cli::mod_dump_repo_mapping(&[""]))
+    }
+
+    fn stdout(&mut self, chunk: &[u8]) {
+        if self.out.len() < (16 << 20) {
+            self.out.extend_from_slice(chunk);
+        }
+    }
+
+    fn finished(&mut self, end: &AttemptEnd) -> After {
+        if end.disposition != Disposition::Final && !end.cancelled {
+            return After::Done;
+        }
+        let map = (end.code == Some(0))
+            .then(|| gd_bazel_cli::mod_out::parse_dump_repo_mapping(&String::from_utf8_lossy(&self.out), 1).ok())
+            .flatten()
+            .and_then(|v| v.into_iter().next());
+        let _ = self.tx.send(Msg::Names(NamesEnd { map, cancelled: end.cancelled }));
+        After::Done
+    }
 }
 
 /// End of the `bazel info output_base` job.
@@ -135,7 +204,8 @@ pub fn is_repo_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-+~".contains(&b))
 }
 
-/// The fetched repository among `name`, `name+`, `name~` (canonical spellings of Bazel 8 / 7 for a module).
+/// The fetched repository among `name`, `name+`, `name~` (canonical spellings of Bazel 8 / 7 for a module): a directory
+/// with a marker file, or a symlink into the repo contents cache (Bazel 9.3: no marker, [`marker_hash`]).
 pub fn fetched_repo(output_base: &Path, name: &str) -> Option<String> {
     let ext = output_base.join("external");
     let base = name.trim_start_matches('@');
@@ -144,11 +214,13 @@ pub fn fetched_repo(output_base: &Path, name: &str) -> Option<String> {
         cands.push(format!("{base}+"));
         cands.push(format!("{base}~"));
     }
-    cands.into_iter().find(|c| ext.join(c).is_dir() && ext.join(format!("@{c}.marker")).is_file())
+    cands.into_iter().find(|c| ext.join(c).is_dir() && marker_hash(output_base, c).is_some())
 }
 
 impl Driver {
-    /// A request named `@repo` (implicit indexing when fetched).
+    /// A request named `@repo` (implicit indexing when fetched). `repo` is canonical (`@@rules_java+//…` keys of the
+    /// read handlers) or apparent (`@rules_java`, typed labels): apparent names resolve through the repository mapping,
+    /// so the output base and the mapping are asked for first.
     pub(crate) fn touch_repo(&mut self, name: &str) {
         let name = name.split("//").next().unwrap_or(name).trim_start_matches('@').to_string();
         if !is_repo_name(&name)
@@ -161,20 +233,26 @@ impl Driver {
             self.reindex_if_refetched(&name);
             return;
         }
-        match self.ext.output_base.clone() {
-            Some(ob) => match fetched_repo(&ob, &name) {
-                Some(canonical) if !self.ext.indexed.contains(&canonical) => {
-                    self.queue_full(canonical, "fetched external repository".into());
-                    self.pump();
-                }
-                Some(canonical) => self.reindex_if_refetched(&canonical),
-                None => {
-                    self.ext.unfetched.insert(name);
-                }
-            },
+        let Some(ob) = self.ext.output_base.clone().filter(|_| self.ext.names_known) else {
+            self.ext.waiting.insert(name);
+            self.ask_output_base();
+            self.ask_names();
+            return;
+        };
+        // The mapping's canonical name (`""`: the root module's own name, the main repository), else the name itself
+        // and the `name+`/`name~` spellings of a module (WORKSPACE mode, names learned nowhere).
+        let mapped = self.query.repos().canonical(&name);
+        if mapped.as_deref() == Some("") {
+            return;
+        }
+        match fetched_repo(&ob, mapped.as_deref().unwrap_or(&name)) {
+            Some(canonical) if !self.ext.indexed.contains(&canonical) => {
+                self.queue_full(canonical, "fetched external repository".into());
+                self.pump();
+            }
+            Some(canonical) => self.reindex_if_refetched(&canonical),
             None => {
-                self.ext.waiting.insert(name);
-                self.ask_output_base();
+                self.ext.unfetched.insert(name);
             }
         }
     }
@@ -203,6 +281,66 @@ impl Driver {
             self.ext.asked = false;
             return;
         }
+        self.retry_waiting();
+    }
+
+    /// Asks for the root module's repository mapping (once per daemon run and lockfile state).
+    pub(crate) fn ask_names(&mut self) {
+        if self.ext.names_asked || !self.shared.may_run() {
+            return;
+        }
+        self.ext.names_asked = true;
+        let mut spec = JobSpec::new(JobKind::Index, "Index: repository names", Prio::P2);
+        spec.lane = LaneChoice::Main;
+        self.lanes.submit(spec, Box::new(NamesBody { tx: self.tx.clone(), out: Vec::new() }));
+    }
+
+    pub(crate) fn on_names(&mut self, e: NamesEnd) {
+        if e.cancelled {
+            // Not an answer (job.cancel, shutdown): the waiting touches keep waiting; the next use asks again.
+            self.ext.names_asked = false;
+            return;
+        }
+        self.ext.names_known = true;
+        match e.map {
+            Some(map) => {
+                crate::lifecycle::log::line(&format!("index: repository mapping: {} names", map.len()));
+                self.query.repos().replace(map);
+                self.save_names();
+            }
+            None => {
+                crate::lifecycle::log::line(
+                    "index: mod dump_repo_mapping failed (WORKSPACE mode?): repository names are taken as typed",
+                );
+            }
+        }
+        self.retry_waiting();
+    }
+
+    /// Records an apparent name learned from a package list.
+    pub(crate) fn learn_name(&mut self, apparent: &str, canonical: &str) {
+        if self.query.repos().learn(apparent, canonical) {
+            self.save_names();
+        }
+    }
+
+    fn save_names(&self) {
+        let path = names_path(&self.cfg.state_dir);
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Ok(bytes) = serde_json::to_vec(&self.query.repos().all())
+            && let Err(e) = crate::lifecycle::write_atomic(&path, &bytes)
+        {
+            crate::lifecycle::log::line(&format!("index: cannot write {}: {e}", path.display()));
+        }
+    }
+
+    /// Touches that waited for the output base and the mapping.
+    fn retry_waiting(&mut self) {
+        if self.ext.output_base.is_none() || !self.ext.names_known {
+            return;
+        }
         for n in std::mem::take(&mut self.ext.waiting) {
             self.touch_repo(&n);
         }
@@ -216,7 +354,14 @@ impl Driver {
             return Err(format!("not a repository name: {repo:?}"));
         }
         self.ext.unfetched.remove(&r);
-        let key = if self.ext.output_base.as_deref().and_then(|ob| fetched_repo(ob, &r)).is_some()
+        self.ask_names();
+        let mapped = self.query.repos().canonical(&r);
+        if mapped.as_deref() == Some("") {
+            return Err(format!("@{r} is the main repository"));
+        }
+        let key = if let Some(c) = mapped {
+            c
+        } else if self.ext.output_base.as_deref().and_then(|ob| fetched_repo(ob, &r)).is_some()
             || r.ends_with(['+', '~'])
         {
             self.ext.output_base.as_deref().and_then(|ob| fetched_repo(ob, &r)).unwrap_or(r)
@@ -273,6 +418,35 @@ mod tests {
         let mut blind = ExtState::default();
         blind.indexed("rules_java+");
         assert_eq!(blind.stale_among(&names), ["rules_java+"]);
+        let _ = std::fs::remove_dir_all(&ob);
+    }
+
+    /// Bazel 9.3.3 on ws-multilang: `external/rules_java+` is a symlink into the repo contents cache and there is no
+    /// `@rules_java+.marker`; the repository was taken as not fetched, so `@rules_java//` never indexed it.
+    #[cfg(unix)]
+    #[test]
+    fn repositories_of_the_contents_cache_are_fetched() {
+        let ob = tmp("cache");
+        let cache = ob.join("cache");
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(cache.join(d)).unwrap();
+        }
+        let link = ob.join("external").join("rules_cc+");
+        std::os::unix::fs::symlink(cache.join("a"), &link).unwrap();
+        assert_eq!(fetched_repo(&ob, "rules_cc").as_deref(), Some("rules_cc+"));
+        assert_eq!(fetched_repo(&ob, "@rules_cc+").as_deref(), Some("rules_cc+"));
+        // A plain directory without a marker is not (a fetch in progress); a dangling link neither.
+        assert_eq!(fetched_repo(&ob, "rules_java"), None);
+        std::os::unix::fs::symlink(cache.join("gone"), ob.join("external").join("x+")).unwrap();
+        assert_eq!(fetched_repo(&ob, "x"), None);
+        // Fetched again into other contents: the link's target changes, and so does the hash.
+        let mut st = ExtState { output_base: Some(ob.clone()), ..Default::default() };
+        st.indexed("rules_cc+");
+        let names: BTreeSet<String> = ["rules_cc+".to_string()].into();
+        assert!(st.stale_among(&names).is_empty(), "unchanged");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(cache.join("b"), &link).unwrap();
+        assert!(st.refetched("rules_cc+"));
         let _ = std::fs::remove_dir_all(&ob);
     }
 

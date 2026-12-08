@@ -17,6 +17,11 @@ launcher, released once and never rebuilt).
 - Daemon: a `MODULE.bazel.lock` written by Bazel during the first index (workspaces without one) no longer makes the
   next reconciliation re-query packages and re-index external repositories; an indexed external repository is indexed
   again only when Bazel fetched it again (its marker file changed).
+- Daemon: external repositories were indexed with 0 packages (Bazel 7.5–9.3 print a visible repository's packages
+  by apparent name, `@rules_java//pkg`, unless `--consistent_labels` is given). The package list now passes it, and
+  labels typed with an apparent name (`@rules_java//java:x`) resolve, complete (`@rul` offers `@rules_java//`) and
+  select sync scope through the root module's repository mapping, which is kept across daemon restarts. On Bazel 9,
+  repositories served from the repo contents cache (no marker file) now count as fetched, so they index on demand.
 
 ## 0.1.0 — 2026-12-08
 

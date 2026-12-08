@@ -242,6 +242,7 @@ pub(crate) enum Msg {
     Shard(t1_full::ShardMsg),
     Delta(Box<t1_delta::DeltaEnd>),
     Info(extrepo::InfoEnd),
+    Names(extrepo::NamesEnd),
     PutAspect { batch: Vec<gd_sync::reduce::InfoSummary>, reply: Sender<Result<u64, String>> },
     Flush(Sender<()>),
     Stop,
@@ -544,6 +545,9 @@ impl Driver {
             s.disk_bytes = disk;
         });
         d.install(None);
+        // Names typed labels resolve through before Bazel runs; repositories indexed by an earlier run.
+        d.query.repos().load(&extrepo::names_path(&d.cfg.state_dir));
+        d.ext.restore(d.store.snapshot().indexed_repos());
         d.start_walk(WalkPurpose::Startup);
         Ok(d)
     }
@@ -617,6 +621,7 @@ impl Driver {
             Msg::Shard(m) => self.on_shard(m),
             Msg::Delta(e) => self.on_delta(*e),
             Msg::Info(e) => self.on_info(e),
+            Msg::Names(e) => self.on_names(e),
             // Aspect summaries of a T2/T3 shard (§5.6.7 `put_aspect`): the store's writer is this thread.
             Msg::PutAspect { batch, reply } => {
                 let r = self.store.put_aspect(batch).map_err(|e| format!("index: cannot store aspect records: {e:?}"));

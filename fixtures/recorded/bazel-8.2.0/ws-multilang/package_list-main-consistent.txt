@@ -1,0 +1,10 @@
+@@//broken
+@@//cpp
+@@//go
+@@//java
+@@//kotlin
+@@//python
+@@//python/generated
+@@//python/libs/my_lib
+@@//python/libs/my_lib2
+@@//python/main

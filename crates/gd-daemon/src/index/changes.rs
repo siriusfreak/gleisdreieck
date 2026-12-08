@@ -547,6 +547,10 @@ impl Driver {
         };
         crate::lifecycle::log::line(&format!("index: {} changes ({why}) → {}", changes.len(), describe(&affected)));
         // Lockfile repository diffs also invalidate indexed external repositories.
+        if changes.iter().any(|c| c.path == "MODULE.bazel.lock") {
+            // New or changed modules: the apparent → canonical names are asked again on the next use.
+            self.ext.mapping_changed();
+        }
         if changes.iter().any(|c| c.path == "MODULE.bazel.lock")
             && let Ok(repos) = gd_sync::affected::changed_repos(lock_before.unwrap_or(""), lock_after.unwrap_or(""))
         {

@@ -1,0 +1,14 @@
+@rules_java//
+@rules_java//java
+@rules_java//java/bazel
+@rules_java//java/bazel/common
+@rules_java//java/bazel/rules
+@rules_java//java/common
+@rules_java//java/common/rules
+@rules_java//java/common/rules/impl
+@rules_java//java/private
+@rules_java//java/proto
+@rules_java//java/runfiles
+@rules_java//java/runfiles/src/main/java/com/google/devtools/build/runfiles
+@rules_java//java/toolchains
+@rules_java//toolchains

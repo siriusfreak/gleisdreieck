@@ -720,6 +720,105 @@ fn rpc_read_methods_and_index_events_through_the_server() {
         })
         .unwrap();
     assert!(job > 0);
+
+    // External repositories (post-release: every one was indexed with 0 packages, since Bazel prints the packages of
+    // a repository the root module sees by its apparent name without `--consistent_labels`; fake-bazel does too).
+    // `index.repo` by apparent name: the package list names the canonical repository, and labels typed with the
+    // apparent name resolve and complete against it.
+    assert!(wait_until(|| lanes.jobs(None).is_empty() && !ix.busy(), LONG));
+    let job = c
+        .call::<SyncStart>(&SyncStartParams {
+            root: root.clone(),
+            mode: SyncMode::Reindex { scope: ReindexScope::ExternalRepo { repo: "ext_000".into() } },
+            interactive: false,
+        })
+        .unwrap();
+    assert!(job > 0);
+    assert!(
+        wait_until(
+            || query.snapshot().is_ok_and(|s| s.indexed_repos().contains(&"ext_000+".to_string()))
+                && lanes.jobs(None).is_empty()
+                && !ix.busy(),
+            LONG
+        ),
+        "@@ext_000+ indexed"
+    );
+    let snap = query.snapshot().unwrap();
+    let ext_pkgs: Vec<String> = std::fs::read_to_string(env.gendir.join("query/ext/ext_000.ndjson"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|v| v.pointer("/rule/name").and_then(|n| n.as_str()).map(str::to_string))
+        .filter_map(|l| l.split_once("//").and_then(|(_, r)| r.split_once(':')).map(|(p, _)| p.to_string()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert!(!ext_pkgs.is_empty());
+    for p in &ext_pkgs {
+        assert!(snap.package("ext_000+", p).is_some(), "@@ext_000+//{p} indexed");
+    }
+    assert_eq!(query.repos().canonical("ext_000").as_deref(), Some("ext_000+"), "learned from the package list");
+    let pk = &ext_pkgs[0];
+    let comp = c
+        .call::<LabelComplete>(&CompleteParams {
+            prefix: "@ext_000//".into(),
+            from_pkg: String::new(),
+            limit: 50,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!comp.items.is_empty() && comp.items.iter().all(|i| i.text.starts_with("@ext_000//")), "{comp:?}");
+    assert!(comp.items.iter().any(|i| i.text == format!("@ext_000//{pk}")), "{comp:?}");
+    let targets = c
+        .call::<LabelComplete>(&CompleteParams {
+            prefix: format!("@ext_000//{pk}:"),
+            from_pkg: String::new(),
+            limit: 50,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!targets.items.is_empty(), "{targets:?}");
+    let ext_label = targets.items[0].text.clone();
+    assert!(ext_label.starts_with(&format!("@ext_000//{pk}:")), "{targets:?}");
+    let repos = c
+        .call::<LabelComplete>(&CompleteParams {
+            prefix: "@ext_0".into(),
+            from_pkg: String::new(),
+            limit: 50,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(repos.items.iter().any(|i| i.text == "@ext_000//"), "{repos:?}");
+    assert!(repos.items.iter().any(|i| i.text == "@@ext_000+//"), "{repos:?}");
+    let res =
+        c.call::<LabelResolve>(&ResolveParams { from_pkg: String::new(), labels: vec![ext_label.clone()] }).unwrap();
+    assert!(matches!(res[0], ResolutionWire::Target { .. }), "{res:?}");
+    let briefs = c.call::<methods::TargetBrief>(&LabelsParams { labels: vec![ext_label.clone()] }).unwrap();
+    assert!(briefs[0].as_ref().is_some_and(|b| b.label.starts_with("@@ext_000+//")), "{briefs:?}");
+    let in_pkg = c
+        .call::<PackageTargets>(&PackageTargetsParams { pkg: format!("@ext_000//{pk}"), ..Default::default() })
+        .unwrap();
+    assert!(!in_pkg.items.is_empty());
+    // By canonical name (the implicit path's key): `@@ext_001+//...`.
+    c.call::<SyncStart>(&SyncStartParams {
+        root: root.clone(),
+        mode: SyncMode::Reindex { scope: ReindexScope::ExternalRepo { repo: "ext_001+".into() } },
+        interactive: false,
+    })
+    .unwrap();
+    assert!(
+        wait_until(
+            || query.snapshot().is_ok_and(|s| s.indexed_repos().contains(&"ext_001+".to_string()))
+                && lanes.jobs(None).is_empty()
+                && !ix.busy(),
+            LONG
+        ),
+        "@@ext_001+ indexed"
+    );
+    let snap = query.snapshot().unwrap();
+    assert!(snap.repos().contains(&"ext_001+".to_string()));
+    let n = snap.stats();
+    assert!(n.packages > 0, "{n:?}");
     ix.shutdown();
     lanes.shutdown();
     server.stop();

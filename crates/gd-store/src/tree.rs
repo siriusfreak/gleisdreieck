@@ -175,8 +175,8 @@ impl Snapshot {
         v
     }
 
-    /// Repositories the index knows (indexed bases, ext labels, overlay), sorted.
-    fn repos(&self) -> Vec<String> {
+    /// External repositories the index knows (indexed bases, ext labels, overlay), canonical names, sorted.
+    pub fn repos(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for b in &self.bases.list {
             if !b.repo().is_empty() {
@@ -185,6 +185,15 @@ impl Snapshot {
             out.extend(b.ext_repos());
         }
         out.extend(self.ov.pkgs.values().filter(|p| !p.repo.is_empty()).map(|p| p.repo.clone()));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// External repositories with a base of their own (indexed by a full T1 of `@@repo//...`), sorted.
+    pub fn indexed_repos(&self) -> Vec<String> {
+        let mut out: Vec<String> =
+            self.bases.list.iter().filter(|b| !b.repo().is_empty()).map(|b| b.repo().to_string()).collect();
         out.sort();
         out.dedup();
         out

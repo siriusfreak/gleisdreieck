@@ -360,7 +360,8 @@ impl Sync {
             );
         }
         let allow_manual = p.view.view().allow_manual_targets_sync;
-        let mut sc = scope::compute(&snap, &patterns, allow_manual);
+        // Apparent repository names select the index's canonically keyed external targets.
+        let mut sc = scope::compute(&snap, &scope::canonical_patterns(&patterns, &p.mapping), allow_manual);
         let large = consent.settings.workspace.large_repo_targets.max(1);
         let token = CancelToken::new();
         let est = scope::estimate(&snap, &sc.ids, p.view.view().import_depth, large, &token);

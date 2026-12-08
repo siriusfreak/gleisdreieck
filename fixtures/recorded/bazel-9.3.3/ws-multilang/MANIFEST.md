@@ -64,5 +64,10 @@ empty chunk carries the delay until exit), `exit`, `duration_ms`, `writes` (file
 | `dump_repo_mapping-multi.txt` | `mod dump_repo_mapping "" bazel_tools googletest+ platforms` |
 | `show_repo-all.txt` | `mod show_repo` (text) of all repos visible from the main repo, exit 0 |
 | `show_repo-all.ndjson` | `mod show_repo --output=streamed_jsonproto` of the same repos, exit 0 |
+| `package_list-rules_java.txt` | stdout of `query --output=package --keep_going --order_output=no -- @rules_java//...` (no `--consistent_labels`: apparent `@rules_java//pkg`), exit 0 |
+| `package_list-rules_java-consistent.txt` | the same with `--consistent_labels` (canonical `@@rules_java+//pkg`, the daemon's T1 package list), exit 0 |
+| `package_list-main-consistent.txt` | stdout of `query --output=package --keep_going --order_output=no --consistent_labels -- //...` (`@@//pkg`), exit 3 |
+
+The three `package_list-*.txt` files were captured on 2026-12-08 after the recording above (same Bazel, same fixture, normalisation not needed: package names only), without transcripts; `scripts/record-fixtures.sh` now records them as the last transcripts of ws-multilang.
 
 Sizes: 456 KiB total before trimming; trimmed files are listed above.

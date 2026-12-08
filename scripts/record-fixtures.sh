@@ -457,6 +457,22 @@ extras_query_mod() {
   fi
 }
 
+# The daemon's T1 package list (`index_query::package_list_query`) of an external repository and of the main
+# repository, with and without `--consistent_labels` (Bazel prints apparent `@name//pkg` without it). Recorded last so
+# that the numbers of the other transcripts stay put.
+extras_package_lists() {
+  local pl=(query --output=package --keep_going --order_output=no)
+  rec query -- "${pl[@]}" -- @rules_java//...
+  cp "$CUR_RAW.stdout" "$STAGE/package_list-rules_java.txt"
+  out_note package_list-rules_java.txt "stdout of \`${pl[*]} -- @rules_java//...\` (apparent \`@rules_java//pkg\`), exit $RC"
+  rec query -- "${pl[@]}" --consistent_labels -- @rules_java//...
+  cp "$CUR_RAW.stdout" "$STAGE/package_list-rules_java-consistent.txt"
+  out_note package_list-rules_java-consistent.txt "the same with \`--consistent_labels\` (canonical names), exit $RC"
+  rec query -- "${pl[@]}" --consistent_labels -- //...
+  cp "$CUR_RAW.stdout" "$STAGE/package_list-main-consistent.txt"
+  out_note package_list-main-consistent.txt "\`${pl[*]} --consistent_labels -- //...\` (\`@@//pkg\`), exit $RC"
+}
+
 extras_build() {
   local multilang="$1"
   # Plain build of the project (build action of §4.3).
@@ -503,7 +519,7 @@ plan_ws_minimal() {
 plan_ws_multilang() {
   sync_sequence 1
   extras_query_mod
-  [[ "$PROFILE" == full ]] || return 0
+  [[ "$PROFILE" == full ]] || { extras_package_lists; return 0; }
   extras_build 1
   rec_build_error //broken:java //broken:kotlin //broken:cpp //broken:go
   rec_test java -- //java:test //java:failing_test
@@ -523,6 +539,7 @@ plan_ws_multilang() {
   rec_run_script cpp-binary //cpp:binary
   rec_run_script cpp-test //cpp:test --test_sharding_strategy=disabled
   rec_run_script cpp-test-sharded //cpp:test
+  extras_package_lists
 }
 
 plan_generic() {

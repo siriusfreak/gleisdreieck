@@ -334,6 +334,26 @@ pub fn t0_skipped_package(pkg: &str) -> bool {
         || pkg.split('/').any(|c| c == ".git" || c == ".bazelbsp")
 }
 
+/// Package paths of repository `repo` (`""` = main, else canonical) among the packages error lines named (S-14,
+/// [`ErrScan::failed`]): `pkg` for the main repository, `@@<name>//pkg` for an external one, where `name` is `repo` or
+/// an apparent name of it (Bazel's messages name packages canonically, but labels it echoes keep the typed form).
+pub(crate) fn failed_packages(
+    failed: &BTreeSet<String>,
+    repo: &str,
+    names: &crate::query::repos::RepoNames,
+) -> HashSet<String> {
+    failed
+        .iter()
+        .filter_map(|k| {
+            if repo.is_empty() {
+                return (!k.starts_with('@')).then(|| k.clone());
+            }
+            let (r, p) = k.trim_start_matches('@').split_once("//")?;
+            (r == repo || names.canonical(r).as_deref() == Some(repo)).then(|| p.to_string())
+        })
+        .collect()
+}
+
 /// The job body of the authoritative package list.
 pub struct PkgListBody {
     key: u64,
@@ -490,34 +510,44 @@ impl Driver {
             self.ready_status();
             return;
         }
-        if full.repo.starts_with('@') {
-            match e
-                .packages
-                .iter()
-                .find_map(|p| p.strip_prefix("@@").and_then(|r| r.split_once("//")).map(|(r, _)| r.to_string()))
-            {
-                Some(canonical) => full.repo = canonical,
-                None => {
-                    crate::lifecycle::log::line(&format!(
-                        "index: {}//... has no packages (exit {:?})",
-                        full.repo, e.code
-                    ));
-                    self.full = None;
-                    self.ready_status();
-                    return;
-                }
-            }
+        // An external repository's list names only that repository: canonically with `--consistent_labels`
+        // (`@@rules_java+//java`), by its apparent name without (`@rules_java//java`, what Bazel 7.5–9.3 print for a
+        // repository the root module sees, even for a `@@rules_java+//...` pattern; post-release, every external
+        // repository was indexed with 0 packages).
+        let asked = full.repo.clone();
+        let (shown, ext_packages) =
+            if asked.is_empty() { (None, Vec::new()) } else { index_query::external_packages(&e.packages) };
+        if let Some(apparent) = asked.strip_prefix('@').map(str::to_string) {
+            let canonical = shown
+                .clone()
+                .or_else(|| self.query.repos().canonical(&apparent).filter(|c| !c.is_empty()))
+                .or_else(|| self.ext.output_base().and_then(|ob| super::extrepo::fetched_repo(ob, &apparent)));
+            let Some(canonical) = canonical else {
+                crate::lifecycle::log::line(&format!(
+                    "index: @{apparent}//... has no packages or no known canonical name (exit {:?}, {} packages)",
+                    e.code,
+                    ext_packages.len()
+                ));
+                self.full = None;
+                self.ready_status();
+                return;
+            };
+            self.learn_name(&apparent, &canonical);
+            let Some(full) = self.full.as_mut() else { return };
+            full.repo = canonical;
+        } else if let Some(c) = shown.as_deref().filter(|c| !asked.is_empty() && *c != asked) {
+            crate::lifecycle::log::line(&format!("index: @@{asked}//... listed packages of @@{c}"));
         }
+        let Some(full) = self.full.as_mut() else { return };
         let repo = full.repo.clone();
         if repo.is_empty() {
             full.lockfile = Some(std::fs::read_to_string(self.cfg.workspace.join("MODULE.bazel.lock")).ok());
         }
         let mut local: Vec<String> = Vec::new();
         let mut packages: Vec<String> = if repo.is_empty() {
-            e.packages.into_iter().filter(|p| !p.starts_with("@@") && !t0_skipped_package(p)).collect()
+            e.packages.into_iter().filter(|p| !p.starts_with('@') && !t0_skipped_package(p)).collect()
         } else {
-            let prefix = format!("@@{repo}//");
-            e.packages.into_iter().filter_map(|p| p.strip_prefix(&prefix).map(str::to_string)).collect()
+            ext_packages
         };
         if !matches!(e.code, Some(0 | 3)) || (packages.is_empty() && repo.is_empty()) {
             crate::lifecycle::log::line(&format!(
@@ -693,9 +723,13 @@ impl Driver {
                 let repo = full.repo.clone();
                 let mut recs: Vec<PackageRecord> = Vec::with_capacity(pkgs.len());
                 let mut names: Vec<String> = Vec::with_capacity(pkgs.len());
-                for p in pkgs {
+                for mut p in pkgs {
                     if p.repo != repo {
-                        continue;
+                        // An apparent name (the shard query passes `--consistent_labels`; kept as a safety net).
+                        if repo.is_empty() || self.query.repos().canonical(&p.repo).as_deref() != Some(repo.as_str()) {
+                            continue;
+                        }
+                        p.repo = repo.clone();
                     }
                     if repo.is_empty() {
                         self.note_targets(&p.pkg, &p.targets);
@@ -774,10 +808,10 @@ impl Driver {
         let Some(full) = self.full.as_ref() else { return };
         let repo = full.repo.clone();
         let packages: Vec<String> = full.plan.shards.get(shard as usize).cloned().unwrap_or_default();
-        let ext_key = |p: &str| if repo.is_empty() { p.to_string() } else { format!("@@{repo}//{p}") };
+        let named = failed_packages(&err.failed, &repo, self.query.repos());
         let mut failed: BTreeSet<String> = BTreeSet::new();
         for p in &packages {
-            if err.failed.contains(&ext_key(p)) || too_large.contains(&(repo.clone(), p.clone())) {
+            if named.contains(p) || too_large.contains(&(repo.clone(), p.clone())) {
                 failed.insert(p.clone());
             }
         }
@@ -926,9 +960,15 @@ impl Driver {
                         crate::lifecycle::log::line(&format!("index: set_meta failed: {e:?}"));
                     }
                     let exts = self.t0.top_src_exts();
+                    // The value a restarted daemon reports for this base (its files' newest mtime), so that
+                    // `built_at_ms` stays put across a restart (daemon-e2e reopen `no-reindex`).
+                    let built_at = match super::base_built_at_ms(&self.cfg.store.dir) {
+                        0 => super::now_ms(),
+                        t => t,
+                    };
                     self.shared.update(|s| {
                         s.t1_complete = true;
-                        s.built_at_ms = super::now_ms();
+                        s.built_at_ms = built_at;
                         s.progress = None;
                         s.src_exts = exts;
                     });

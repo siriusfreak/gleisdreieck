@@ -8,6 +8,7 @@
 //! a package-path search, `@repo` labels) report it through [`QueryContext::set_touch`] so the indexer fills it lazily
 //! (§5.4.2 item 1) and announces `IndexChanged{packages}`.
 
+use super::repos::RepoNames;
 use crate::server::{DaemonState, HandlerTable, RequestCx};
 use gd_index::{
     CompleteMode, DirState, EdgeKind, EdgeMask, KindFilter, NodeKey, PageReq as IPageReq, Resolution, SearchFilter,
@@ -30,12 +31,24 @@ pub struct QueryContext {
     snapshot: RwLock<Option<Arc<Snapshot>>>,
     state: Arc<DaemonState>,
     touch: RwLock<Option<Touch>>,
+    repos: RepoNames,
 }
 
 impl QueryContext {
     /// An empty slot (`not_ready` until [`QueryContext::install`]).
     pub fn new(state: Arc<DaemonState>) -> QueryContext {
-        QueryContext { snapshot: RwLock::new(None), state, touch: RwLock::new(None) }
+        QueryContext { snapshot: RwLock::new(None), state, touch: RwLock::new(None), repos: RepoNames::default() }
+    }
+
+    /// Apparent → canonical repository names (filled by the indexer): labels typed with an apparent repository
+    /// (`@rules_java//java:x`) are looked up under the canonical name the index keys them by (`@@rules_java+//…`).
+    pub fn repos(&self) -> &RepoNames {
+        &self.repos
+    }
+
+    /// `label` in the form the index keys it by.
+    fn canon(&self, label: &str) -> String {
+        self.repos.canonical_or_same(label)
     }
 
     /// Installs the newest snapshot (and the generations in the reply headers). The previous snapshot is dropped after
@@ -202,6 +215,7 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
         let mut out = Vec::with_capacity(p.labels.len());
         let mut touch = Vec::new();
         for l in &p.labels {
+            let l = &c.canon(l);
             let b = match snap.target_id(l) {
                 Some(id) => Some(brief_wire(&snap, id)?),
                 None => None,
@@ -223,7 +237,7 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
         cx.computed_on(snap.generation(), snap.aspect_generation());
         let mut out = Vec::with_capacity(p.labels.len());
         for l in &p.labels {
-            let Some(id) = snap.target_id(l) else {
+            let Some(id) = snap.target_id(&c.canon(l)) else {
                 out.push(None);
                 continue;
             };
@@ -246,17 +260,19 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
         limit_list(&p.labels, 256, "labels")?;
         let snap = c.snapshot()?;
         cx.computed_on(snap.generation(), snap.aspect_generation());
+        let from_pkg = c.canon(&p.from_pkg);
         let mut touch = Vec::new();
         let out: Vec<ResolutionWire> = p
             .labels
             .iter()
             .map(|l| {
-                let r = snap.resolve(&p.from_pkg, l);
+                let l = &c.canon(l);
+                let r = snap.resolve(&from_pkg, l);
                 if r == Resolution::Unknown {
                     match pkg_of_label(l) {
                         Some((repo, _)) if !repo.is_empty() => touch.push(format!("@{repo}")),
                         Some((_, pk)) => touch.push(pk),
-                        None if l.starts_with(':') || !l.contains(':') => touch.push(p.from_pkg.clone()),
+                        None if l.starts_with(':') || !l.contains(':') => touch.push(from_pkg.clone()),
                         None => {}
                     }
                 }
@@ -274,14 +290,44 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
             let limit = (p.limit as usize).clamp(1, 100);
             let snap = c.snapshot()?;
             cx.computed_on(snap.generation(), snap.aspect_generation());
-            let mut comp = snap.complete(&p.prefix, &p.from_pkg, mode, limit, &cx.token).map_err(store_err)?;
+            // `@rules_java//ja` completes as `@@rules_java+//ja` (the index's key) and answers in the typed form.
+            let typed = c.repos.canonical_label(&p.prefix);
+            let prefix = typed.as_ref().map_or_else(|| p.prefix.clone(), |r| r.label.clone());
+            let from_pkg = c.canon(&p.from_pkg);
+            let mut comp = snap.complete(&prefix, &from_pkg, mode, limit, &cx.token).map_err(store_err)?;
+            if let Some(r) = &typed {
+                for i in &mut comp.items {
+                    i.text = r.back(&i.text);
+                }
+            } else if mode == CompleteMode::Labels
+                && let Some(rest) =
+                    p.prefix.trim().strip_prefix('@').filter(|r| !r.starts_with('@') && !r.contains("//"))
+            {
+                // `@rul` also offers the apparent names of the repositories the index knows (`@rules_java//`).
+                let known: HashSet<String> = snap.repos().into_iter().collect();
+                let names = c.repos.apparent_names(rest, |canonical| known.contains(canonical));
+                let shown: HashSet<String> = comp.items.iter().map(|i| i.text.clone()).collect();
+                let extra: Vec<gd_index::Completion> = names
+                    .into_iter()
+                    .map(|a| format!("@{a}//"))
+                    .filter(|t| !shown.contains(t))
+                    .map(|text| gd_index::Completion { text, kind: gd_index::CompletionKind::Repo, detail: None })
+                    .collect();
+                if !extra.is_empty() {
+                    comp.items.splice(0..0, extra);
+                    if comp.items.len() > limit {
+                        comp.items.truncate(limit);
+                        comp.complete = false;
+                    }
+                }
+            }
             if kinds != KindFilter::Any {
                 comp.items.retain(|i| {
                     i.kind != gd_index::CompletionKind::Target || {
                         let label = if i.text.starts_with(':') {
-                            format!("//{}{}", p.from_pkg, i.text)
+                            format!("//{}{}", from_pkg, i.text)
                         } else {
-                            i.text.clone()
+                            c.canon(&i.text)
                         };
                         snap.target_id(&label)
                             .and_then(|id| snap.brief(id).ok())
@@ -291,14 +337,14 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
             }
             // `//a/b:` or `:x` completes names of a package: fill it if it has T0 data only.
             let mut touch = Vec::new();
-            if let Some((pk, _)) = p.prefix.split_once(':') {
+            if let Some((pk, _)) = prefix.split_once(':') {
                 match pkg_of_label(&format!("{pk}:x")) {
                     Some((r, _)) if !r.is_empty() => touch.push(format!("@{r}")),
                     Some((_, pkg)) => touch.push(pkg),
-                    None if pk.is_empty() => touch.push(p.from_pkg.clone()),
+                    None if pk.is_empty() => touch.push(from_pkg.clone()),
                     None => {}
                 }
-            } else if let Some(r) = p.prefix.strip_prefix('@')
+            } else if let Some(r) = prefix.strip_prefix('@')
                 && let Some((repo, _)) = r.trim_start_matches('@').split_once("//")
             {
                 touch.push(format!("@{repo}"));
@@ -325,7 +371,7 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
         let (snap, st, restarted) = resume::<String>(cx, &c, &p.page)?;
         let (repo, pkg) = pkg_of_label(&format!(
             "{}:x",
-            if p.pkg.starts_with('@') || p.pkg.starts_with("//") { p.pkg.clone() } else { format!("//{}", p.pkg) }
+            if p.pkg.starts_with('@') || p.pkg.starts_with("//") { c.canon(&p.pkg) } else { format!("//{}", p.pkg) }
         ))
         .unwrap_or_default();
         let Some(pid) = snap.package(&repo, &pkg) else {
@@ -378,7 +424,7 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
         for s in strings {
             let looks_label = s.starts_with(':') || s.starts_with("//") || s.starts_with('@');
             if looks_label && s.len() < 1024 && seen.insert(s.clone()) {
-                labels.push((s.clone(), ResolutionWire::from(snap.resolve(&pkg, &s))));
+                labels.push((s.clone(), ResolutionWire::from(snap.resolve(&pkg, &c.canon(&s)))));
             }
         }
         let scanned = crate::index::scan::scan(&text, false);
@@ -533,10 +579,12 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
         let snap = c.snapshot()?;
         cx.computed_on(snap.generation(), snap.aspect_generation());
         let (repo, pkg) = match &p.target {
-            RevealTarget::Label { label } => pkg_of_label(label).ok_or_else(|| bad("not an absolute label"))?,
+            RevealTarget::Label { label } => {
+                pkg_of_label(&c.canon(label)).ok_or_else(|| bad("not an absolute label"))?
+            }
             RevealTarget::Package { pkg } => pkg_of_label(&format!(
                 "{}:x",
-                if pkg.starts_with('@') || pkg.starts_with("//") { pkg.clone() } else { format!("//{pkg}") }
+                if pkg.starts_with('@') || pkg.starts_with("//") { c.canon(pkg) } else { format!("//{pkg}") }
             ))
             .ok_or_else(|| bad("not a package"))?,
             RevealTarget::File { path } => {
@@ -562,7 +610,7 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
             Some(cur) => cur,
             None => {
                 let start = snap
-                    .node_id(&p.label)
+                    .node_id(&c.canon(&p.label))
                     .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("unknown label {:?}", p.label)))?;
                 GraphCursor::new(start, dir, mask, depth)
             }

@@ -12,9 +12,12 @@
 #
 #   e2e      daemon-e2e e2e: first open (root.open, first full T1, index vs <expected>/query/index.json), Sync
 #            (sync.start Full: model files, aspect files, run configurations, sync diagnostics vs <expected>/outputBase),
-#            build of the fixture's broken targets (diagnostics vs <expected>/build/diagnostics.txt)
+#            build of the fixture's broken targets (diagnostics vs <expected>/build/diagnostics.txt); ws-multilang:
+#            completing `@rules_java//` indexes the fetched external repository implicitly and completes its packages
+#            and targets (external_repo below)
 #   reopen   `gleisdreieck-daemon stop`, `ensure` again, daemon-e2e reopen: index served at once, base unchanged (no
-#            full T1), sync state, run configurations and model-file ownership survive (§13.3 item 3, U-30)
+#            full T1), sync state, run configurations and model-file ownership survive (§13.3 item 3, U-30), and
+#            `@rules_java//` completes at once without indexing the repository again
 #   scale    (with --gen) end-to-end Ref run on a generated workspace (`cargo xtask gen-scale … --emit
 #            workspace,query-ndjson`): daemon-e2e scale — first full T1, Sync of the whole workspace with an
 #            editor-class probe running, then the WP27 search/owners/lookup suite; results TSV for `daemon-e2e bench
@@ -60,7 +63,7 @@ RESULTS=""
 LARGE=10000000
 WSS=()
 
-usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "e2e-daemon: $*" >&2; exit 3; }
 log() { printf '== %s\n' "$*" >&2; }
 
@@ -154,6 +157,13 @@ pinned() {
   echo "$v"
 }
 
+# An external repository of the fixture, by apparent name (empty: none checked).
+external_repo() {
+  case "$1" in
+    ws-multilang) echo "rules_java" ;;
+  esac
+}
+
 broken_targets() {
   case "$1" in
     ws-minimal) echo "//broken:fails,//broken:depends_on_failure" ;;
@@ -189,23 +199,32 @@ run_ws() {
   export USE_BAZEL_VERSION; USE_BAZEL_VERSION="$(pinned "$copy")"
   # A fresh state per run: the index and the root's sync state of an earlier run would make this a reopen.
   rm -rf "$E2E_HOME/.cache/gleisdreieck/ws"
-  local socket rc
+  local socket rc ext
+  ext="$(external_repo "$ws")"
   log "$ws: ensure (Bazel $USE_BAZEL_VERSION)"
   socket="$(ensure_daemon "$copy" "$out/ensure.json")" || { fail "$ws ensure" "$(head -c 300 "$out/ensure.json")"; return; }
   if wanted e2e; then
     log "$ws: daemon-e2e e2e"
     rc=0
     "$BIN/daemon-e2e" e2e --socket "$socket" --workspace "$copy" --golden "$exp" --out "$out/e2e" \
-      --build "$(broken_targets "$ws")" --timeout-s "$TIMEOUT" 2>&1 | tee "$out/e2e.log" || rc=$?
+      --build "$(broken_targets "$ws")" --timeout-s "$TIMEOUT" ${ext:+--external "$ext"} 2>&1 \
+      | tee "$out/e2e.log" || rc=$?
     if ((rc == 0)); then pass "$ws e2e"; else fail "$ws e2e" "daemon-e2e exit $rc (see $out/e2e.log)"; fi
   fi
   if wanted reopen && [[ -f "$out/e2e/report.json" ]]; then
     log "$ws: restart the daemon and reopen"
-    launcher stop --project "$copy" > "$out/stop.json" 2>&1 || true
+    # A daemon with jobs running refuses a plain stop (Busy): retry, so that reopen really checks a restarted daemon.
+    local tries=0
+    until launcher stop --project "$copy" > "$out/stop.json" 2>&1 && grep -q '"stopped":true' "$out/stop.json"; do
+      ((++tries < 60)) || { fail "$ws reopen" "the daemon did not stop: $(head -c 300 "$out/stop.json")"; return; }
+      sleep 1
+    done
     socket="$(ensure_daemon "$copy" "$out/ensure2.json")" || { fail "$ws reopen" "ensure after stop failed"; return; }
+    grep -q '"started":true' "$out/ensure2.json" \
+      || { fail "$ws reopen" "ensure after stop found the old daemon: $(head -c 300 "$out/ensure2.json")"; return; }
     rc=0
     "$BIN/daemon-e2e" reopen --socket "$socket" --workspace "$copy" --previous "$out/e2e/report.json" \
-      --out "$out/reopen" 2>&1 | tee "$out/reopen.log" || rc=$?
+      --out "$out/reopen" ${ext:+--external "$ext"} 2>&1 | tee "$out/reopen.log" || rc=$?
     if ((rc == 0)); then pass "$ws reopen"; else fail "$ws reopen" "daemon-e2e exit $rc (see $out/reopen.log)"; fi
   fi
   if ((!KEEP)); then

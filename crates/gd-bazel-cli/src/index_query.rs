@@ -59,8 +59,13 @@ pub fn index_query(query_file: &str, expression: Option<&str>, format: IndexForm
     inv
 }
 
-/// The authoritative package list (S-14): `query <pattern> --output=package --keep_going --order_output=no`
-/// (`pattern` = `//...` or `@repo//...`). Its stdout is one package per line ([`parse_package_list`]).
+/// The authoritative package list (S-14): `query <pattern> --output=package --keep_going --order_output=no
+/// --consistent_labels` (`pattern` = `//...`, `@@canonical//...` or `@apparent//...`). Its stdout is one package per
+/// line ([`parse_package_list`]). `--consistent_labels` (Bazel ≥ 7.1; 7.5.0, 8.2.0 and 9.3.3 recorded in
+/// `fixtures/recorded/bazel-*/ws-multilang/package_list-*.txt`) makes Bazel print every external package with its
+/// canonical name (`@@rules_java+//java`); without it, packages of repositories the root module sees are printed with
+/// their apparent name (`@rules_java//java`), even for a `@@rules_java+//...` pattern. Consumers still accept both
+/// forms ([`external_packages`]).
 pub fn package_list_query(pattern: &str) -> Invocation {
     Invocation {
         startup: Vec::new(),
@@ -69,6 +74,7 @@ pub fn package_list_query(pattern: &str) -> Invocation {
             "--output=package".to_string(),
             "--keep_going".to_string(),
             "--order_output=no".to_string(),
+            "--consistent_labels".to_string(),
             "--".to_string(),
             pattern.to_string(),
         ],
@@ -92,6 +98,34 @@ pub fn parse_package_list(stdout: &str) -> Vec<String> {
     v.sort();
     v.dedup();
     v
+}
+
+/// The packages of one external repository's package list (after [`parse_package_list`]; the query named one
+/// repository, `@@canonical//...` or `@apparent//...`, so every non-main entry belongs to it, whatever form Bazel printed)
+/// and the canonical name the list shows: the repository of the first `@@canonical//pkg` entry, `None` when the list
+/// names the repository by its apparent name only (`@apparent//pkg`, Bazel without `--consistent_labels`). Entries of
+/// the main repository (`pkg`, `@@//pkg`, `@//pkg`, which [`parse_package_list`] already reduced to `pkg`) are skipped.
+pub fn external_packages(entries: &[String]) -> (Option<String>, Vec<String>) {
+    let mut canonical: Option<String> = None;
+    let mut pkgs: Vec<String> = Vec::new();
+    for e in entries {
+        let Some(rest) = e.strip_prefix('@') else { continue };
+        let (is_canonical, rest) = match rest.strip_prefix('@') {
+            Some(r) => (true, r),
+            None => (false, rest),
+        };
+        let Some((repo, pkg)) = rest.split_once("//") else { continue };
+        if repo.is_empty() {
+            continue;
+        }
+        if is_canonical && canonical.is_none() {
+            canonical = Some(repo.to_string());
+        }
+        pkgs.push(pkg.trim_end_matches('/').to_string());
+    }
+    pkgs.sort();
+    pkgs.dedup();
+    (canonical, pkgs)
 }
 
 /// A query word, quoted when it contains characters the query lexer does not accept unquoted.
@@ -251,7 +285,18 @@ mod tests {
     #[test]
     fn package_list() {
         let inv = package_list_query("//...");
-        assert_eq!(inv.argv(), vec!["query", "--output=package", "--keep_going", "--order_output=no", "--", "//..."]);
+        assert_eq!(
+            inv.argv(),
+            vec![
+                "query",
+                "--output=package",
+                "--keep_going",
+                "--order_output=no",
+                "--consistent_labels",
+                "--",
+                "//..."
+            ]
+        );
         assert_eq!(
             parse_package_list("b\na/x\n//c\n@@//d\n@@ext+//e\na/x\nLoading: 3 packages\n"),
             vec!["@@ext+//e", "a/x", "b", "c", "d"]
@@ -263,6 +308,45 @@ mod tests {
         assert_eq!(parse_package_list("\n"), vec![""]);
         assert_eq!(parse_package_list("//\n@@//\n"), vec![""]);
         assert_eq!(parse_package_list("@@ext+//\n"), vec!["@@ext+//"]);
+    }
+
+    fn recorded(version: &str, file: &str) -> String {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/recorded")
+            .join(format!("bazel-{version}/ws-multilang/{file}"));
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// Post-release: in daemon mode every external repository was indexed with 0 packages. Bazel 7.5–9.3 print the
+    /// packages of a repository the root module sees with its apparent name unless `--consistent_labels` is given,
+    /// also for a `@@canonical//...` pattern; the indexer only accepted `@@canonical//pkg`. Recorded outputs of
+    /// `@rules_java//...` with and without the option.
+    #[test]
+    fn external_package_lists_of_every_version() {
+        for (version, canonical) in [("7.5.0", "rules_java~"), ("8.2.0", "rules_java+"), ("9.3.3", "rules_java+")] {
+            let plain = parse_package_list(&recorded(version, "package_list-rules_java.txt"));
+            assert!(plain.iter().all(|p| p.starts_with("@rules_java//")), "{version}: {plain:?}");
+            let consistent = parse_package_list(&recorded(version, "package_list-rules_java-consistent.txt"));
+            let prefix = format!("@@{canonical}//");
+            assert!(consistent.iter().all(|p| p.starts_with(&prefix)), "{version}: {consistent:?}");
+            let (shown, pkgs) = external_packages(&consistent);
+            assert_eq!(shown.as_deref(), Some(canonical), "{version}");
+            assert!(pkgs.len() > 10, "{version}: {pkgs:?}");
+            assert!(pkgs.contains(&String::new()) && pkgs.contains(&"java".to_string()), "{version}: {pkgs:?}");
+            // Without the option the packages are the same; the canonical name is not shown.
+            let (none, same) = external_packages(&plain);
+            assert_eq!(none, None, "{version}");
+            assert_eq!(same, pkgs, "{version}");
+            // The main repository's list with the option: `@@//pkg`, reduced to `pkg`; no external entries.
+            let main = parse_package_list(&recorded(version, "package_list-main-consistent.txt"));
+            assert!(!main.is_empty() && main.iter().all(|p| !p.starts_with('@')), "{version}: {main:?}");
+            assert!(main.contains(&"cpp".to_string()), "{version}: {main:?}");
+            assert_eq!(external_packages(&main), (None, Vec::new()));
+        }
+        assert_eq!(
+            external_packages(&["@@x+//a/".into(), "@x//b".into(), "c".into(), "@@//d".into(), "@bad".into()]),
+            (Some("x+".into()), vec!["a".to_string(), "b".to_string()])
+        );
     }
 
     #[test]

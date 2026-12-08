@@ -93,6 +93,21 @@ pub fn bazel_label(label: &str) -> String {
     }
 }
 
+/// `patterns` with apparent repository names (`@rules_java//java/...`) replaced by the canonical ones the index keys
+/// external repositories by (`@@rules_java+//java/...`; `//…` for the root module's own name), so that they select the
+/// indexed targets of the repository instead of passing through unmatched. Unknown names and WORKSPACE mode (no
+/// mapping) leave a pattern as written.
+pub fn canonical_patterns(patterns: &[TargetPattern], m: &gd_label::RepoMapping) -> Vec<TargetPattern> {
+    patterns
+        .iter()
+        .map(|p| {
+            let text = p.text.trim();
+            let canonical = crate::query::repos::rewrite(text, |name| m.canonical_of(name).map(str::to_string));
+            TargetPattern { exclude: p.exclude, text: canonical.map_or_else(|| p.text.clone(), |r| r.label) }
+        })
+        .collect()
+}
+
 /// A pattern names one target (no wildcard).
 fn is_single(p: &TargetPattern) -> bool {
     let t = p.text.trim();
@@ -292,6 +307,25 @@ mod tests {
         assert!(guard(&small, 100_000, false, false, 1_000_000).is_none());
         assert!(guard(&small, 100_000, true, false, 1_000_000).is_some());
         assert!(guard(&small, 100_000, false, true, 10).is_none(), "//... of a small repository is fine");
+    }
+
+    #[test]
+    fn apparent_patterns_become_canonical() {
+        let mut m = gd_label::RepoMapping::main_only("/ws");
+        m.mode = gd_label::RepoMode::Bzlmod;
+        m.apparent_to_canonical.insert("rules_java".into(), "rules_java+".into());
+        m.apparent_to_canonical.insert("ws".into(), String::new());
+        let pats = [pat("@rules_java//java/..."), pat("-@rules_java//java/private/..."), pat("@ws//a:b"), pat("@x//y")];
+        let got: Vec<(bool, String)> = canonical_patterns(&pats, &m).into_iter().map(|p| (p.exclude, p.text)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (false, "@@rules_java+//java/...".to_string()),
+                (true, "@@rules_java+//java/private/...".to_string()),
+                (false, "//a:b".to_string()),
+                (false, "@x//y".to_string()),
+            ]
+        );
     }
 
     #[test]

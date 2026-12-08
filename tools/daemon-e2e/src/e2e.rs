@@ -9,6 +9,12 @@
 //! fixture's broken targets and compare the build diagnostics. `reopen` runs after a daemon restart: the index must be
 //! served from disk without a new full T1 (§13.3 item 3, U-30) and the root's sync state must survive.
 //!
+//! With `--external <apparent name>` (ws-multilang: `rules_java`), `e2e` finally completes `@<name>//` the way the
+//! editor does: the request names the repository by its apparent name, the daemon indexes the fetched repository
+//! implicitly (`indexExternalRepos = onDemand`) and must then complete its packages and targets in the typed form
+//! (post-release: every external repository was indexed with 0 packages). `reopen` checks that the restarted daemon
+//! completes them at once, from disk, without indexing the repository again.
+//!
 //! Every check prints `PASS|FAIL|SKIP <name>: <detail>`; the outputs (normalised like the goldens) and a
 //! `report.json` go to `--out`. Exit 0 when nothing failed, 1 otherwise, 2 on usage errors.
 
@@ -24,8 +30,9 @@ use std::time::{Duration, Instant};
 /// Usage of the two subcommands.
 pub const USAGE: &str = "\
 daemon-e2e e2e    --socket <sock> --workspace <ws> --golden <fixtures/ws/expected> --out <dir>
-                  [--build <label,…>] [--timeout-s 900] [--output-base <dir>]
-daemon-e2e reopen --socket <sock> --workspace <ws> --previous <report.json> --out <dir> [--watch-s 8]";
+                  [--build <label,…>] [--timeout-s 900] [--output-base <dir>] [--external <apparent repo>]
+daemon-e2e reopen --socket <sock> --workspace <ws> --previous <report.json> --out <dir> [--watch-s 8]
+                  [--external <apparent repo>]";
 
 /// Result of one check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +218,42 @@ fn daemon_index(s: &mut Session, scope: &Scope) -> Result<(Value, usize, std::co
         deps.insert(l.clone(), rows.into_iter().map(|r| r.to).collect());
     }
     Ok((golden::index_json(&sums, &deps), all.len(), labels.into_iter().collect()))
+}
+
+/// Completing `@<repo>//` like the editor: the package completions (all in the typed `@<repo>//` form, else an error)
+/// and the target completions of the first package (root package first) that has any; the first of those must
+/// resolve (`label.resolve`) to a target.
+fn external_completions(s: &mut Session, repo: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let complete = |s: &mut Session, prefix: String| {
+        s.call::<m::LabelComplete>(&m::CompleteParams { prefix, limit: 100, ..Default::default() })
+    };
+    let typed = format!("@{repo}//");
+    let comp = complete(s, typed.clone())?;
+    if let Some(bad) = comp.items.iter().find(|i| !i.text.starts_with(&typed)) {
+        return Err(format!("completion {:?} of {typed} is not in the typed form", bad.text));
+    }
+    let pkgs: Vec<String> =
+        comp.items.iter().filter(|i| i.kind == gd_proto::CompletionKindWire::Package).map(|i| i.text.clone()).collect();
+    for p in std::iter::once(typed.clone()).chain(pkgs.iter().cloned()) {
+        let targets: Vec<String> = complete(s, format!("{p}:"))?
+            .items
+            .into_iter()
+            .filter(|i| i.kind == gd_proto::CompletionKindWire::Target)
+            .map(|i| i.text)
+            .collect();
+        if !targets.is_empty() {
+            // The completed label, typed with the apparent name, resolves to the indexed target.
+            let res = s.call::<m::LabelResolve>(&m::ResolveParams {
+                from_pkg: String::new(),
+                labels: vec![targets[0].clone()],
+            })?;
+            if !matches!(res.first(), Some(gd_proto::ResolutionWire::Target { .. })) {
+                return Err(format!("label.resolve of {} is {res:?}, not a target", targets[0]));
+            }
+            return Ok((pkgs, targets));
+        }
+    }
+    Ok((pkgs, Vec::new()))
 }
 
 fn compare_text(r: &mut Report, name: &str, golden: &str, actual: &str, what: &str) {
@@ -464,6 +507,45 @@ pub fn e2e(args: &[String]) -> Result<i32, String> {
             "build diagnostics",
         );
     }
+    // An external repository, named by its apparent name: implicit indexing, then completion in the typed form.
+    if let Some(repo) = a.get("external") {
+        let t = Instant::now();
+        let mut last = Err("not asked".to_string());
+        // The first request starts the implicit index of the fetched repository; poll until it completes.
+        while t.elapsed() < timeout.min(Duration::from_secs(600)) {
+            last = external_completions(&mut s, repo);
+            if last.as_ref().is_ok_and(|(p, t)| !p.is_empty() && !t.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        r.num("external_index_s", t.elapsed().as_secs_f64());
+        match last {
+            Ok((pkgs, targets)) => {
+                r.num("external_packages_completed", pkgs.len());
+                r.pass_if(
+                    "external-repo",
+                    !pkgs.is_empty() && !targets.is_empty(),
+                    format!(
+                        "@{repo}// completes {} packages ({}, …) and targets ({}, …) after {:.1} s",
+                        pkgs.len(),
+                        pkgs.first().map_or("", String::as_str),
+                        targets.first().map_or("", String::as_str),
+                        t.elapsed().as_secs_f64()
+                    ),
+                    format!(
+                        "@{repo}// after {:.1} s: {} package completions, targets {targets:?} (the external \
+                         repository was not indexed, or indexed without packages)",
+                        t.elapsed().as_secs_f64(),
+                        pkgs.len()
+                    ),
+                );
+            }
+            Err(e) => r.add("external-repo", Status::Fail, e),
+        }
+    } else {
+        r.add("external-repo", Status::Skip, "no --external repository");
+    }
     let built = s.call::<m::IndexStatsM>(&m::NoParams {})?;
     r.num("built_at_ms", built.built_at_ms);
     r.num("gen", built.generation);
@@ -517,6 +599,8 @@ pub fn reopen(args: &[String]) -> Result<i32, String> {
         ),
         format!("index not ready right after the restart: {first:?}"),
     );
+    // An external repository indexed before the restart completes at once (persisted names and base).
+    let external = a.get("external").map(|repo| (repo.to_string(), external_completions(&mut s, repo)));
     // Watch the events for a while: no full T1 (an `index` job re-querying everything) may start.
     let mut index_jobs = Vec::new();
     while t_open.elapsed() < watch {
@@ -539,6 +623,19 @@ pub fn reopen(args: &[String]) -> Result<i32, String> {
         ),
         format!("the index was rebuilt: built_at_ms {} -> {}; jobs {index_jobs:?}", prev_built, after.built_at_ms),
     );
+    match external {
+        Some((repo, Ok((pkgs, targets)))) => r.pass_if(
+            "external-repo",
+            !pkgs.is_empty() && !targets.is_empty() && index_jobs.iter().all(|j| !j.contains("listing packages")),
+            format!("@{repo}// completes {} packages and targets at once, not indexed again", pkgs.len()),
+            format!(
+                "@{repo}// after the restart: {} package completions, targets {targets:?}, index jobs {index_jobs:?}",
+                pkgs.len()
+            ),
+        ),
+        Some((repo, Err(e))) => r.add("external-repo", Status::Fail, format!("@{repo}//: {e}")),
+        None => r.add("external-repo", Status::Skip, "no --external repository"),
+    }
     let st = s.call::<m::Status>(&m::RootRef { root: ws.clone() })?;
     r.pass_if(
         "sync-state",

@@ -269,12 +269,12 @@ impl Driver {
             self.shared.update(|s| s.parse_errors += e.parse_errors);
         }
         let repo = fl.repo.clone();
-        let ext_key = |p: &str| if repo.is_empty() { p.to_string() } else { format!("@@{repo}//{p}") };
+        let by_errors = super::t1_full::failed_packages(&e.err.failed, &repo, self.query.repos());
         let ok_exit = matches!(e.code, Some(0 | 3));
         let named: Vec<String> = fl
             .packages
             .iter()
-            .filter(|p| e.err.failed.contains(&ext_key(p)) || e.too_large.contains(&(repo.clone(), (*p).clone())))
+            .filter(|p| by_errors.contains(*p) || e.too_large.contains(&(repo.clone(), (*p).clone())))
             .cloned()
             .collect();
         if !ok_exit {
@@ -313,8 +313,7 @@ impl Driver {
                 && !self.t0.packages.contains_key(p)
                 && !self.cfg.workspace.join(p).join("BUILD.bazel").is_file()
                 && !self.cfg.workspace.join(p).join("BUILD").is_file();
-            let failed =
-                !attributable || e.err.failed.contains(&ext_key(p)) || e.too_large.contains(&(repo.clone(), p.clone()));
+            let failed = !attributable || by_errors.contains(p) || e.too_large.contains(&(repo.clone(), p.clone()));
             if gone && !by_pkg.contains_key(p) {
                 entries.push(DeltaEntry {
                     query_seq: e.seq,
