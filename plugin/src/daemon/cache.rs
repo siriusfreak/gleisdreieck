@@ -10,6 +10,8 @@
 //!
 //! [`lookup`] is the normative async-fill algorithm of §6.4 (one blocking RPC per provider call at most, 8 ms total
 //! IPC wait, misses answered *unknown* and filled by the reply whenever a later provider call or tick collects it).
+//! Under IPC pressure ([`super::conn::pressure`], gate G3-4) the RPC is sent but not waited for, and the provider
+//! leaves reading to a tick that is due within `TICK_FAST_MS`.
 
 use super::client::{Core, Purpose, decode_payload};
 use super::conn::IpcBudget;
@@ -596,10 +598,10 @@ pub fn prefetch(core: &mut Core, key: FillKey, budget: &mut IpcBudget) -> bool {
     send_fill(core, &key, budget).is_some()
 }
 
-/// The §6.4 async-fill algorithm for one key: cache hit → `Ready`; else collect own replies (0 ms) and look again;
-/// else, if no request for the key is pending, this call has not made its blocking RPC yet and the request fits the
-/// credit, send it and wait for it within what is left of the 8 ms; `Pending` otherwise (the reply fills the cache
-/// later).
+/// The §6.4 async-fill algorithm for one key: cache hit → `Ready`; else collect own replies (0 ms; skipped under IPC
+/// pressure with a tick due soon) and look again; else, if no request for the key is pending, this call has not made
+/// its blocking RPC yet and the request fits the credit, send it and wait for it within what is left of the 8 ms (not
+/// at all under IPC pressure); `Pending` otherwise (the reply fills the cache later).
 pub fn lookup<T>(
     core: &mut Core,
     call: &mut EditorCall,
@@ -612,8 +614,9 @@ pub fn lookup<T>(
     if !core.ready() {
         return Lookup::Unavailable("not connected to gleisdreieck-daemon".into());
     }
-    if !call.collected {
+    if !call.collected && core.provider_may_read() {
         call.collected = true;
+        let _s = crate::prof::span("lookup.collect");
         core.collect(&mut call.budget, None);
         if let Some(v) = get(&mut core.caches) {
             return Lookup::Ready(v);
@@ -624,6 +627,12 @@ pub fn lookup<T>(
     }
     let Some(id) = send_fill(core, &key, &mut call.budget) else { return Lookup::Pending };
     call.blocking += 1;
+    if core.under_pressure() {
+        // The host's reads overshoot their timeouts (gate G3-4): waiting would hold the call queue past the 50 ms soft
+        // deadline. The reply fills the cache for the next call (collected by it or by the tick).
+        return Lookup::Pending;
+    }
+    let _s = crate::prof::span("lookup.wait");
     core.collect(&mut call.budget, Some(id));
     match get(&mut core.caches) {
         Some(v) => Lookup::Ready(v),

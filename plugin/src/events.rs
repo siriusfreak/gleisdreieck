@@ -18,8 +18,19 @@ pub const TICK_TIMER_PREFIX: &str = "gd.tick.";
 
 /// Entry point of `Plugin::handle_events`.
 pub fn route(p: &mut Gleisdreieck, events: &[Event], ctx: &Invocation) {
-    adopt_invoking(p, ctx);
+    {
+        let _s = crate::prof::span("adopt_invoking");
+        adopt_invoking(p, ctx);
+    }
     for e in events {
+        let _s = crate::prof::span(match e {
+            Event::Timer(id) if id.starts_with(TICK_TIMER_PREFIX) => "ev.tick",
+            Event::Timer(_) => "ev.timer",
+            Event::FilesChanged(_) => "ev.files_changed",
+            Event::EditorFocused(_) => "ev.editor_focused",
+            Event::ProjectClosed(_) => "ev.project_closed",
+            _ => "ev.other",
+        });
         match e {
             Event::Timer(id) if id == WARM_TIMER => on_warm_timer(p, ctx),
             Event::Timer(id) if id == RA_TIMER => crate::run::anything::on_timer(p, ctx),
@@ -105,6 +116,8 @@ pub const MIN_TIMER_MS: u32 = 250;
 pub const WARM_SLICE_MS: u64 = 200;
 /// The builtins load (≤ 150 ms native) starts only this early in a warm-up step.
 const BUILTINS_START_BEFORE_MS: u64 = 50;
+/// Window-bound ticks re-read a root's settings at most this often (`settings-changed` re-reads them at once).
+pub const SETTINGS_REFRESH_MS: u64 = 5_000;
 /// Tick period while a run of the root is live (its BEP is read every 2 s by `run::launch::poll_live`).
 pub const LIVE_RUN_TICK_MS: u32 = 500;
 /// Files whose presence at the project root makes it a Bazel workspace (§4.1).
@@ -351,16 +364,23 @@ pub fn adopt_invoking(p: &mut Gleisdreieck, ctx: &Invocation) {
 /// First call from `root`'s window: settings, `open_project` (detection, status item, onboarding, `syncOnOpen`),
 /// the root's tick when a job was queued, and the warm-up of anything not loaded yet (U-25 fallback).
 fn adopt(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
-    let settings = read_settings();
+    let settings = {
+        let _s = crate::prof::span("adopt.read_settings");
+        read_settings()
+    };
     let stashed = {
         let ui = p.roots.entry(root.to_string()).or_default();
         ui.settings = settings.clone();
+        ui.settings_read_ms = crate::hostio::now_ms();
         ui.adopted = true;
         ui.status.take()
     };
     let _ = host::set_context("workspace", true);
     let mut io = SdkHostIo::new(&p.caps);
-    let tick = p.engine.open_project(&mut io, root, &settings);
+    let tick = {
+        let _s = crate::prof::span("adopt.open_project");
+        p.engine.open_project(&mut io, root, &settings)
+    };
     let shows_status = tick.effects.iter().any(|e| matches!(e, gd_engine::Effect::Status { .. }));
     if !shows_status && let Some((text, tooltip)) = stashed {
         effects::show_status(p, root, &text, &tooltip);
@@ -378,6 +398,7 @@ fn adopt(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
         schedule_warm(p);
     }
     // v3 (WP19 router hook, §7.2): mode selection starts here (no-op until WP25).
+    let _s = crate::prof::span("adopt.daemon");
     crate::daemon::on_adopt(p, root, ctx);
 }
 
@@ -402,7 +423,11 @@ pub fn on_warm_timer(p: &mut Gleisdreieck, ctx: &Invocation) {
             .map(|r| crate::run::norm_root(&r))
             .collect();
         for r in roots {
-            if is_bazel_root(p, &r) && !p.warm.roots.contains(&r) {
+            // A root the daemon will most likely serve is not warmed here (its BUILD-index globs and the local index
+            // load took 220 ms at R100k and more at R1M, in one call right where the first editor calls arrive; gate
+            // G3-4 item 2). Adoption queues it again when the local engine serves it after all.
+            if is_bazel_root(p, &r) && !crate::daemon::bootstrap::defers_local_warm(p, &r) && !p.warm.roots.contains(&r)
+            {
                 p.warm.roots.push(r);
             }
         }
@@ -411,6 +436,7 @@ pub fn on_warm_timer(p: &mut Gleisdreieck, ctx: &Invocation) {
     while elapsed() < WARM_SLICE_MS {
         if let Some(root) = p.warm.roots.first().cloned() {
             let left = u32::try_from(WARM_SLICE_MS.saturating_sub(elapsed())).unwrap_or(0).max(1);
+            let _s = crate::prof::span("warm.root");
             if p.engine.preload(&mut io, &root, left) && crate::buildindex::warm(p, &root) {
                 p.warm.roots.retain(|r| r != &root);
             }
@@ -418,6 +444,7 @@ pub fn on_warm_timer(p: &mut Gleisdreieck, ctx: &Invocation) {
             if elapsed() > BUILTINS_START_BEFORE_MS {
                 break;
             }
+            let _s = crate::prof::span("warm.builtins");
             let version = gd_builtins::select_version(builtins_bazel_version(p, &mut io).as_ref());
             let _ = gd_builtins::builtins(version);
             p.builtins_version = Some(version);
@@ -465,8 +492,14 @@ pub fn on_tick_timer(p: &mut Gleisdreieck, h: &str, ctx: &Invocation) {
     if let Some(ui) = p.roots.get_mut(&root) {
         // The timer is no longer pending, whatever window it fired in.
         ui.tick_armed = false;
-        if bound {
+        // The settings are re-read here as a safety net for changes whose `settings-changed` event reached another
+        // window; ≈ 20 host calls, so at most every `SETTINGS_REFRESH_MS` (each tick holds the provider call queue,
+        // gate G3-4: 1–47 ms per read seen while Bazel loads the machine).
+        let now = crate::hostio::now_ms();
+        if bound && now.saturating_sub(ui.settings_read_ms) >= SETTINGS_REFRESH_MS {
+            let _s = crate::prof::span("tick.read_settings");
             ui.settings = read_settings();
+            ui.settings_read_ms = now;
         }
     }
     ticks(|t| t.due.remove(&root));
@@ -478,7 +511,10 @@ pub fn on_tick_timer(p: &mut Gleisdreieck, h: &str, ctx: &Invocation) {
     }
     // v3 (WP19 router hook, §6.5): the daemon client (bootstrap, reply collection, event drain) runs first; a root in
     // `Mode::Daemon` has no local engine work.
-    let daemon_next = crate::daemon::on_tick(p, &root, ctx);
+    let daemon_next = {
+        let _s = crate::prof::span("tick.daemon");
+        crate::daemon::on_tick(p, &root, ctx)
+    };
     let tick = if crate::daemon::is_daemon(p, &root) {
         gd_engine::Tick::default()
     } else {
@@ -487,7 +523,10 @@ pub fn on_tick_timer(p: &mut Gleisdreieck, h: &str, ctx: &Invocation) {
         p.engine.tick(&mut io, &root, &settings)
     };
     effects::apply(p, &root, tick.effects, ctx);
-    let live = crate::run::launch::poll_live(p, &root);
+    let live = {
+        let _s = crate::prof::span("tick.poll_live");
+        crate::run::launch::poll_live(p, &root)
+    };
     let engine_next = match (tick.next_tick_ms, daemon_next) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -634,10 +673,15 @@ pub fn on_settings_changed(p: &mut Gleisdreieck, data: &str, ctx: &Invocation) {
     let root = window_root(ctx).filter(|r| p.roots.get(r).is_some_and(|u| u.adopted));
     let Some(root) = root else {
         p.global_settings = fresh;
+        // Project-over-global values resolve only in each root's window: its next bound tick re-reads them.
+        for ui in p.roots.values_mut() {
+            ui.settings_read_ms = 0;
+        }
         return;
     };
     if let Some(ui) = p.roots.get_mut(&root) {
         ui.settings = fresh.clone();
+        ui.settings_read_ms = crate::hostio::now_ms();
     }
     // v3 (WP19 router hook, §7.2): settings changes re-probe the mode / send `root.update` in daemon mode.
     crate::daemon::on_settings_changed(p, &root, &keys, ctx);

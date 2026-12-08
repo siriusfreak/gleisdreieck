@@ -231,6 +231,7 @@ impl Inner {
             all_stale: self.m.all_stale,
             stale_gen: self.m.stale_gen,
             cache: self.cache.clone(),
+            memo: crate::snapshot::EditorMemo::default(),
         });
     }
 
@@ -452,6 +453,7 @@ impl Inner {
             all_stale: false,
             stale_gen: 0,
             cache: self.cache.clone(),
+            memo: crate::snapshot::EditorMemo::default(),
         };
         let Some(pid) = snap.package(&p.repo, &p.pkg) else { return LogOp::Replace(p) };
         let mut old: HashMap<String, u64> = HashMap::new();

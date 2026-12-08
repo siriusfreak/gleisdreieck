@@ -53,6 +53,10 @@ impl<K: Hash + Eq + Clone, V: Clone> CowMap<K, V> {
     pub(crate) fn len(&self) -> usize {
         self.shards.iter().map(|s| s.len()).sum()
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.shards.iter().all(|s| s.is_empty())
+    }
 }
 
 /// One overlay target.

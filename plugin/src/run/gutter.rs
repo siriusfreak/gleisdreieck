@@ -5,8 +5,8 @@
 //! index (through the `IndexQuery` seam), the shared document parse (`DocCache`, 13a) and cached scans; nothing is
 //! spawned or read. Daemon mode (docs/DESIGN-v3-daemon.md §6.4; WP26): the owners of a source file come from the
 //! owners cache (one `file.owners{executables}` fill answers both lists); a BUILD file's targets are resolved in one
-//! `label.resolve` batch (≤ 2 KiB request, the provider's one blocking RPC within 8 ms); misses fall back to the rule
-//! class guess, as for targets the fallback index does not know.
+//! `label.resolve` batch (≤ 2 KiB request, the provider's one blocking RPC within 8 ms; not waited for under IPC
+//! pressure, gate G3-4); misses fall back to the rule class guess, as for targets the fallback index does not know.
 //! A click runs the `gutter` command in the editor's window with the action's JSON argument:
 //! - BUILD files (§4.5.1): `{"root","label","kind","file","line"}` → a pick of target actions;
 //! - source files (§4.5.2): `{"root","labels","mode","filter","name"}` → a pick of targets when several, then the
@@ -80,7 +80,9 @@ fn target_kinds(p: &Gleisdreieck, root: &str, pkg: &str, names: &[String]) -> Ki
     if let Some(c) = remote::client(p, root) {
         let Ok(mut core) = c.0.try_borrow_mut() else { return BTreeMap::new() };
         let mut budget = IpcBudget::editor();
-        core.collect(&mut IpcBudget::none(), None);
+        if core.provider_may_read() {
+            core.collect(&mut IpcBudget::none(), None);
+        }
         let (found, missing) = cached_kinds(&mut core, pkg, names);
         let mut size = 0usize;
         let batch: Vec<String> = missing
@@ -94,7 +96,8 @@ fn target_kinds(p: &Gleisdreieck, root: &str, pkg: &str, names: &[String]) -> Ki
             return found;
         }
         let key = crate::daemon::cache::FillKey::Resolve { from_pkg: pkg.to_string(), labels: batch };
-        if !crate::daemon::cache::prefetch(&mut core, key.clone(), &mut budget) {
+        if !crate::daemon::cache::prefetch(&mut core, key.clone(), &mut budget) || core.under_pressure() {
+            // Under IPC pressure (gate G3-4) the reply fills the cache for the next call instead of being waited for.
             return found;
         }
         // Reads that return at once without data (EOF, a cancelled read, a full stash) spend no budget: stop after a

@@ -222,7 +222,7 @@ thread_local! {
 
 /// Trace of build phases: the [`TRACE_HOOK`] of tests; with `GD_STORE_TRACE` set, the process RSS and, on macOS, the
 /// physical footprint (`GD_STORE_TRACE_DIR`: also the bytes below that directory; `GD_STORE_TRACE=3`: by file name,
-/// `=2`: the `footprint` categories).
+/// `=2`: the `footprint` categories, `=t`: the time since the previous phase only).
 #[inline]
 pub(crate) fn trace(phase: &str) {
     #[cfg(test)]
@@ -233,13 +233,21 @@ pub(crate) fn trace(phase: &str) {
     });
     #[cfg(test)]
     if std::env::var_os("GD_STORE_TRACE").is_some() {
-        let (rss, fp) = crate::tests::util::mem_mib();
+        // Time since the previous trace line, excluding the time taken by the memory probes below.
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let dt = LAST.lock().ok().and_then(|l| *l).map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+        // `GD_STORE_TRACE=t`: times only (no `ps`/`footprint` processes).
+        let (rss, fp) = if std::env::var("GD_STORE_TRACE").is_ok_and(|v| v == "t") {
+            (0.0, 0.0)
+        } else {
+            crate::tests::util::mem_mib()
+        };
         let dir = std::env::var_os("GD_STORE_TRACE_DIR").map(std::path::PathBuf::from);
         let disk = dir
             .as_deref()
             .map(|d| format!(", disk {:.0} MB", crate::tests::util::tree_bytes(d) as f64 / 1e6))
             .unwrap_or_default();
-        println!("TRACE {phase}: rss {rss:.0} MiB, footprint {fp:.0} MiB{disk}");
+        println!("TRACE {phase}: +{dt:.0} ms, rss {rss:.0} MiB, footprint {fp:.0} MiB{disk}");
         if std::env::var("GD_STORE_TRACE").is_ok_and(|v| v == "3")
             && let Some(d) = dir.as_deref()
         {
@@ -254,6 +262,9 @@ pub(crate) fn trace(phase: &str) {
             for l in String::from_utf8_lossy(&o.stdout).lines().skip(5).take(6) {
                 println!("    {l}");
             }
+        }
+        if let Ok(mut l) = LAST.lock() {
+            *l = Some(std::time::Instant::now());
         }
     }
     let _ = phase;

@@ -51,6 +51,9 @@ pub struct Refresh {
     specs: Vec<ConfigSpec>,
     /// The page in flight.
     inflight: Option<(Inflight, Client)>,
+    /// A complete list's file text and hash, waiting for a pause of the editor providers to be written, and since
+    /// when (ms).
+    deferred: Option<(String, u64, u64)>,
 }
 
 impl Refresh {
@@ -69,6 +72,10 @@ pub struct Exported {
     roots: BTreeMap<String, ExportedRoot>,
     /// Daemon mode: cache-file refreshes per root.
     refresh: BTreeMap<String, Refresh>,
+    /// Daemon mode: what each root's cache file holds as this instance last wrote or read it (`None`: no valid list),
+    /// so an unchanged list is not written again; a root not in the map is read before it is written. Kept when the
+    /// project closes (gate G4-5: a reopened project rewrote its unchanged file, 25 ms).
+    files: BTreeMap<String, Option<u64>>,
 }
 
 /// One root's last export.
@@ -191,21 +198,30 @@ fn cache_path(root: &str) -> Option<String> {
     super::data_dir().map(|dir| gd_engine::persist::data_path(&dir, &gd_engine::persist::names::runconfigs(&h)))
 }
 
-/// The cached specs of `root`, if the file exists and parses.
-fn read_cache(root: &str) -> Option<Vec<ConfigSpec>> {
-    let text = openidea_plugin::host::fs::read_file(&cache_path(root)?).ok()?;
-    serde_json::from_str::<Vec<ConfigSpec>>(&text).ok().filter(|v| !v.is_empty())
+/// The cached specs of `root` and the file's hash, if the file exists and parses. Read as bytes: the host's text read
+/// would detect the encoding of up to 4 MiB first.
+fn read_cache(root: &str) -> Option<(Vec<ConfigSpec>, u64)> {
+    let path = cache_path(root)?;
+    crate::prof::host_read();
+    let bytes = openidea_plugin::host::fs::read_bytes(&path).ok()?;
+    let specs = serde_json::from_slice::<Vec<ConfigSpec>>(&bytes).ok().filter(|v| !v.is_empty())?;
+    Some((specs, gd_core::fnv1a64(&bytes)))
 }
 
 /// The specs of `root`: `runconfigs-<h>.json` (written by the engine at every sync and on settings/MRU changes;
 /// daemon mode: by [`on_tick`]), else computed from the in-memory index (fallback) or one `runconfigs.list` RPC
 /// (daemon), else the three ad-hoc entries.
 pub fn specs_for(p: &mut Gleisdreieck, root: &str) -> Vec<ConfigSpec> {
-    if let Some(specs) = read_cache(root) {
+    if let Some((specs, h)) = read_cache(root) {
+        if remote::is_daemon(p, root) {
+            p.exported.files.insert(root.to_string(), Some(h));
+        }
         return specs;
     }
     if remote::is_daemon(p, root) {
         invalidate(p, root);
+        // The file is missing or unreadable: the next refresh writes it even if the list did not change.
+        p.exported.files.insert(root.to_string(), None);
         let Some(c) = remote::client(p, root) else { return configs::adhoc() };
         let mut budget = IpcBudget::of_class(gd_proto::CallClass::Export);
         let params = m::RunconfigsListParams {
@@ -235,13 +251,26 @@ pub fn specs_for(p: &mut Gleisdreieck, root: &str) -> Vec<ConfigSpec> {
 }
 
 /// Root tick (daemon mode): refreshes the cache file in the background — one `runconfigs.list` page per tick, sent
-/// without waiting and claimed by a later tick; the complete list replaces the file. Returns whether a refresh is in
-/// progress.
+/// without waiting and claimed by a later tick; the complete list replaces the file (in a pause of the editor
+/// providers). Returns whether a refresh or its write is in progress.
 pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
-    let Some(c) = remote::client(p, root) else { return false };
+    let Some(c) = remote::client(p, root) else {
+        // Without the daemon the in-IDE engine may rewrite the file: compare with the file again next time.
+        p.exported.files.remove(root);
+        return false;
+    };
     let generation = c.with(|core| core.meta.g);
     let now = crate::daemon::sys::now_ms();
-    let r = p.exported.refresh.entry(root.to_string()).or_default();
+    let Exported { refresh, files, .. } = &mut p.exported;
+    let r = refresh.entry(root.to_string()).or_default();
+    if let Some((_, _, since)) = &r.deferred {
+        if !crate::daemon::bootstrap::deferred_write_due(*since) {
+            return true;
+        }
+        if let Some((text, h, _)) = r.deferred.take() {
+            write_cache(root, &text, h, files);
+        }
+    }
     let busy = r.inflight.is_some();
     let due = !busy
         && (r.stale || r.fetched_gen != Some(generation))
@@ -270,6 +299,7 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
     let Some((inf, client)) = r.inflight.clone() else { return false };
     let polled = client.with(|core| {
         remote::collect_now(core);
+        let _s = crate::prof::span("configs.decode");
         inf.poll::<m::RunconfigsList>(core)
     });
     match polled {
@@ -308,24 +338,61 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str) -> bool {
             specs.truncate(MAX_REMOTE_CONFIGS);
             r.fetched_gen = Some(r.started_gen);
             r.retry_at_ms = 0;
-            write_cache(root, specs);
-            false
+            let (text, h) = file_text(specs);
+            if files.get(root) == Some(&Some(h)) {
+                return false;
+            }
+            // The write (up to 4 MiB, one host call: 86 ms seen at R1M while T2 ran, gate G3-4) waits for a pause of
+            // the editor providers, at most `STORE_MAX_DEFER_MS`, and keeps `WRITE_SPACING_MS` from other deferred
+            // host writes.
+            if crate::daemon::bootstrap::deferred_write_due(now) {
+                write_cache(root, &text, h, files);
+                false
+            } else {
+                r.deferred = Some((text, h, now));
+                true
+            }
         }
     }
 }
 
-/// Writes the cache file (≤ [`MAX_FILE_BYTES`]: entries are dropped from the end until it fits).
-fn write_cache(root: &str, mut specs: Vec<ConfigSpec>) {
-    let Some(path) = cache_path(root) else { return };
+/// The cache file's text for `specs` (≤ [`MAX_FILE_BYTES`]: entries are dropped from the end until it fits) and its
+/// hash.
+fn file_text(mut specs: Vec<ConfigSpec>) -> (String, u64) {
     loop {
-        let Ok(text) = serde_json::to_string(&specs) else { return };
+        let text = serde_json::to_string(&specs).unwrap_or_else(|_| "[]".to_string());
         if text.len() <= MAX_FILE_BYTES || specs.is_empty() {
-            let _ = openidea_plugin::host::fs::write_file(&path, &text);
-            return;
+            let h = gd_core::fnv1a64(text.as_bytes());
+            return (text, h);
         }
         let keep = specs.len() * MAX_FILE_BYTES / text.len();
         specs.truncate(keep.min(specs.len() - 1));
     }
+}
+
+/// Writes the cache file of `root` with `text` (hash `h`), unless `files` knows it holds that text already. The write
+/// is one host call of up to 4 MiB on a root tick (gate G3-4: 25–58 ms seen while T2 ran), so:
+/// - a file this instance has not written or read yet is read first, and not written when it holds `text` already (a
+///   rebuilt instance or a reopened project mostly finds its unchanged list; a read is cheaper than the host's
+///   replace-and-sync);
+/// - it is written as bytes: the host's text write would first read the old file and detect its encoding.
+fn write_cache(root: &str, text: &str, h: u64, files: &mut BTreeMap<String, Option<u64>>) {
+    let _s = crate::prof::span("configs.write_cache");
+    let Some(path) = cache_path(root) else { return };
+    crate::daemon::bootstrap::note_deferred_write();
+    if !files.contains_key(root)
+        && let Ok(bytes) = openidea_plugin::host::fs::read_bytes(&path)
+    {
+        // (A missing file fails at once; only a file that was there is counted as a read.)
+        crate::prof::host_read();
+        if gd_core::fnv1a64(&bytes) == h {
+            files.insert(root.to_string(), Some(h));
+            return;
+        }
+    }
+    crate::prof::host_write();
+    let written = openidea_plugin::host::fs::write_bytes(&path, text.as_bytes()).is_ok();
+    files.insert(root.to_string(), written.then_some(h));
 }
 
 /// SDK form of one entry: program = the chosen Bazel program, `cwd = None` (project root), no env, `Pipes`.

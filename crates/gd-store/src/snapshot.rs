@@ -14,6 +14,7 @@ use crate::record::{display, parse_key, split_label, summary_of};
 use crate::{CancelToken, Direction, Generation, IndexCounts, PkgId, PkgState, StoreError, TargetId};
 use gd_index::{EdgeKind, EdgeMask, IndexSource, KindFilter, Page, PageReq, TargetBrief, TargetFlags, TargetSummary};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The bases of one snapshot (main repository first) and their id offsets.
@@ -103,6 +104,56 @@ pub struct Snapshot {
     pub(crate) all_stale: bool,
     pub(crate) stale_gen: u64,
     pub(crate) cache: Arc<BlockCache>,
+    /// Answers of the editor path (`file.owners`) on this snapshot.
+    pub(crate) memo: EditorMemo,
+}
+
+/// Entries per map of an [`EditorMemo`] (cleared when full).
+const MEMO_MAX: usize = 1024;
+
+/// Per-snapshot memo of the editor path (`file.owners`, G3-3): owners per path and executables per owner set. A
+/// snapshot never changes, so entries never go stale; the memo lives and dies with its snapshot (a commit publishes a
+/// new, empty one). The daemon's handler asks for a path's owners and then for its executables (which needs the
+/// owners again), and an editor asks for the same file, or for other sources of the same target, again and again. The
+/// lock is only ever taken by readers and never waited for (`try_lock`; a busy memo is a miss), so a reader can
+/// neither block nor be blocked by another reader or by the writer.
+#[derive(Default)]
+pub(crate) struct EditorMemo {
+    inner: std::sync::Mutex<MemoMaps>,
+}
+
+#[derive(Default)]
+struct MemoMaps {
+    owners: HashMap<String, Vec<TargetId>>,
+    executables: HashMap<(usize, Vec<TargetId>), Vec<TargetId>>,
+}
+
+impl EditorMemo {
+    pub(crate) fn owners(&self, path: &str) -> Option<Vec<TargetId>> {
+        self.inner.try_lock().ok()?.owners.get(path).cloned()
+    }
+
+    pub(crate) fn put_owners(&self, path: &str, v: &[TargetId]) {
+        if let Ok(mut m) = self.inner.try_lock() {
+            if m.owners.len() >= MEMO_MAX {
+                m.owners.clear();
+            }
+            m.owners.insert(path.to_string(), v.to_vec());
+        }
+    }
+
+    pub(crate) fn executables(&self, limit: usize, owners: &[TargetId]) -> Option<Vec<TargetId>> {
+        self.inner.try_lock().ok()?.executables.get(&(limit, owners.to_vec())).cloned()
+    }
+
+    pub(crate) fn put_executables(&self, limit: usize, owners: &[TargetId], v: &[TargetId]) {
+        if let Ok(mut m) = self.inner.try_lock() {
+            if m.executables.len() >= MEMO_MAX {
+                m.executables.clear();
+            }
+            m.executables.insert((limit, owners.to_vec()), v.to_vec());
+        }
+    }
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -159,6 +210,7 @@ impl Snapshot {
             all_stale: false,
             stale_gen: 0,
             cache,
+            memo: EditorMemo::default(),
         }
     }
 
@@ -236,6 +288,15 @@ impl Snapshot {
             Node::Ov { p, i } => display(&p.repo, &p.pkg, &p.targets().get(i)?.rec.name),
             Node::OvExt { label } => label.to_string(),
         })
+    }
+
+    /// Whether [`Snapshot::label`] is `Some` for `id` (without building the label).
+    pub(crate) fn has_label(&self, id: TargetId) -> bool {
+        match self.node(id) {
+            Some(Node::Ov { p, i }) => p.targets().get(i).is_some(),
+            Some(_) => true,
+            None => false,
+        }
     }
 
     /// The visible target `(repo, pkg, name)`.
@@ -580,9 +641,18 @@ impl Snapshot {
     pub fn owners(&self, ws_rel: &str, t: &CancelToken) -> Result<Vec<TargetId>, StoreError> {
         t.check()?;
         let key = normalize_rel(ws_rel);
+        if let Some(v) = self.memo.owners(&key) {
+            return Ok(v);
+        }
+        let v = self.owners_uncached(&key)?;
+        self.memo.put_owners(&key, &v);
+        Ok(v)
+    }
+
+    fn owners_uncached(&self, key: &str) -> Result<Vec<TargetId>, StoreError> {
         let mut out: Vec<TargetId> = Vec::new();
         if let Some((bi, b)) = self.main()
-            && let Some(fid) = b.find_file(&key)?
+            && let Some(fid) = b.find_file(key)?
         {
             for local in b.file_owners(fid)? {
                 if self.base_visible(b, bi, local) {
@@ -590,8 +660,13 @@ impl Snapshot {
                 }
             }
         }
-        if let Some(v) = self.ov.files.get(key.as_str()) {
+        if let Some(v) = self.ov.files.get(key) {
             out.extend(v.iter().map(|&i| TargetId(i)));
+        }
+        if out.len() <= 1 {
+            // One owner (the common case): no order to decide, no label to build.
+            out.retain(|&i| self.has_label(i));
+            return Ok(out);
         }
         let mut labelled: Vec<(String, TargetId)> =
             out.into_iter().filter_map(|i| self.label(i).map(|l| (l, i))).collect();
@@ -619,28 +694,47 @@ impl Snapshot {
     /// Direct dependents of a node: base rows of every node with the same label (the node itself, ext aliases in
     /// other bases, a hidden base row the overlay replaced), visible sources only, plus overlay additions.
     pub(crate) fn rdeps_of(&self, id: TargetId) -> Result<Vec<(TargetId, EdgeKind)>, StoreError> {
+        self.rdeps_with(id, false)
+    }
+
+    /// [`Snapshot::rdeps_of`]; `point` reads the rows with point reads (the editor path, G3-3). Bases whose ext keys
+    /// name no node of the label's repository are skipped without a lookup.
+    pub(crate) fn rdeps_with(&self, id: TargetId, point: bool) -> Result<Vec<(TargetId, EdgeKind)>, StoreError> {
+        let rows = |b: &Base, t: u32| if point { b.rdeps_point(t) } else { b.rdeps(t) };
+        let node = self.node(id);
         if self.ov.pkgs.is_empty()
             && self.bases.list.len() == 1
-            && let Some(Node::Base { b, bi, t }) | Some(Node::BaseExt { b, bi, local: t }) = self.node(id)
+            && let Some(Node::Base { b, bi, t }) | Some(Node::BaseExt { b, bi, local: t }) = node
         {
-            return Ok(b.rdeps(t)?.into_iter().map(|(s, k)| (TargetId(self.bases.global(bi, s)), k)).collect());
+            return Ok(rows(b, t)?.into_iter().map(|(s, k)| (TargetId(self.bases.global(bi, s)), k)).collect());
         }
+        let own = match node {
+            Some(Node::Base { bi, t, .. }) => Some((bi, t)),
+            _ => None,
+        };
         let Some((r, p, n)) = self.key_of(id) else { return Ok(Vec::new()) };
         let mut out: Vec<(TargetId, EdgeKind)> = Vec::new();
         for (bi, b) in self.bases.list.iter().enumerate() {
             let alias = if b.repo() == r {
-                b.find_pkg(&p).and_then(|pid| b.find_target(pid, &n))
-            } else {
+                match own {
+                    Some((obi, t)) if obi == bi => Some(t),
+                    _ => b.find_pkg(&p).and_then(|pid| b.find_target(pid, &n)),
+                }
+            } else if b.has_ext_repo(&r) {
                 b.find_ext(&r, &p, &n)
+            } else {
+                None
             };
             let Some(a) = alias else { continue };
-            for (s, k) in b.rdeps(a)? {
+            for (s, k) in rows(b, a)? {
                 if self.base_visible(b, bi, s) {
                     out.push((TargetId(self.bases.global(bi, s)), k));
                 }
             }
         }
-        if let Some(v) = self.ov.rdeps_add.get(display(&r, &p, &n).as_str()) {
+        if !self.ov.rdeps_add.is_empty()
+            && let Some(v) = self.ov.rdeps_add.get(display(&r, &p, &n).as_str())
+        {
             out.extend(v.iter().map(|&(s, k)| (TargetId(s), k)));
         }
         out.sort_unstable_by_key(|&(s, k)| (s, k));
@@ -762,8 +856,11 @@ impl Snapshot {
         self.bases.list.iter().map(|b| b.resident_bytes()).sum()
     }
 
-    /// Drops the shared block cache (cold-cache measurements).
+    /// Drops the shared block cache and this snapshot's editor memo (cold-cache measurements).
     pub fn clear_cache(&self) {
         self.cache.clear();
+        if let Ok(mut m) = self.memo.inner.lock() {
+            *m = MemoMaps::default();
+        }
     }
 }

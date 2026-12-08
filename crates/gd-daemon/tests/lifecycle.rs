@@ -287,6 +287,54 @@ fn home_of_54_characters_binds_and_55_is_too_long() {
 }
 
 /// Engine replaced on disk → `upgrade_pending` → re-exec at idle through the launcher, same pid (§3.6).
+/// G3-2 (§1.4 "memory steady"): `ensure` starts `serve` with the allocator settings (macOS: `MallocSpaceEfficient=1`,
+/// read by libmalloc at exec), `serve` removes them from its own environment at once (so Bazel and git never inherit
+/// them: the log line has no "still in the environment" suffix), and a `daemon.toml [env]` entry of the user wins.
+#[test]
+fn serve_gets_the_allocator_env_and_keeps_it_from_children() {
+    use gd_daemon::config::{ALLOCATOR_ENV, ALLOCATOR_ENV_MARK};
+    let h = TempHome::new("m");
+    let (l, code, _) = h.ensure(&h.ws_str());
+    assert_eq!(code, 0, "{l:?}\n{}", h.log());
+    let lines = |log: &str| log.lines().filter(|l| l.contains("allocator: ")).map(str::to_string).collect::<Vec<_>>();
+    let log = h.log();
+    if ALLOCATOR_ENV.is_empty() {
+        assert!(lines(&log).is_empty(), "{log}");
+        stop(&h);
+        return;
+    }
+    let want: Vec<String> = ALLOCATOR_ENV.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let got = lines(&log);
+    assert_eq!(got.len(), 1, "{log}");
+    assert!(got[0].ends_with(&format!("allocator: {}", want.join(" "))), "{}", got[0]);
+    // The exec environment of `serve` (what the allocator read) has the settings and the marker.
+    let pid = l.pid.unwrap().to_string();
+    let ps = std::process::Command::new("ps").args(["-E", "-ww", "-o", "command=", "-p", &pid]).output().unwrap();
+    let ps = String::from_utf8_lossy(&ps.stdout);
+    for w in &want {
+        assert!(ps.contains(&format!(" {w}")), "{w} not in the exec environment: {ps}");
+    }
+    assert!(ps.contains(ALLOCATOR_ENV_MARK), "{ps}");
+    stop(&h);
+    let old = l.pid.unwrap() as i32;
+    assert!(wait_until(Duration::from_secs(10), || !sys::pid_alive(old)), "the daemon did not exit");
+    // A value the user configured for the daemon's children wins: nothing is injected (and nothing removed).
+    let (k, _) = ALLOCATOR_ENV[0];
+    let cfg = h.home.join(".config/gleisdreieck");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(cfg.join("daemon.toml"), format!("[env]\n{k} = \"0\"\n")).unwrap();
+    let (l2, code, _) = h.ensure(&h.ws_str());
+    assert_eq!(code, 0, "{l2:?}\n{}", h.log());
+    assert_ne!(l2.pid, l.pid);
+    assert_eq!(lines(&h.log()).len(), 1, "{}", h.log());
+    let ps = std::process::Command::new("ps")
+        .args(["-E", "-ww", "-o", "command=", "-p", &l2.pid.unwrap().to_string()])
+        .output();
+    let ps = String::from_utf8_lossy(&ps.unwrap().stdout).into_owned();
+    assert!(ps.contains(&format!(" {k}=0")) && !ps.contains(ALLOCATOR_ENV_MARK), "{ps}");
+    stop(&h);
+}
+
 #[test]
 fn engine_replaced_on_disk_reexecs_with_the_same_pid() {
     let mut h = TempHome::new("u");
@@ -327,6 +375,10 @@ fn engine_replaced_on_disk_reexecs_with_the_same_pid() {
     assert_eq!(r.as_ref().map(|r| r.daemon.pid as i32).ok(), Some(pid), "same pid after re-exec");
     assert_eq!(r.as_ref().map(|r| r.daemon.upgrade_pending).ok(), Some(false));
     assert_eq!(h.daemon_json().unwrap()["pid"].as_i64(), Some(i64::from(pid)));
+    // The re-exec starts the new engine with the allocator settings again (G3-2).
+    if !gd_daemon::config::ALLOCATOR_ENV.is_empty() {
+        assert_eq!(h.log().matches("allocator: ").count(), 2, "{}", h.log());
+    }
     // ensure after the upgrade: same daemon, not started anew.
     let (l2, code, _) = h.ensure(&h.ws_str());
     assert_eq!(code, 0);

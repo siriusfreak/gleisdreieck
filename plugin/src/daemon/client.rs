@@ -28,6 +28,8 @@ pub const OVERDUE_STREAK: u32 = 3;
 pub const PING_TIMEOUT_MS: u64 = 1000;
 /// A ticking client polls events at least this often (µs).
 pub const POLL_EVERY_US: u64 = 1_000_000;
+/// A tick this late (µs) is presumed lost for [`Core::provider_may_read`].
+pub const TICK_LATE_US: u64 = 100_000;
 /// Deadline assumed for overdue checks of requests sent with `d = 0` (no server deadline).
 pub const DEFAULT_OVERDUE_MS: u64 = 1000;
 
@@ -153,6 +155,8 @@ pub struct Core {
     pub last_search: Option<u64>,
     /// When the last `events.poll` was sent (connection clock, µs).
     pub last_poll_us: u64,
+    /// When the next tick of a root of this client is due (connection clock, µs), as its newest tick asked for.
+    pub tick_due_us: Option<u64>,
 }
 
 /// Counters.
@@ -224,6 +228,25 @@ impl Core {
         !self.pending.is_empty() || self.conn.as_ref().is_some_and(|c| c.unacked() > 0)
     }
 
+    /// Whether host IPC is under pressure ([`super::conn::pressure`]): editor calls make no blocking RPC, ticks do
+    /// not wait for bytes.
+    pub fn under_pressure(&self) -> bool {
+        self.conn.as_ref().is_some_and(DaemonConn::under_pressure)
+    }
+
+    /// Whether a provider call should read what has arrived before answering from the caches. Under IPC pressure
+    /// with a tick due within [`super::TICK_FAST_MS`], no: a read with timeout 0 alone took up to 46 ms there (gate
+    /// G3-4), and that tick collects the replies (fills included). With the tick further away (slow cadence, stopped,
+    /// or overdue) the provider reads, else its fills would wait seconds for a tick.
+    pub fn provider_may_read(&self) -> bool {
+        let Some(conn) = self.conn.as_ref() else { return true };
+        let now = conn.now_us();
+        let tick_soon = self
+            .tick_due_us
+            .is_some_and(|due| due + TICK_LATE_US >= now && due <= now + u64::from(super::TICK_FAST_MS) * 1000);
+        !(tick_soon && conn.under_pressure())
+    }
+
     /// Bytes of stashed replies.
     pub fn stashed_bytes(&self) -> usize {
         self.ready_bytes
@@ -242,6 +265,19 @@ impl Core {
     pub fn pending_fill(&self, key: &FillKey) -> bool {
         self.pending.values().any(|p| matches!(&p.purpose, Purpose::Fill(k) if k == key))
             || self.ready.values().any(|(p, _, _)| matches!(p, Purpose::Fill(k) if k == key))
+    }
+
+    /// Age of the oldest request on the wire (ms; 0 without one).
+    pub fn oldest_pending_ms(&self) -> u64 {
+        let Some(conn) = self.conn.as_ref() else { return 0 };
+        let now = conn.now_us();
+        let written = conn.written();
+        self.pending
+            .values()
+            .filter(|p| written >= p.end)
+            .map(|p| now.saturating_sub(p.sent_us) / 1000)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Pending requests of `method`.
@@ -361,6 +397,7 @@ impl Core {
             return false;
         }
         let mut empties = 0u32;
+        let mut got = false;
         loop {
             self.drain_decoder();
             if let Some(id) = want
@@ -374,11 +411,21 @@ impl Core {
             let Some(conn) = self.conn.as_mut() else { return false };
             let timeout = match want {
                 Some(_) => budget.left_ms(),
-                None if empties == 0 => wait_ms.min(budget.left_ms()),
+                None if empties == 0 && !(got && super::conn::pressure::rules()) => wait_ms.min(budget.left_ms()),
                 None => 0,
             };
             match conn.read_bounded(budget, timeout) {
-                ReadOutcome::Data(_) => {}
+                // Without `want`, the wait is for the first bytes only; the rest is read as far as it has arrived, and
+                // not at all once nothing more can arrive (each read costs a host wake-up, gate G3-4).
+                ReadOutcome::Data(_) => {
+                    got = true;
+                    if want.is_none() && super::conn::pressure::rules() {
+                        self.drain_decoder();
+                        if !self.expects_bytes() {
+                            break;
+                        }
+                    }
+                }
                 ReadOutcome::Empty => {
                     empties += 1;
                     if want.is_none() || timeout == 0 || empties >= 2 {

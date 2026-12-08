@@ -46,6 +46,8 @@ pub struct ProjectUi {
     /// Read with settings.get in a call invoked from this root's window (project over global resolves from the
     /// call's workspace_root, wit_host.rs:2742-2744).
     pub(crate) settings: gd_engine::Settings,
+    /// When `settings` was read (ms since the epoch; 0 = re-read at the next window-bound tick).
+    pub(crate) settings_read_ms: u64,
     /// A call from this root's window has been seen (§3.6).
     pub(crate) adopted: bool,
     /// `gd.tick.<h>` pending.

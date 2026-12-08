@@ -91,10 +91,17 @@ impl ExtSorter {
         Ok(())
     }
 
+    /// Sorts the buffer: the whole index in order (the last buffer of [`Self::finish`] is merged from memory).
     fn sort_mem(&mut self) {
-        let buf = &self.buf;
-        let at = |(o, l): (u32, u32)| buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]);
-        self.idx.sort_unstable_by(|&a, &b| at(a).cmp(at(b)));
+        let ends = sort_chunks(&self.buf, &mut self.idx);
+        if ends.len() > 1 {
+            let mut merged = Vec::with_capacity(self.idx.len());
+            let _ = merge_chunks(&self.buf, &self.idx, &ends, |&e, _| {
+                merged.push(e);
+                Ok(())
+            });
+            self.idx = merged;
+        }
     }
 
     /// Sorts the buffer and writes it as one run (nothing when empty).
@@ -102,15 +109,26 @@ impl ExtSorter {
         if self.idx.is_empty() {
             return Ok(());
         }
-        self.sort_mem();
+        let ends = sort_chunks(&self.buf, &mut self.idx);
         let name = format!("{}{:06}", self.prefix, self.next_run);
         self.next_run += 1;
         let tmp = self.dir.join(format!("{name}.tmp"));
         let path = self.dir.join(format!("{name}.run"));
         {
             let mut w = RunWriter::create(&tmp, self.fc)?;
-            for &(o, l) in &self.idx {
-                w.put(self.buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]))?;
+            if self.fc && ends.len() > 1 {
+                // Large front-coded run: the merged order, encoded in parallel ranges (each range starts with a
+                // record that shares nothing, which every reader accepts), written in order.
+                let mut order: Vec<(u32, u32)> = Vec::with_capacity(self.idx.len());
+                merge_chunks(&self.buf, &self.idx, &ends, |&e, _| {
+                    order.push(e);
+                    Ok(())
+                })?;
+                for part in encode_parallel(&self.buf, &order, ends.len())? {
+                    w.put_encoded(&part)?;
+                }
+            } else {
+                merge_chunks(&self.buf, &self.idx, &ends, |_, rec| w.put(rec))?;
             }
             self.spilled += w.len;
             let f = w.into_file()?;
@@ -197,6 +215,118 @@ impl ExtSorter {
     }
 }
 
+/// Buffers with fewer records are sorted on the calling thread.
+const PAR_SORT_MIN: usize = 1 << 15;
+
+/// Most threads sorting one buffer.
+const SORT_THREADS: usize = 4;
+
+/// Sorts `idx` (records `(offset, len)` of `buf`) by record bytes. A large buffer is cut into up to
+/// [`SORT_THREADS`] chunks sorted on scoped threads (a spill is on the path of a base write, §5.8). Returns the chunk
+/// ends; [`merge_chunks`] visits the records in order.
+fn sort_chunks(buf: &[u8], idx: &mut [(u32, u32)]) -> Vec<usize> {
+    let at = |(o, l): (u32, u32)| buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]);
+    let n = idx.len();
+    let k = if n < PAR_SORT_MIN {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |p| p.get()).clamp(1, SORT_THREADS)
+    };
+    if k <= 1 {
+        idx.sort_unstable_by(|&a, &b| at(a).cmp(at(b)));
+        return vec![n];
+    }
+    let size = n.div_ceil(k);
+    std::thread::scope(|s| {
+        for c in idx.chunks_mut(size) {
+            s.spawn(move || c.sort_unstable_by(|&a, &b| at(a).cmp(at(b))));
+        }
+    });
+    (1..=n.div_ceil(size)).map(|i| (i * size).min(n)).collect()
+}
+
+/// Visits the records of the sorted chunks `idx[..ends[0]]`, `idx[ends[0]..ends[1]]`, … in byte order (equal records
+/// are equal bytes, so the order among them does not matter).
+fn merge_chunks(
+    buf: &[u8],
+    idx: &[(u32, u32)],
+    ends: &[usize],
+    mut f: impl FnMut(&(u32, u32), &[u8]) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let at = |(o, l): (u32, u32)| buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]);
+    let mut pos: Vec<usize> = std::iter::once(0).chain(ends.iter().copied()).take(ends.len()).collect();
+    loop {
+        let mut best: Option<usize> = None;
+        for (c, &p) in pos.iter().enumerate() {
+            if p >= ends.get(c).copied().unwrap_or(0) {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some(b) => idx.get(p).map(|&e| at(e)) < idx.get(pos.get(b).copied().unwrap_or(0)).map(|&e| at(e)),
+            };
+            if better {
+                best = Some(c);
+            }
+        }
+        let Some(c) = best else { return Ok(()) };
+        let Some(p) = pos.get_mut(c) else { return Ok(()) };
+        if let Some(e) = idx.get(*p) {
+            f(e, at(*e))?;
+        }
+        *p += 1;
+    }
+}
+
+/// Length of the common prefix of two byte strings (8 bytes at a time).
+pub(crate) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    let mut i = 0;
+    for (x, y) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
+        let d = u64::from_le_bytes(*x) ^ u64::from_le_bytes(*y);
+        if d != 0 {
+            return i + (d.trailing_zeros() / 8) as usize;
+        }
+        i += 8;
+    }
+    let tail = a.get(i..n).unwrap_or(&[]).iter().zip(b.get(i..n).unwrap_or(&[])).take_while(|(x, y)| x == y).count();
+    i + tail
+}
+
+/// One front-coded run record: `shared varint | suffix len varint | suffix`.
+fn fc_record(out: &mut Vec<u8>, shared: usize, rec: &[u8]) {
+    let mut h = W(std::mem::take(out));
+    h.var(shared as u64);
+    h.var(rec.len().saturating_sub(shared) as u64);
+    h.0.extend_from_slice(rec.get(shared..).unwrap_or(&[]));
+    *out = h.0;
+}
+
+/// Front-codes the records `order` (sorted, `(offset, len)` of `buf`) in `k` contiguous ranges on scoped threads.
+fn encode_parallel(buf: &[u8], order: &[(u32, u32)], k: usize) -> Result<Vec<Vec<u8>>, StoreError> {
+    let at = |(o, l): (u32, u32)| buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]);
+    let size = order.len().div_ceil(k.max(1)).max(1);
+    std::thread::scope(|s| {
+        let hs: Vec<_> = order
+            .chunks(size)
+            .map(|range| {
+                s.spawn(move || {
+                    let bytes: usize = range.iter().map(|&(_, l)| l as usize).sum();
+                    let mut out = Vec::with_capacity(bytes / 2 + range.len() * 2);
+                    let mut prev: &[u8] = &[];
+                    for &e in range {
+                        let rec = at(e);
+                        fc_record(&mut out, common_prefix(prev, rec), rec);
+                        prev = rec;
+                    }
+                    out
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().map_err(|_| StoreError::Io("run encoding thread panicked".into()))).collect()
+    })
+}
+
 /// Most runs merged at once (open files and 256 KiB read buffers; the default macOS limit is 256 descriptors).
 pub(crate) const MAX_FANIN: usize = 64;
 
@@ -246,24 +376,26 @@ impl RunWriter {
 
     fn put(&mut self, rec: &[u8]) -> Result<(), StoreError> {
         let len = u32::try_from(rec.len()).map_err(|_| StoreError::Io("record too large".into()))?;
-        let body = if self.fc {
-            let shared = self.prev.iter().zip(rec).take_while(|(a, b)| a == b).count();
-            let mut h = W(std::mem::take(&mut self.head));
-            h.0.clear();
-            h.var(shared as u64);
-            h.var((rec.len() - shared) as u64);
-            self.head = h.0;
+        self.head.clear();
+        if self.fc {
+            let shared = common_prefix(&self.prev, rec);
+            fc_record(&mut self.head, shared, rec);
             self.prev.truncate(shared);
             self.prev.extend_from_slice(rec.get(shared..).unwrap_or(&[]));
-            rec.get(shared..).unwrap_or(&[])
         } else {
-            self.head.clear();
             self.head.extend_from_slice(&len.to_le_bytes());
-            rec
-        };
+            self.head.extend_from_slice(rec);
+        }
         self.w.write_all(&self.head).map_err(|e| io_at(&self.path, e))?;
-        self.w.write_all(body).map_err(|e| io_at(&self.path, e))?;
-        self.len += (self.head.len() + body.len()) as u64;
+        self.len += self.head.len() as u64;
+        Ok(())
+    }
+
+    /// Front-coded records from [`encode_parallel`] (the first shares nothing); the next [`Self::put`] starts afresh.
+    fn put_encoded(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
+        self.prev.clear();
+        self.w.write_all(bytes).map_err(|e| io_at(&self.path, e))?;
+        self.len += bytes.len() as u64;
         Ok(())
     }
 
@@ -426,6 +558,96 @@ impl Merge {
     pub(crate) fn peek(&self) -> Option<&[u8]> {
         self.heap.peek().map(|Reverse((r, _))| r.as_slice())
     }
+
+    /// Runs the merge on a thread of its own, so reading and merging the runs overlap with the caller's work on the
+    /// records (a base write's files pass and edge join, §5.8). Records arrive in batches of ≈ [`BATCH_BYTES`]; at
+    /// most [`BATCH_QUEUE`] wait. When the [`Prefetch`] is dropped early the thread stops at its next batch.
+    pub(crate) fn prefetch(mut self) -> Result<Prefetch, StoreError> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Batch, StoreError>>(BATCH_QUEUE);
+        let (back_tx, back_rx) = std::sync::mpsc::channel::<Batch>();
+        let spawned = std::thread::Builder::new().name("gd-store-merge".into()).spawn(move || {
+            let mut rec = Vec::new();
+            loop {
+                let mut b = back_rx.try_recv().unwrap_or_default();
+                b.bytes.clear();
+                b.ends.clear();
+                let mut end = false;
+                while b.bytes.len() < BATCH_BYTES {
+                    match self.next_into(&mut rec) {
+                        Ok(true) => {
+                            b.bytes.extend_from_slice(&rec);
+                            b.ends.push(u32::try_from(b.bytes.len()).unwrap_or(u32::MAX));
+                        }
+                        Ok(false) => {
+                            end = true;
+                            break;
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
+                            return;
+                        }
+                    }
+                }
+                if !b.ends.is_empty() && tx.send(Ok(b)).is_err() {
+                    return;
+                }
+                if end {
+                    // The end marker: a thread that stops without it failed.
+                    let _ = tx.send(Ok(Batch::default()));
+                    return;
+                }
+            }
+        });
+        spawned.map_err(|e| StoreError::Io(format!("merge thread: {e}")))?;
+        Ok(Prefetch { rx: Some(rx), back: back_tx, cur: Batch::default(), pos: 0, at: 0 })
+    }
+}
+
+/// Bytes of records per [`Prefetch`] batch.
+const BATCH_BYTES: usize = 1 << 18;
+/// Batches a [`Prefetch`] thread may be ahead.
+const BATCH_QUEUE: usize = 4;
+
+/// Records `bytes[ends[i - 1]..ends[i]]`.
+#[derive(Default)]
+struct Batch {
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
+}
+
+/// The stream of a [`Merge`] running on its own thread ([`Merge::prefetch`]).
+pub(crate) struct Prefetch {
+    rx: Option<std::sync::mpsc::Receiver<Result<Batch, StoreError>>>,
+    /// Consumed batches go back to the thread for reuse.
+    back: std::sync::mpsc::Sender<Batch>,
+    cur: Batch,
+    /// Next record of `cur` and its offset.
+    pos: usize,
+    at: usize,
+}
+
+impl Prefetch {
+    /// The next record in `out`; `false` at the end.
+    pub(crate) fn next_into(&mut self, out: &mut Vec<u8>) -> Result<bool, StoreError> {
+        if self.pos >= self.cur.ends.len() {
+            let Some(rx) = self.rx.as_ref() else { return Ok(false) };
+            let b = rx.recv().map_err(|_| StoreError::Io("merge thread stopped".into()))??;
+            if b.ends.is_empty() {
+                self.rx = None;
+                return Ok(false);
+            }
+            let done = std::mem::replace(&mut self.cur, b);
+            let _ = self.back.send(done);
+            self.pos = 0;
+            self.at = 0;
+        }
+        let end = self.cur.ends.get(self.pos).copied().unwrap_or(0) as usize;
+        out.clear();
+        out.extend_from_slice(self.cur.bytes.get(self.at..end).unwrap_or(&[]));
+        self.pos += 1;
+        self.at = end;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -560,5 +782,89 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// `common_prefix` equals the byte-by-byte count (lengths around the 8-byte steps, mismatches at every offset).
+    #[test]
+    fn common_prefix_matches_bytewise() {
+        let mut rng = gd_core::testutil::Lcg::new(11);
+        for _ in 0..20_000 {
+            let n = rng.below(40);
+            let a: Vec<u8> = (0..n).map(|_| rng.below(3) as u8).collect();
+            let mut b = a.clone();
+            b.truncate(rng.below(n + 1));
+            if !b.is_empty() && rng.below(2) == 0 {
+                let i = rng.below(b.len());
+                b[i] ^= 1 << rng.below(8);
+            }
+            b.extend((0..rng.below(10)).map(|_| rng.below(3) as u8));
+            let want = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+            assert_eq!(common_prefix(&a, &b), want, "{a:?} {b:?}");
+            assert_eq!(common_prefix(&b, &a), want);
+        }
+    }
+
+    /// Buffers of ≥ `PAR_SORT_MIN` records are sorted in parallel chunks: spilled runs (front-coded ones encoded in
+    /// parallel ranges, durable ones as they are) and the in-memory last buffer of `finish` give the sorted stream,
+    /// also through `prefetch` (batches cut at every size, one record larger than a batch).
+    #[test]
+    fn parallel_spills_keep_the_order() {
+        let dir = crate::tests::util::tempdir("extsort-par");
+        let mut rng = gd_core::testutil::Lcg::new(17);
+        let mut all: Vec<Vec<u8>> = Vec::new();
+        for _ in 0..3 * PAR_SORT_MIN + 77 {
+            let n = rng.below(30);
+            let mut r: Vec<u8> = b"pkg/sub/".to_vec();
+            r.extend((0..n).map(|_| b'a' + rng.below(4) as u8));
+            all.push(r);
+        }
+        all.push(vec![b'z'; BATCH_BYTES + 1000]);
+        for (durable, prefetch) in [(false, false), (true, false), (false, true)] {
+            let mut s = ExtSorter::new(&dir, if durable { "pd-" } else { "pn-" }, 64 << 20, durable);
+            for (i, r) in all.iter().enumerate() {
+                s.push(r).unwrap();
+                if i == 2 * PAR_SORT_MIN + 5 {
+                    s.spill().unwrap();
+                }
+            }
+            assert!(s.spilled() > 0);
+            let mut got = Vec::new();
+            if prefetch {
+                let mut p = s.finish(true).unwrap().prefetch().unwrap();
+                let mut r = Vec::new();
+                while p.next_into(&mut r).unwrap() {
+                    got.push(r.clone());
+                }
+                assert!(!p.next_into(&mut r).unwrap(), "the end stays the end");
+            } else {
+                let mut m = s.finish(true).unwrap();
+                while let Some(r) = m.next_rec().unwrap() {
+                    got.push(r);
+                }
+            }
+            let mut want = all.clone();
+            want.sort();
+            assert!(got == want, "durable={durable} prefetch={prefetch}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A prefetched merge of nothing ends at once; dropping a prefetch early stops its thread (no hang, the runs go).
+    #[test]
+    fn prefetch_empty_and_dropped_early() {
+        let dir = crate::tests::util::tempdir("extsort-prefetch");
+        let s = ExtSorter::new(&dir, "e-", 0, false);
+        let mut p = s.finish(true).unwrap().prefetch().unwrap();
+        assert!(!p.next_into(&mut Vec::new()).unwrap());
+        let mut s = ExtSorter::new(&dir, "f-", 0, false);
+        for i in 0..200_000u32 {
+            s.push(&i.to_be_bytes()).unwrap();
+        }
+        let mut p = s.finish(true).unwrap().prefetch().unwrap();
+        let mut r = Vec::new();
+        assert!(p.next_into(&mut r).unwrap());
+        assert_eq!(r, 0u32.to_be_bytes());
+        drop(p);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

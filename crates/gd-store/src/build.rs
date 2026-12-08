@@ -4,7 +4,9 @@
 //! against the target key stream (unmatched labels become ext ids ≥ N) → CSR by counting passes.
 
 use crate::base::{PkgRow, TargetRow};
-use crate::codec::{R, W, be_u32, be_u64, get_package, get_target, put_package_head, put_target, target_hash};
+use crate::codec::{
+    R, W, be_u32, be_u64, get_package_head, get_target, put_package_head, put_target, target_hash_with,
+};
 use crate::extsort::ExtSorter;
 use crate::fsutil::{OutFile, fail, io_at, read_all, remove_dir, remove_file, sync_dir, trace, write_atomic};
 use crate::record::{build_kind, edges_of, owned_files, push_key, split_label};
@@ -323,9 +325,15 @@ impl Builder {
     }
 
     /// Merges every valid record and writes the segments of the new base into `out` (re-created).
+    ///
+    /// The stages run at once (§5.8; the commit is part of the T1 daemon share, §1.4): a reader thread merges the
+    /// package runs and picks each package's candidate ([`read_packages`]); [`prep_workers`] threads decode the
+    /// candidate's target parts and derive everything that needs no writer state ([`PrepBatch`], [`SortRecs`]); this
+    /// thread applies them in stream order to the [`SegWriter`], whose files and edges sorters run on threads of their
+    /// own ([`Sink`]). Bounded channels keep at most two [`Chunk`]s per worker in flight, so a package's targets are
+    /// still never held together, and the output is the same as a sequential write.
     pub(crate) fn write(self, out: &Path, cancel: &CancelToken) -> Result<BaseHeader, StoreError> {
         let Builder { dir, repo, meta, sorter, done, run_buffer, temp, .. } = self;
-        let valid = |s: u32, sh: u32, a: u32| -> bool { temp || done.get(&(sh, a)) == Some(&s) };
         remove_dir(out)?;
         std::fs::create_dir_all(out).map_err(|e| io_at(out, e))?;
         trace("write: start");
@@ -335,7 +343,7 @@ impl Builder {
             remove_file(&dir.join("build.json"))?;
             sync_dir(&dir)?;
         }
-        let mut merge = sorter.finish(true)?;
+        let merge = sorter.finish(true)?;
         trace("write: package runs merged");
         let mut w = SegWriter::new(out, &dir, &repo, run_buffer)?;
         // T0 hint packages and load edges, sorted for the merge-join with the record stream.
@@ -346,129 +354,44 @@ impl Builder {
         for (loader, loaded) in meta.t0.as_ref().map(|t| t.loads.as_slice()).unwrap_or(&[]) {
             t0_loads.entry(loader.clone()).or_default().extend(loaded.iter().cloned());
         }
-        let mut t0 = t0_pkgs.into_iter().peekable();
-        let mut n = 0u64;
-        let mut rec: Vec<u8> = Vec::new();
-        let mut key: Vec<u8> = Vec::new();
-        let mut cand: Vec<u8> = Vec::new();
-        loop {
-            // The next package of the record stream: its first valid candidate (the highest query_seq, then the
-            // latest session, shard, attempt and record), part 0 decoded; the other candidates are skipped unread.
-            let mut chosen: Option<(u64, u64, PackageRecord)> = None;
-            let mut have_key = false;
-            while let Some(peek) = merge.peek() {
-                let k = peek.split(|&b| b == 0).next().unwrap_or(&[]);
-                if have_key && key.as_slice() != k {
-                    break;
-                }
-                if !have_key {
-                    key.clear();
-                    key.extend_from_slice(k);
-                    have_key = true;
-                }
-                if !merge.next_into(&mut rec)? {
-                    break;
-                }
-                let klen = key.len() + 1;
-                let h = rec.get(klen..klen + HEAD).unwrap_or(&[]);
-                let at = |i: usize| h.get(i..).unwrap_or(&[]);
-                let seq = !be_u64(h);
-                let (sess, shard, attempt) = (!be_u32(at(8)), !be_u32(at(12)), !be_u32(at(16)));
-                let (c, part) = split_head(h);
-                if chosen.is_some() || part != 0 || !valid(sess, shard, attempt) {
-                    continue;
-                }
-                let mut r = R::new(rec.get(klen + HEAD..).unwrap_or(&[]));
-                let parts = r.var()?;
-                let p = get_package(&mut r)?;
-                cand.clear();
-                cand.extend_from_slice(c);
-                chosen = Some((seq, parts, p));
-                break;
-            }
-            if !have_key && t0.peek().is_none() {
-                break;
-            }
-            let rec_pkg: Option<String> = chosen.as_ref().map(|(_, _, p)| p.pkg.clone());
-            // Hint packages of T0 that sort before the record's package come first.
-            while let Some((p, _, _)) = t0.peek() {
-                let before = match &rec_pkg {
-                    Some(r) => p < r,
-                    None => !have_key || p.as_bytes() < key.as_slice(),
-                };
-                if !before {
-                    break;
-                }
-                if let Some((p, build_file, hash)) = t0.next() {
-                    let loads = t0_loads.get(&format!("p:{p}")).cloned().unwrap_or_default();
-                    let hint = PackageRecord {
-                        repo: repo.clone(),
-                        pkg: p,
-                        build_file,
-                        build_hash: hash,
-                        state: PkgState::Hint,
-                        loads,
-                        targets: Vec::new(),
-                    };
-                    w.package(hint, 0)?;
-                }
-            }
-            if let Some((seq, parts, mut p)) = chosen {
-                if t0.peek().is_some_and(|(t, _, _)| *t == p.pkg)
-                    && let Some((_, build_file, hash)) = t0.next()
-                {
-                    if p.build_file.is_empty() {
-                        p.build_file = build_file;
+        let workers = prep_workers();
+        let src = Packages { merge, valid: Valid { temp, done: &done }, t0: t0_pkgs, t0_loads: &t0_loads, repo: &repo };
+        std::thread::scope(|s| -> Result<(), StoreError> {
+            let files = w.files.spawn(s)?;
+            let edges = w.edges.spawn(s)?;
+            // Every dispatched chunk has its receiver in `next`: that bound is the in-flight bound.
+            let (next_tx, next_rx) = std::sync::mpsc::sync_channel::<Next>(workers * 2);
+            let (job_tx, job_rx) = std::sync::mpsc::sync_channel::<Chunk>(workers);
+            let job_rx = Arc::new(std::sync::Mutex::new(job_rx));
+            for _ in 0..workers {
+                let job_rx = job_rx.clone();
+                let repo = repo.as_str();
+                s.spawn(move || {
+                    loop {
+                        let job = match job_rx.lock() {
+                            Ok(rx) => rx.recv(),
+                            Err(_) => return,
+                        };
+                        let Ok(Chunk { items, tx }) = job else { return };
+                        // The writer may have stopped (an error): then nobody waits for the result.
+                        let _ = tx.send(prep_chunk(repo, items));
                     }
-                    if p.build_hash == 0 {
-                        p.build_hash = hash;
-                    }
-                }
-                if let Some(extra) = t0_loads.get(&format!("p:{}", p.pkg)) {
-                    for l in extra {
-                        if !p.loads.contains(l) {
-                            p.loads.push(l.clone());
-                        }
-                    }
-                }
-                p.repo = repo.clone();
-                let first = std::mem::take(&mut p.targets);
-                w.begin_package(p, seq)?;
-                for t in &first {
-                    w.target(t)?;
-                }
-                drop(first);
-                // Parts 1.. of the chosen candidate follow it directly in the stream.
-                for want in 1..parts {
-                    let ok = merge.next_into(&mut rec)?;
-                    let klen = key.len() + 1;
-                    let (c, part) = split_head(rec.get(klen..klen + HEAD).unwrap_or(&[]));
-                    if !ok
-                        || rec.get(..key.len()) != Some(key.as_slice())
-                        || c != cand.as_slice()
-                        || u64::from(part) != want
-                    {
-                        return Err(StoreError::Corrupt(format!(
-                            "build run: part {want} of package `{}` missing",
-                            String::from_utf8_lossy(&key)
-                        )));
-                    }
-                    let mut r = R::new(rec.get(klen + HEAD..).unwrap_or(&[]));
-                    for _ in 0..r.var()? {
-                        w.target(&get_target(&mut r)?)?;
-                    }
-                }
-                w.end_package()?;
+                });
             }
-            // The rest of this package's records (other candidates) are not needed.
-            while have_key && merge.peek().is_some_and(|pk| pk.split(|&b| b == 0).next() == Some(key.as_slice())) {
-                merge.next_into(&mut rec)?;
-            }
-            n += 1;
-            if n.is_multiple_of(1024) {
-                cancel.check()?;
-            }
-        }
+            s.spawn(move || {
+                if let Err(e) = read_packages(src, &next_tx, &job_tx) {
+                    let _ = next_tx.send(Next::Fail(e));
+                }
+            });
+            let written = apply_chunks(&mut w, next_rx, cancel);
+            // Closing the channels ends the sorter threads; a sorter's own failure is the one to report.
+            w.files = Sink::Closed;
+            w.edges = Sink::Closed;
+            let (files, edges) = (joined(files), joined(edges));
+            w.files = Sink::Local(files?);
+            w.edges = Sink::Local(edges?);
+            written
+        })?;
         // `.bzl` → `.bzl` load edges of T0.
         for (loader, loaded) in &t0_loads {
             if !loader.starts_with("p:") {
@@ -480,6 +403,287 @@ impl Builder {
         trace("write: segments done");
         Ok(h)
     }
+}
+
+/// Threads that prepare target parts during a base write: the cores left after the reader and the writer, at most 6.
+fn prep_workers() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(3, 8) - 2
+}
+
+/// The writer stage of [`Builder::write`]: the prepared chunks in stream order (consumes the channel, so the reader
+/// stops when this returns early).
+fn apply_chunks(
+    w: &mut SegWriter,
+    next: std::sync::mpsc::Receiver<Next>,
+    cancel: &CancelToken,
+) -> Result<(), StoreError> {
+    for (n, step) in next.into_iter().enumerate() {
+        let rx = match step {
+            Next::Chunk(rx) => rx,
+            Next::Fail(e) => return Err(e),
+        };
+        let (done, recs) = rx.recv().map_err(|_| StoreError::Io("build: a target worker stopped".into()))??;
+        for d in done {
+            match d {
+                Done::Hint(p) => w.package(p, 0)?,
+                Done::Begin(p, seq) => w.begin_package(p, seq)?,
+                Done::Part(b) => w.apply(b)?,
+                Done::End => w.end_package()?,
+            }
+        }
+        w.sort_recs(recs)?;
+        if n % 64 == 63 {
+            cancel.check()?;
+        }
+    }
+    Ok(())
+}
+
+/// Which run records count: every record of a compaction, else those of a `shard_done` attempt of their session.
+struct Valid<'a> {
+    temp: bool,
+    done: &'a BTreeMap<(u32, u32), u32>,
+}
+
+impl Valid<'_> {
+    fn ok(&self, session: u32, shard: u32, attempt: u32) -> bool {
+        self.temp || self.done.get(&(shard, attempt)) == Some(&session)
+    }
+}
+
+/// Input of [`read_packages`].
+struct Packages<'a> {
+    merge: crate::extsort::Merge,
+    valid: Valid<'a>,
+    /// T0 packages `(pkg, BUILD file, hash)`, sorted and unique.
+    t0: Vec<(String, String, u64)>,
+    t0_loads: &'a HashMap<String, Vec<String>>,
+    repo: &'a str,
+}
+
+/// One step of a base write, in package order: a hint package, the start of a record package, one of its target parts
+/// (`rec[at..]` is `count var` + targets of package `pkg`, ids from `first`), its end.
+enum Item {
+    Hint(PackageRecord),
+    Begin(PackageRecord, u64),
+    Part { pkg: String, first: u32, rec: Vec<u8>, at: usize },
+    End,
+}
+
+/// An [`Item`] after a worker: the part's targets prepared.
+enum Done {
+    Hint(PackageRecord),
+    Begin(PackageRecord, u64),
+    Part(PrepBatch),
+    End,
+}
+
+/// Consecutive items for one worker (a handoff per package would cost more than the package's targets).
+struct Chunk {
+    items: Vec<Item>,
+    tx: std::sync::mpsc::SyncSender<Result<(Vec<Done>, SortRecs), StoreError>>,
+}
+
+/// The writer's next step: a chunk's result (in stream order), or the reader's failure.
+enum Next {
+    Chunk(std::sync::mpsc::Receiver<Result<(Vec<Done>, SortRecs), StoreError>>),
+    Fail(StoreError),
+}
+
+/// Targets per [`Chunk`] (≈ 0.5 MB of run records; at most two chunks per worker are in flight).
+const CHUNK_TARGETS: u64 = 1024;
+/// Items per [`Chunk`] (hint and empty packages).
+const CHUNK_ITEMS: usize = 1024;
+
+fn prep_chunk(repo: &str, items: Vec<Item>) -> Result<(Vec<Done>, SortRecs), StoreError> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut recs = SortRecs::default();
+    for it in items {
+        out.push(match it {
+            Item::Hint(p) => Done::Hint(p),
+            Item::Begin(p, seq) => Done::Begin(p, seq),
+            Item::End => Done::End,
+            Item::Part { pkg, first, rec, at } => {
+                let mut r = R::new(rec.get(at..).unwrap_or(&[]));
+                let n = r.var_usize()?;
+                let dir = if pkg.is_empty() { String::new() } else { format!("{pkg}/") };
+                let mut b = PrepBatch::new(first, n);
+                for _ in 0..n {
+                    b.add(&mut recs, repo, &pkg, &dir, get_target(&mut r)?);
+                }
+                Done::Part(b)
+            }
+        });
+    }
+    Ok((out, recs))
+}
+
+/// The receiver went away: the writer stopped (its own error is the one reported).
+fn gone<T>(_: T) -> StoreError {
+    StoreError::Cancelled
+}
+
+/// Collects [`Item`]s into [`Chunk`]s for the workers; the writer gets each chunk's result receiver in order.
+struct Chunker<'a> {
+    next: &'a std::sync::mpsc::SyncSender<Next>,
+    jobs: &'a std::sync::mpsc::SyncSender<Chunk>,
+    items: Vec<Item>,
+    targets: u64,
+    /// Target id of the next part's first target.
+    next_id: u32,
+}
+
+impl Chunker<'_> {
+    fn push(&mut self, it: Item) -> Result<(), StoreError> {
+        self.items.push(it);
+        if self.targets >= CHUNK_TARGETS || self.items.len() >= CHUNK_ITEMS {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn part(&mut self, pkg: &str, rec: Vec<u8>, at: usize) -> Result<(), StoreError> {
+        let count = R::new(rec.get(at..).unwrap_or(&[])).var()?;
+        let first = self.next_id;
+        self.next_id = self.next_id.saturating_add(u32::try_from(count).unwrap_or(u32::MAX));
+        self.targets += count;
+        self.push(Item::Part { pkg: pkg.to_string(), first, rec, at })
+    }
+
+    fn flush(&mut self) -> Result<(), StoreError> {
+        if self.items.is_empty() {
+            return Ok(());
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.jobs.send(Chunk { items: std::mem::take(&mut self.items), tx }).map_err(gone)?;
+        self.targets = 0;
+        self.next.send(Next::Chunk(rx)).map_err(gone)
+    }
+}
+
+/// The reader stage of [`Builder::write`]: the merged package runs and the T0 hint packages in path order, as
+/// [`Item`]s in [`Chunk`]s for the workers.
+fn read_packages(
+    src: Packages<'_>,
+    next: &std::sync::mpsc::SyncSender<Next>,
+    jobs: &std::sync::mpsc::SyncSender<Chunk>,
+) -> Result<(), StoreError> {
+    let Packages { mut merge, valid, t0, t0_loads, repo } = src;
+    let mut t0 = t0.into_iter().peekable();
+    let mut rec: Vec<u8> = Vec::new();
+    let mut key: Vec<u8> = Vec::new();
+    let mut cand: Vec<u8> = Vec::new();
+    let mut out = Chunker { next, jobs, items: Vec::new(), targets: 0, next_id: 0 };
+    loop {
+        // The next package of the record stream: its first valid candidate (the highest query_seq, then the
+        // latest session, shard, attempt and record), part 0's head decoded; the other candidates are skipped unread.
+        let mut chosen: Option<(u64, u64, PackageRecord, Vec<u8>, usize)> = None;
+        let mut have_key = false;
+        while let Some(peek) = merge.peek() {
+            let k = peek.split(|&b| b == 0).next().unwrap_or(&[]);
+            if have_key && key.as_slice() != k {
+                break;
+            }
+            if !have_key {
+                key.clear();
+                key.extend_from_slice(k);
+                have_key = true;
+            }
+            if !merge.next_into(&mut rec)? {
+                break;
+            }
+            let klen = key.len() + 1;
+            let h = rec.get(klen..klen + HEAD).unwrap_or(&[]);
+            let at = |i: usize| h.get(i..).unwrap_or(&[]);
+            let seq = !be_u64(h);
+            let (sess, shard, attempt) = (!be_u32(at(8)), !be_u32(at(12)), !be_u32(at(16)));
+            let (c, part) = split_head(h);
+            if chosen.is_some() || part != 0 || !valid.ok(sess, shard, attempt) {
+                continue;
+            }
+            let mut r = R::new(rec.get(klen + HEAD..).unwrap_or(&[]));
+            let parts = r.var()?;
+            let p = get_package_head(&mut r)?;
+            let targets_at = klen + HEAD + r.pos();
+            cand.clear();
+            cand.extend_from_slice(c);
+            chosen = Some((seq, parts, p, std::mem::take(&mut rec), targets_at));
+            break;
+        }
+        if !have_key && t0.peek().is_none() {
+            break;
+        }
+        let rec_pkg: Option<String> = chosen.as_ref().map(|(_, _, p, _, _)| p.pkg.clone());
+        // Hint packages of T0 that sort before the record's package come first.
+        while let Some((p, _, _)) = t0.peek() {
+            let before = match &rec_pkg {
+                Some(r) => p < r,
+                None => !have_key || p.as_bytes() < key.as_slice(),
+            };
+            if !before {
+                break;
+            }
+            if let Some((p, build_file, hash)) = t0.next() {
+                let loads = t0_loads.get(&format!("p:{p}")).cloned().unwrap_or_default();
+                let hint = PackageRecord {
+                    repo: repo.to_string(),
+                    pkg: p,
+                    build_file,
+                    build_hash: hash,
+                    state: PkgState::Hint,
+                    loads,
+                    targets: Vec::new(),
+                };
+                out.push(Item::Hint(hint))?;
+            }
+        }
+        if let Some((seq, parts, mut p, part0, targets_at)) = chosen {
+            if t0.peek().is_some_and(|(t, _, _)| *t == p.pkg)
+                && let Some((_, build_file, hash)) = t0.next()
+            {
+                if p.build_file.is_empty() {
+                    p.build_file = build_file;
+                }
+                if p.build_hash == 0 {
+                    p.build_hash = hash;
+                }
+            }
+            if let Some(extra) = t0_loads.get(&format!("p:{}", p.pkg)) {
+                for l in extra {
+                    if !p.loads.contains(l) {
+                        p.loads.push(l.clone());
+                    }
+                }
+            }
+            p.repo = repo.to_string();
+            let pkg = p.pkg.clone();
+            out.push(Item::Begin(p, seq))?;
+            out.part(&pkg, part0, targets_at)?;
+            // Parts 1.. of the chosen candidate follow it directly in the stream.
+            for want in 1..parts {
+                let ok = merge.next_into(&mut rec)?;
+                let klen = key.len() + 1;
+                let (c, part_no) = split_head(rec.get(klen..klen + HEAD).unwrap_or(&[]));
+                if !ok
+                    || rec.get(..key.len()) != Some(key.as_slice())
+                    || c != cand.as_slice()
+                    || u64::from(part_no) != want
+                {
+                    return Err(StoreError::Corrupt(format!(
+                        "build run: part {want} of package `{}` missing",
+                        String::from_utf8_lossy(&key)
+                    )));
+                }
+                out.part(&pkg, std::mem::take(&mut rec), klen + HEAD)?;
+            }
+            out.push(Item::End)?;
+        }
+        // The rest of this package's records (other candidates) are not needed.
+        while have_key && merge.peek().is_some_and(|pk| pk.split(|&b| b == 0).next() == Some(key.as_slice())) {
+            merge.next_into(&mut rec)?;
+        }
+    }
+    out.flush()
 }
 
 // ------------------------------------------------------------------------------------------------ segment writer
@@ -531,8 +735,8 @@ pub(crate) struct SegWriter {
     attrs: OutFile,
     attrs_idx: OutFile,
     rhash: OutFile,
-    files: ExtSorter,
-    edges: ExtSorter,
+    files: Sink,
+    edges: Sink,
     dep_count: Vec<u32>,
     bzl: Interner,
     /// Package loads, CSR over provisional `.bzl` ids.
@@ -562,6 +766,180 @@ struct CurPkg {
     last: Option<String>,
 }
 
+/// A target's segment data that needs no writer state (computed by the workers of [`Builder::write`]).
+struct PrepTarget {
+    name: String,
+    kind: String,
+    flags: u16,
+    line: u32,
+    tags: Vec<String>,
+    /// Cold attributes after the tags up to the generator function: srcs (count, then each relative to the package
+    /// directory when below it), the optional strings, the generator flag and name.
+    mid: Vec<u8>,
+    /// Generator function (interned by the writer).
+    gen_fun: Option<String>,
+    rhash: u64,
+    /// Edges (records in [`SortRecs::edges`]).
+    edges: u32,
+}
+
+/// Files and edges sort records (`bytes[ends[i - 1]..ends[i]]`) of consecutive prepared targets.
+#[derive(Default)]
+struct SortRecs {
+    files: Vec<u8>,
+    file_ends: Vec<u32>,
+    edges: Vec<u8>,
+    edge_ends: Vec<u32>,
+}
+
+fn end_of(v: &[u8]) -> u32 {
+    u32::try_from(v.len()).unwrap_or(u32::MAX)
+}
+
+/// Consecutive targets of one package, prepared for [`SegWriter::apply`]; their sort records (in a [`SortRecs`])
+/// carry the target ids `first..`.
+struct PrepBatch {
+    first: u32,
+    targets: Vec<PrepTarget>,
+}
+
+impl PrepBatch {
+    fn new(first: u32, n: usize) -> Self {
+        PrepBatch { first, targets: Vec::with_capacity(n.min(PART_TARGETS)) }
+    }
+
+    /// Prepares the next target of package `pkg` (`dir` = `<pkg>/`, `""` for the root package).
+    fn add(&mut self, recs: &mut SortRecs, repo: &str, pkg: &str, dir: &str, t: TargetRecord) {
+        let id = self.first.saturating_add(u32::try_from(self.targets.len()).unwrap_or(u32::MAX));
+        let mut c = W::new();
+        c.var(t.srcs.len() as u64);
+        for s in &t.srcs {
+            match s.strip_prefix(dir) {
+                Some(rel) if !dir.is_empty() => {
+                    c.var(((rel.len() as u64) << 1) | 1);
+                    c.0.extend_from_slice(rel.as_bytes());
+                }
+                _ => {
+                    c.var((s.len() as u64) << 1);
+                    c.0.extend_from_slice(s.as_bytes());
+                }
+            }
+        }
+        c.opt_str(t.main_class.as_deref());
+        c.opt_str(t.test_class.as_deref());
+        c.opt_str(t.main.as_deref());
+        c.opt_str(t.importpath.as_deref());
+        match &t.generator {
+            Some((name, _)) => {
+                c.u8(1);
+                c.str(name);
+            }
+            None => c.u8(0),
+        }
+        for f in owned_files(repo, pkg, &t) {
+            recs.files.extend_from_slice(f.as_bytes());
+            recs.files.push(FILE_OWNER);
+            recs.files.extend_from_slice(&id.to_be_bytes());
+            recs.file_ends.push(end_of(&recs.files));
+        }
+        // The rule's own path (`<pkg>/<name>`): a `srcs` path equal to it names this rule, not a file (Bazel labels
+        // never cross package boundaries, so equal paths are equal labels). Joined in the files pass.
+        if !pkg.is_empty() {
+            recs.files.extend_from_slice(pkg.as_bytes());
+            recs.files.push(b'/');
+        }
+        recs.files.extend_from_slice(t.name.as_bytes());
+        recs.files.push(RULE_PATH);
+        recs.files.extend_from_slice(&id.to_be_bytes());
+        recs.file_ends.push(end_of(&recs.files));
+        let deps = edges_of(&t);
+        let mut edges = 0u32;
+        for (l, k) in &deps {
+            let Some((r, pk, nm)) = split_label(l) else { continue };
+            push_key(&mut recs.edges, &r, &pk, &nm);
+            recs.edges.extend_from_slice(&id.to_be_bytes());
+            recs.edges.push(crate::codec::edge_kind_code(*k));
+            recs.edge_ends.push(end_of(&recs.edges));
+            edges += 1;
+        }
+        let rhash = target_hash_with(&t, deps);
+        let TargetRecord { name, kind, flags, line, tags, generator, .. } = t;
+        self.targets.push(PrepTarget {
+            name,
+            kind,
+            flags: flags.0,
+            line,
+            tags,
+            mid: c.0,
+            gen_fun: generator.map(|(_, f)| f),
+            rhash,
+            edges,
+        });
+    }
+}
+
+/// Where a [`SegWriter`] puts its files or edges sort records: the sorter, or (during [`Builder::write`]) the channel
+/// to the thread that owns it, so the sorting runs beside the writer.
+enum Sink {
+    Local(ExtSorter),
+    Thread(std::sync::mpsc::SyncSender<SortBlob>),
+    Closed,
+}
+
+/// Records `bytes[ends[i - 1]..ends[i]]` for a sorter.
+type SortBlob = (Vec<u8>, Vec<u32>);
+
+fn push_blob(s: &mut ExtSorter, bytes: &[u8], ends: &[u32]) -> Result<(), StoreError> {
+    let mut o = 0usize;
+    for &e in ends {
+        s.push(bytes.get(o..e as usize).unwrap_or(&[]))?;
+        o = e as usize;
+    }
+    Ok(())
+}
+
+impl Sink {
+    fn send(&mut self, bytes: Vec<u8>, ends: Vec<u32>) -> Result<(), StoreError> {
+        if ends.is_empty() {
+            return Ok(());
+        }
+        match self {
+            Sink::Local(s) => push_blob(s, &bytes, &ends),
+            // A sorter thread that stopped returns its error when joined.
+            Sink::Thread(tx) => tx.send((bytes, ends)).map_err(gone),
+            Sink::Closed => Err(StoreError::Corrupt("sort records after the sort closed".into())),
+        }
+    }
+
+    fn local(self) -> Result<ExtSorter, StoreError> {
+        match self {
+            Sink::Local(s) => Ok(s),
+            _ => Err(StoreError::Corrupt("sorter not returned by its thread".into())),
+        }
+    }
+
+    /// Moves the sorter to a thread of `scope` (fed through a bounded channel); the handle returns it.
+    fn spawn<'s>(
+        &mut self,
+        scope: &'s std::thread::Scope<'s, '_>,
+    ) -> Result<std::thread::ScopedJoinHandle<'s, Result<ExtSorter, StoreError>>, StoreError> {
+        let mut sorter = std::mem::replace(self, Sink::Closed).local()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<SortBlob>(4);
+        *self = Sink::Thread(tx);
+        Ok(scope.spawn(move || {
+            for (bytes, ends) in rx {
+                push_blob(&mut sorter, &bytes, &ends)?;
+            }
+            Ok(sorter)
+        }))
+    }
+}
+
+/// The result of a sorter thread ([`Sink::spawn`]).
+fn joined(h: std::thread::ScopedJoinHandle<'_, Result<ExtSorter, StoreError>>) -> Result<ExtSorter, StoreError> {
+    h.join().map_err(|_| StoreError::Io("build: a sorter thread panicked".into()))?
+}
+
 fn str_or_empty(b: &[u8]) -> &str {
     std::str::from_utf8(b).unwrap_or("")
 }
@@ -584,8 +962,8 @@ impl SegWriter {
             attrs_idx,
             rhash: OutFile::create(&out.join("rhash.seg"))?,
             // The two sorts share one run buffer (their runs are front-coded and cheap; R5M stays below MAX_FANIN).
-            files: ExtSorter::new(tmp, "files-", run_buffer / 4, false),
-            edges: ExtSorter::new(tmp, "edges-", run_buffer / 4, false),
+            files: Sink::Local(ExtSorter::new(tmp, "files-", run_buffer / 4, false)),
+            edges: Sink::Local(ExtSorter::new(tmp, "edges-", run_buffer / 4, false)),
             dep_count: Vec::new(),
             bzl: Interner::default(),
             pkg_loads_off: vec![0],
@@ -633,21 +1011,36 @@ impl SegWriter {
 
     /// One target of the current package.
     pub(crate) fn target(&mut self, t: &TargetRecord) -> Result<(), StoreError> {
-        let Some(mut cur) = self.cur.take() else {
+        let Some(cur) = self.cur.as_ref() else {
             return Err(StoreError::Corrupt(format!("target `{}` outside a package", t.name)));
         };
-        if cur.last.as_deref().is_some_and(|l| l >= t.name.as_str()) {
-            return Err(StoreError::Corrupt(format!("target `{}` of `{}` out of order", t.name, cur.p.pkg)));
-        }
-        let r = self.put_target(&cur, t);
-        cur.last = Some(t.name.clone());
-        self.cur = Some(cur);
-        r
+        let mut b = PrepBatch::new(self.n_targets, 1);
+        let mut recs = SortRecs::default();
+        b.add(&mut recs, &self.repo, &cur.p.pkg, &cur.dir, t.clone());
+        self.apply(b)?;
+        self.sort_recs(recs)
     }
 
-    fn put_target(&mut self, cur: &CurPkg, t: &TargetRecord) -> Result<(), StoreError> {
-        let (p, pid, dir) = (&cur.p, cur.pid, cur.dir.as_str());
-        {
+    /// Sort records of applied targets.
+    fn sort_recs(&mut self, r: SortRecs) -> Result<(), StoreError> {
+        self.files.send(r.files, r.file_ends)?;
+        self.edges.send(r.edges, r.edge_ends)
+    }
+
+    /// Targets of the current package, prepared by [`PrepBatch::add`] with ids from the current target count (their
+    /// sort records follow by [`Self::sort_recs`]).
+    fn apply(&mut self, b: PrepBatch) -> Result<(), StoreError> {
+        let Some(mut cur) = self.cur.take() else {
+            return Err(StoreError::Corrupt("targets outside a package".into()));
+        };
+        if b.first != self.n_targets {
+            return Err(StoreError::Corrupt(format!("targets of `{}` numbered from {}", cur.p.pkg, b.first)));
+        }
+        let mut c = W::new();
+        for t in b.targets {
+            if cur.last.as_deref().is_some_and(|l| l >= t.name.as_str()) {
+                return Err(StoreError::Corrupt(format!("target `{}` of `{}` out of order", t.name, cur.p.pkg)));
+            }
             let id = self.n_targets;
             if id >= ID_MASK {
                 return Err(StoreError::Io("more than 2^29 targets in one base".into()));
@@ -657,73 +1050,26 @@ impl SegWriter {
             self.names.put(&[0])?;
             let kind = u16::try_from(self.kinds.id(&t.kind)).unwrap_or(u16::MAX);
             self.rec.clear();
-            TargetRow { name_off, pkg: pid, kind, flags: t.flags.0, line: t.line }.encode(&mut self.rec);
+            TargetRow { name_off, pkg: cur.pid, kind, flags: t.flags, line: t.line }.encode(&mut self.rec);
             self.hot.put(&self.rec)?;
             self.n_targets += 1;
-            // Cold attributes (varints; srcs relative to the package directory when below it).
-            let mut c = W::new();
+            // Cold attributes: the interned tags, the prepared middle, the interned generator function.
+            c.0.clear();
             c.var(t.tags.len() as u64);
             for g in &t.tags {
                 c.var(u64::from(self.strings.id(g)));
             }
-            c.var(t.srcs.len() as u64);
-            for s in &t.srcs {
-                match s.strip_prefix(dir) {
-                    Some(rel) if !dir.is_empty() => {
-                        c.var(((rel.len() as u64) << 1) | 1);
-                        c.0.extend_from_slice(rel.as_bytes());
-                    }
-                    _ => {
-                        c.var((s.len() as u64) << 1);
-                        c.0.extend_from_slice(s.as_bytes());
-                    }
-                }
-            }
-            c.opt_str(t.main_class.as_deref());
-            c.opt_str(t.test_class.as_deref());
-            c.opt_str(t.main.as_deref());
-            c.opt_str(t.importpath.as_deref());
-            match &t.generator {
-                Some((name, fun)) => {
-                    c.u8(1);
-                    c.str(name);
-                    c.var(u64::from(self.strings.id(fun)));
-                }
-                None => c.u8(0),
+            c.0.extend_from_slice(&t.mid);
+            if let Some(fun) = &t.gen_fun {
+                c.var(u64::from(self.strings.id(fun)));
             }
             self.attrs.put(&c.0)?;
             self.attrs_idx.u64(self.attrs.len)?;
-            self.rhash.u64(target_hash(t))?;
-            for f in owned_files(&self.repo, &p.pkg, t) {
-                self.rec.clear();
-                self.rec.extend_from_slice(f.as_bytes());
-                self.rec.push(FILE_OWNER);
-                self.rec.extend_from_slice(&id.to_be_bytes());
-                self.files.push(&self.rec)?;
-            }
-            // The rule's own path (`<pkg>/<name>`): a `srcs` path equal to it names this rule, not a file (Bazel
-            // labels never cross package boundaries, so equal paths are equal labels). Joined in the files pass.
-            self.rec.clear();
-            if !p.pkg.is_empty() {
-                self.rec.extend_from_slice(p.pkg.as_bytes());
-                self.rec.push(b'/');
-            }
-            self.rec.extend_from_slice(t.name.as_bytes());
-            self.rec.push(RULE_PATH);
-            self.rec.extend_from_slice(&id.to_be_bytes());
-            self.files.push(&self.rec)?;
-            let mut count = 0u32;
-            for (l, k) in edges_of(t) {
-                let Some((r, pk, nm)) = split_label(&l) else { continue };
-                self.rec.clear();
-                push_key(&mut self.rec, &r, &pk, &nm);
-                self.rec.extend_from_slice(&id.to_be_bytes());
-                self.rec.push(crate::codec::edge_kind_code(k));
-                self.edges.push(&self.rec)?;
-                count += 1;
-            }
-            self.dep_count.push(count);
+            self.rhash.u64(t.rhash)?;
+            self.dep_count.push(t.edges);
+            cur.last = Some(t.name);
         }
+        self.cur = Some(cur);
         Ok(())
     }
 
@@ -792,7 +1138,7 @@ impl SegWriter {
             attrs_idx,
             rhash,
             files,
-            mut edges,
+            edges,
             dep_count,
             bzl,
             pkg_loads_off,
@@ -814,6 +1160,7 @@ impl SegWriter {
         hot.finish()?;
         names.finish()?;
         let n = n_targets as usize;
+        let (files, mut edges) = (files.local()?, edges.local()?);
         // The edge sort's last buffer goes to disk now: the files pass below does not hold it as well.
         edges.spill_and_free()?;
         trace("finish: edge buffer spilled");
@@ -839,7 +1186,7 @@ impl SegWriter {
         let mut bidx = OutFile::create(&out.join("files.bidx"))?;
         let mut own_off = OutFile::create(&out.join("files.own"))?;
         let mut own_ids = OutFile::create(&out.join("files.ids"))?;
-        let mut merge = files.finish(true)?;
+        let mut merge = files.finish(true)?.prefetch()?;
         let mut n_files = 0u32;
         let mut n_ids = 0u32;
         let mut prev: Vec<u8> = Vec::new();
@@ -868,7 +1215,7 @@ impl SegWriter {
                         e.var(0);
                         e.bytes(path);
                     } else {
-                        let shared = prev.iter().zip(path).take_while(|(a, b)| a == b).count();
+                        let shared = crate::extsort::common_prefix(&prev, path);
                         e.var(shared as u64);
                         e.bytes(path.get(shared..).unwrap_or(&[]));
                     }
@@ -909,6 +1256,7 @@ impl SegWriter {
         if !first {
             flush(&group, &mut owners, &mut rule)?;
         }
+
         drop(flush);
         drop(merge);
         src_rules.sort_unstable_by_key(|&(s, d)| (d, s));
@@ -947,7 +1295,7 @@ impl SegWriter {
         let mut n_ext = 0u32;
         let mut last_ext: Vec<u8> = Vec::new();
         trace("finish: edge join arrays");
-        let mut merge = edges.finish(true)?;
+        let mut merge = edges.finish(true)?.prefetch()?;
         let mut t = 0usize;
         let mut keys = KeyCursor::open(&out.join("names.arena"), &repo, &pkgs, &rows)?;
         keys.next()?;
@@ -1238,4 +1586,75 @@ fn write_csr(path: &Path, rows: &[Vec<u32>]) -> Result<(), StoreError> {
         }
     }
     f.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::util::{random_workspace, tempdir};
+    use gd_core::testutil::Lcg;
+
+    /// The pipelined [`Builder::write`] (reader, workers, writer, sorter threads) writes the same bytes as feeding the
+    /// [`SegWriter`] one target at a time: many chunks, packages split into parts across chunks, duplicate names,
+    /// competing candidates, small sort buffers (many runs, intermediate merge passes).
+    #[test]
+    fn pipelined_write_equals_sequential_writer() {
+        crate::fsutil::NO_SYNC.with(|c| c.set(true));
+        let dir = tempdir("build-pipeline");
+        let mut rng = Lcg::new(2024);
+        let mut pkgs = random_workspace(&mut rng, 700, 40);
+        let mut big = random_workspace(&mut rng, 3, 1500);
+        for p in big.iter_mut() {
+            p.pkg = format!("zz/{}", p.pkg);
+            p.targets.reverse();
+            let dup = p.targets.first().cloned();
+            if let Some(mut d) = dup {
+                d.kind = "genrule".into();
+                p.targets.insert(0, d);
+            }
+        }
+        pkgs.extend(big);
+        pkgs.sort_by(|a, b| a.pkg.cmp(&b.pkg));
+        pkgs.dedup_by(|a, b| a.pkg == b.pkg);
+        let n: usize = pkgs.iter().map(|p| p.targets.len()).sum();
+        assert!(n as u64 > 8 * CHUNK_TARGETS, "{n} targets");
+        let open = Arc::new(AtomicUsize::new(0));
+        let mut b = Builder::open(&dir, 1, BaseMeta::default(), None, 1 << 18, &open).unwrap();
+        for (i, p) in pkgs.iter().enumerate() {
+            if i % 5 == 0 {
+                // A losing candidate: older query, another target set.
+                let mut old = p.clone();
+                old.targets.truncate(1);
+                old.targets.push(crate::tests::util::target("only_old", "java_library"));
+                b.add(&old, 0, 0, 1).unwrap();
+            }
+            b.add(p, (i % 3) as u32, 0, 10 + i as u64).unwrap();
+        }
+        for s in 0..3 {
+            b.shard_done(s, 0).unwrap();
+        }
+        let piped = dir.join("piped");
+        b.write(&piped, &CancelToken::new()).unwrap();
+
+        let seq_dir = dir.join("seq");
+        std::fs::create_dir_all(&seq_dir).unwrap();
+        let mut w = SegWriter::new(&seq_dir, &dir, "", 1 << 18).unwrap();
+        for (i, p) in pkgs.iter().enumerate() {
+            w.package(p.clone(), 10 + i as u64).unwrap();
+        }
+        w.finish(&CancelToken::new()).unwrap();
+
+        let mut names: Vec<String> = std::fs::read_dir(&seq_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert!(names.len() > 15, "{names:?}");
+        for name in &names {
+            let a = std::fs::read(piped.join(name)).unwrap();
+            let b = std::fs::read(seq_dir.join(name)).unwrap();
+            assert!(a == b, "{name} differs ({} vs {} bytes)", a.len(), b.len());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

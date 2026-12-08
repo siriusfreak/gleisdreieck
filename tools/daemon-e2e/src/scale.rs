@@ -8,7 +8,9 @@
 //! share of the first T1 comes from the daemon log (rule 3, `bench::share_measurements`).
 //!
 //! The editor probe counts calls whose round trip exceeds the plugin's fixed 8 ms editor read budget (§6.0, D25):
-//! such a call would make the provider answer *unknown* — the daemon-side bound of "late editor results".
+//! such a call would make the provider answer *unknown* — the daemon-side bound of "late editor results". The §1.4
+//! editor row itself is daemon-side (dispatch → reply written): it comes from the `status.daemon.latency` window
+//! around T2 (`editor_under_load_p99`). Steady memory is sampled after [`bench::STEADY_SETTLE_S`].
 
 use crate::bench::{self, Histogram, Measurement, RpcClient};
 use crate::rpc::{Session, plugin_root_open};
@@ -22,7 +24,7 @@ use std::time::{Duration, Instant};
 pub const USAGE: &str = "\
 daemon-e2e scale  --socket <sock> --workspace <ws> --ndjson <main.ndjson> --scale <R100k|R1M|n> --out <results.tsv>
                   [--sync full|none] [--large-repo-targets <n>] [--iterations 2000] [--timeout-s 3600]
-                  [--editor-budget-ms 8]";
+                  [--editor-budget-ms 8] [--settle-s 60] [--idle-seconds 10]";
 
 /// Editor-class probe results.
 #[derive(Debug, Default)]
@@ -175,6 +177,8 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
             let corpus = corpus.clone();
             std::thread::spawn(move || editor_probe(&mut c, &corpus, &stop, budget))
         };
+        // The daemon-side window of the §1.4 editor row (dispatch -> reply written) around T2.
+        let lat_before = bench::daemon_latency(&mut BenchSession(&mut s), "editor").ok().flatten();
         let t = Instant::now();
         let job = s.call::<m::SyncStart>(&m::SyncStartParams {
             root: ws.clone(),
@@ -187,6 +191,14 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
         let p = probe.join().map_err(|_| "editor probe panicked".to_string())?;
         let t2_peaks = sampler.stop();
         let fin = fin?;
+        if let Ok(Some(after)) = bench::daemon_latency(&mut BenchSession(&mut s), "editor") {
+            let w = bench::latency_window(lat_before.as_ref(), &after);
+            println!(
+                "editor-class requests during T2, daemon side: {} requests, p50 <= {} us, p99 <= {} us, {} > 3 ms, {} > 5 ms; {}",
+                w.count, w.p50_us, w.p99_us, w.over_3ms, w.over_5ms, w.stages
+            );
+            ms.extend(bench::editor_window_measurements(&w, &scale, &note("editor probe during T2 (sync.start Full)")));
+        }
         let scope = s.events.iter().rev().find_map(|f| match &f.ev {
             gd_proto::Event::Output { text, .. } => text.lines().find(|l| l.contains("] scope: ")).map(str::to_string),
             _ => None,
@@ -275,8 +287,13 @@ pub fn scale(args: &[String]) -> Result<i32, String> {
         println!("{}: {:.3} {} ({})", x.id, x.value, x.unit, x.note);
         ms.push(x);
     }
-    let st = bench::sample_idle(pid, 10.0, Duration::from_millis(100));
-    ms.extend(bench::idle_measurements(&st, &scale, &note("10 s after the suite, no jobs, one idle client")));
+    ms.extend(bench::steady_measurements(
+        pid,
+        a.num("settle-s", bench::STEADY_SETTLE_S)?,
+        a.num("idle-seconds", 10.0)?,
+        &scale,
+        &note("after the suite, no jobs"),
+    ));
     bench::append_results(&out, &ms)?;
     Ok(0)
 }

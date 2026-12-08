@@ -274,13 +274,14 @@ fn spawn_server(env: &Env, paths: &DaemonPaths, a: &EnsureArgs, lock: &std::fs::
     if let Some(l) = &env.launcher {
         cmd.env("GLEISDREIECK_LAUNCHER", l);
     }
-    match DaemonToml::load(&paths.config_file) {
-        Ok(t) => {
-            cmd.envs(&t.env);
-        }
+    let toml_env = match DaemonToml::load(&paths.config_file) {
+        Ok(t) => t.env,
         Err(e) => {
             super::log::line(&format!("ensure: {e}"));
+            Default::default()
         }
-    }
+    };
+    crate::config::apply_allocator_env(&mut cmd, &toml_env);
+    cmd.envs(&toml_env);
     crate::sys::spawn_detached(&mut cmd, lock)
 }

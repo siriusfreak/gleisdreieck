@@ -24,8 +24,14 @@
 #     --watchfs          with --bazel: also run the main lane with --watchfs (INFO, §17.4; ids *_watchfs)
 #     --shard-packages N packages per T1 shard for --bazel (default 3000, §5.4.2)
 #     --daemon           start gleisdreieckd (temp HOME) and run the RPC latency suite, memory (footprint + RSS), idle
-#                        CPU, ensure times and the daemon share of the first T1 (from its log)
-#     --load-sync        with --daemon: also measure editor latency during a sync (client round trip: upper bound)
+#                        CPU, ensure times and the daemon share of the first T1 (from its log); then restart it on
+#                        its index and measure index open and steady memory in the fresh process (`bench steady`)
+#     --load-sync        with --daemon: also measure editor latency during a sync: daemon side from the
+#                        `status.daemon.latency` window (the §1.4 row) and the client round trip (INFO upper bound);
+#                        then, on the restarted daemon after `bench steady`, `bench jobs`: T3 one file, the P0 waits
+#                        behind T1 and T2 work, and the memory peak scenario (re-index + T2)
+#     --no-jobs          with --load-sync: skip `bench jobs`
+#     --settle-s S       idle settle period before every steady-memory sample (default 60; bench STEADY_SETTLE_S)
 #     --shape-check      generator vs real `bazel query` of Bazel 7.5.0, 8.2.0, 9.3.3 on a 1 000-target workspace
 #     --alloc-bench      musl vs glibc allocator workload in Docker (Linux aarch64 container)
 #     --results FILE     merge extra results (repeatable): TSV id/scale/value/unit/note, or the JSON lines of the WP23
@@ -36,6 +42,25 @@
 #                        without the quiet-machine check (release gate)
 #     --keep-bazel       leave the benchmark Bazel servers running (default: shut down)
 #   Env: BAZEL (default /opt/homebrew/bin/bazel), CARGO_TARGET_DIR, CARGO_FLAGS (default --offline).
+#
+# Measurement policies of the daemon rows (gate round 3, G3-5..G3-7):
+#   ensure_cold/_running  `bench ensure`, right after the quiet check and the generator, before any Bazel step: warm
+#                         FS cache (one `print-meta` exec first: the first exec of a freshly linked engine pays the
+#                         macOS code-signature check, recorded as ensure_first_exec), then 5 cold starts with no
+#                         daemon running and a fresh HOME each, 3 running ensures after each; medians gate, all values
+#                         in the note. (`bench measure` is not used: its 100 ms `ps` sampling adds 150-250 ms.)
+#   footprint/rss_steady  idle daemon after a settle period (--settle-s), averaged over 10 s with one idle client:
+#                         (a) the long-lived daemon after its first T1 + suite, (b) after T2 with --load-sync, (c) a
+#                         fresh daemon restarted on that index with the block cache warmed by the suite. The worst
+#                         gates. WP23 harness steady values are INFO (`*_steady_harness`).
+#   editor_under_load_p99 daemon side (dispatch -> reply written) from the `status.daemon.latency` window around T2.
+#   index_open            `bench steady`: first root.open of the restarted daemon -> index served (client side).
+#   t3_one_file, p0_wait_t1/_t2, footprint/rss_peak
+#                         `bench jobs` (tools/daemon-e2e/src/jobs.rs) after the steady step, so its jobs do not touch
+#                         the steady samples. The WP23 harness's memory values are its test process: INFO
+#                         (`*_harness`, gate G4-6).
+#   memory                proc_pid_rusage (ri_phys_footprint, lifetime peak, resident size) through one python3
+#                         reader; the `footprint` tool is only a fallback (it hung system-wide in gate round 4).
 #
 # Exit: 0 all measured metrics within budget; 1 a miss (or --strict and no verdict); 2 usage; 3 a step failed.
 set -euo pipefail
@@ -49,9 +74,9 @@ export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-false}"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 SCALE="R100k" MODE="" PROFILE="" EMIT="" SEED=1 WORK="/tmp/gd-perf-daemon" REGEN=0 DO_BAZEL=0 LANES="main,qob"
-SHARD=3000 DO_DAEMON=0 LOAD_SYNC=0 SHAPE=0 ALLOC=0 REPORT="" STRICT=0 KEEP_BAZEL=0 QUIET_WAIT=0 FORMAT=proto WATCHFS=0
+SHARD=3000 DO_DAEMON=0 LOAD_SYNC=0 DO_JOBS=1 SETTLE_S=60 SHAPE=0 ALLOC=0 REPORT="" STRICT=0 KEEP_BAZEL=0 QUIET_WAIT=0 FORMAT=proto WATCHFS=0
 EXTRA_RESULTS=()
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,65p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while (($#)); do
     case "$1" in
         --scale) SCALE="$2"; shift ;;
@@ -69,6 +94,8 @@ while (($#)); do
         --shard-packages) SHARD="$2"; shift ;;
         --daemon) DO_DAEMON=1 ;;
         --load-sync) LOAD_SYNC=1 ;;
+        --no-jobs) DO_JOBS=0 ;;
+        --settle-s) SETTLE_S="$2"; shift ;;
         --shape-check) SHAPE=1 ;;
         --alloc-bench) ALLOC=1 ;;
         --results) EXTRA_RESULTS+=("$2"); shift ;;
@@ -150,6 +177,36 @@ else
 fi
 cat "$GEN/gen.tsv" >> "$RESULTS"
 
+# ---------------------------------------------------------------------------------------------------- daemon build
+# Built before any Bazel step: `ensure` is measured on the still quiet machine (G3-6).
+ENGINE=""
+if [ "$DO_DAEMON" = 1 ]; then
+    step "daemon: build gleisdreieckd (profile daemon)"
+    if cargo build "${FLAGS[@]}" -q --profile daemon -p gd-daemon >&2 2>/dev/null \
+        || cargo build "${FLAGS[@]}" -q --release -p gd-daemon >&2; then
+        ENGINE="$TARGET_DIR/daemon/gleisdreieckd"
+        [ -x "$ENGINE" ] || ENGINE="$TARGET_DIR/release/gleisdreieckd"
+    fi
+    HOME_DIR="$WORK/home"
+    WS="$GEN/workspace"
+    [ -d "$WS" ] || die "--daemon needs a generated workspace"
+    mkdir -p "$HOME_DIR"
+    # The daemon runs Bazel in the workspace like the user's IDE: without this its main-lane server would use the
+    # default output user root (/private/var/tmp/_bazel_$USER). The generator writes no .bazelrc; the import is
+    # added once and points at the benchmark's root (the same one `--bazel` passes explicitly).
+    echo "startup --output_user_root=$OUR" > "$WS/.perf-daemon.bazelrc"
+    grep -qxF 'try-import %workspace%/.perf-daemon.bazelrc' "$WS/.bazelrc" 2>/dev/null \
+        || printf '%s\n' 'try-import %workspace%/.perf-daemon.bazelrc' >> "$WS/.bazelrc"
+    if [ -n "$ENGINE" ]; then
+        step "daemon: ensure cold/running (warm FS cache, fresh HOMEs, before the Bazel steps)"
+        # Short HOMEs: the socket path must fit (a HOME of at most 54 characters, §3.2).
+        EHOMES="$(mktemp -d /tmp/gd-ensure.XXXXXX)"
+        "${BENCH[@]}" ensure --engine "$ENGINE" --workspace "$WS" --homes "$EHOMES" \
+            --scale "$SCALE" --out "$RESULTS" >&2 || echo "perf-daemon: bench ensure failed" >&2
+        rm -rf "$EHOMES"
+    fi
+fi
+
 # ---------------------------------------------------------------------------------------------------- shape check
 SHAPE_FAIL=0
 if [ "$SHAPE" = 1 ]; then
@@ -216,43 +273,44 @@ fi
 
 # ---------------------------------------------------------------------------------------------------- daemon
 if [ "$DO_DAEMON" = 1 ]; then
-    step "daemon: build gleisdreieckd (profile daemon)"
     DAEMON_OK=0
-    if cargo build "${FLAGS[@]}" -q --profile daemon -p gd-daemon >&2 2>/dev/null \
-        || cargo build "${FLAGS[@]}" -q --release -p gd-daemon >&2; then
-        ENGINE="$TARGET_DIR/daemon/gleisdreieckd"
-        [ -x "$ENGINE" ] || ENGINE="$TARGET_DIR/release/gleisdreieckd"
-        HOME_DIR="$WORK/home"
-        mkdir -p "$HOME_DIR"
-        WS="$GEN/workspace"
-        [ -d "$WS" ] || die "--daemon needs a generated workspace"
-        # The daemon runs Bazel in the workspace like the user's IDE: without this its main-lane server would use the
-        # default output user root (/private/var/tmp/_bazel_$USER). The generator writes no .bazelrc; the import is
-        # added once and points at the benchmark's root (the same one `--bazel` passes explicitly).
-        echo "startup --output_user_root=$OUR" > "$WS/.perf-daemon.bazelrc"
-        grep -qxF 'try-import %workspace%/.perf-daemon.bazelrc' "$WS/.bazelrc" 2>/dev/null \
-            || printf '%s\n' 'try-import %workspace%/.perf-daemon.bazelrc' >> "$WS/.bazelrc"
-        "${BENCH[@]}" measure --id ensure_cold --ms --scale "$SCALE" --out "$RESULTS" --stdout "$WORK/ensure.json" \
-            --note "cold start to socket ready" -- env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" --json \
-            --deadline-ms 3000 || true
+    if [ -n "$ENGINE" ]; then
+        # The benchmark daemon's own start is not timed: ensure_cold comes from `bench ensure` (`bench measure`
+        # samples `ps` every 100 ms and adds 150-250 ms under load, which a 50-150 ms start cannot carry).
+        env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" --json --deadline-ms 3000 > "$WORK/ensure.json" 2>/dev/null || true
         if grep -q '"ok":true' "$WORK/ensure.json" 2>/dev/null; then
             DAEMON_OK=1
             SOCKET="$(sed -n 's/.*"socket":"\([^"]*\)".*/\1/p' "$WORK/ensure.json")"
-            "${BENCH[@]}" measure --id ensure_running --ms --scale "$SCALE" --out "$RESULTS" --stdout "$WORK/ensure2.json" \
-                --note "ensure against a running daemon" -- env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" \
-                --json --deadline-ms 3000 || true
-            RPC=(rpc --socket "$SOCKET" --workspace "$WS" --ndjson "$GEN/query/main.ndjson" --scale "$SCALE" --out "$RESULTS")
+            PID1="$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$WORK/ensure.json")"
+            RPC=(rpc --socket "$SOCKET" --workspace "$WS" --ndjson "$GEN/query/main.ndjson" --scale "$SCALE" --out "$RESULTS"
+                --settle-s "$SETTLE_S")
             [ "$LOAD_SYNC" = 1 ] && RPC+=(--load-sync)
             "${BENCH[@]}" "${RPC[@]}" || echo "perf-daemon: bench rpc failed" >&2
-            env HOME="$HOME_DIR" "$ENGINE" stop --workspace "$WS" >/dev/null 2>&1 || true
+            # Steady memory in a fresh process (§1.4 "index open, idle, block cache warm"): restart on the index.
+            env HOME="$HOME_DIR" "$ENGINE" stop --workspace "$WS" --force >/dev/null 2>&1 || true
+            if [ -n "$PID1" ]; then
+                for _ in $(seq 1 100); do kill -0 "$PID1" 2>/dev/null || break; sleep 0.1; done
+            fi
+            env HOME="$HOME_DIR" "$ENGINE" ensure --project "$WS" --json --deadline-ms 3000 > "$WORK/ensure2.json" 2>/dev/null || true
+            PID2="$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$WORK/ensure2.json")"
+            if grep -q '"ok":true' "$WORK/ensure2.json" && [ -n "$PID2" ] && [ "$PID2" != "$PID1" ]; then
+                step "daemon: steady memory in a fresh daemon on the existing index (settle $SETTLE_S s)"
+                "${BENCH[@]}" steady --socket "$SOCKET" --workspace "$WS" --ndjson "$GEN/query/main.ndjson" \
+                    --scale "$SCALE" --out "$RESULTS" --settle-s "$SETTLE_S" || echo "perf-daemon: bench steady failed" >&2
+                if [ "$LOAD_SYNC" = 1 ] && [ "$DO_JOBS" = 1 ]; then
+                    step "daemon: T3 one file, P0 waits, memory peak (re-index + T2)"
+                    "${BENCH[@]}" jobs --socket "$SOCKET" --workspace "$WS" --ndjson "$GEN/query/main.ndjson" \
+                        --scale "$SCALE" --out "$RESULTS" || echo "perf-daemon: bench jobs failed" >&2
+                fi
+            else
+                echo "perf-daemon: no fresh daemon for the steady step: $(head -c 300 "$WORK/ensure2.json")" >&2
+            fi
+            env HOME="$HOME_DIR" "$ENGINE" stop --workspace "$WS" --force >/dev/null 2>&1 || true
             if [ "$KEEP_BAZEL" = 0 ]; then
                 (cd "$WS" && "$BAZEL" --output_user_root="$OUR" shutdown >/dev/null 2>&1) || true
             fi
         else
             echo "perf-daemon: gleisdreieckd ensure did not start a daemon: $(head -c 300 "$WORK/ensure.json" 2>/dev/null)" >&2
-            # A failed `ensure` time is not a startup time.
-            grep -v -E '^ensure_(cold|running)	' "$RESULTS" > "$RESULTS.tmp" || true
-            mv "$RESULTS.tmp" "$RESULTS"
         fi
     fi
     [ "$DAEMON_OK" = 1 ] || echo "perf-daemon: daemon metrics stay PENDING (gleisdreieckd not available yet)" >&2

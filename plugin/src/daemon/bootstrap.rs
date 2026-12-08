@@ -261,13 +261,49 @@ fn resume_key(w12: &str) -> String {
 // call queued meanwhile waits (gate G2-1/G2-2: the connect tick wrote the roots list and the resume token, 50–85 ms in
 // one tick; during T2 every tick with new events wrote the resume token). Writes of this module are therefore queued
 // (latest value per key wins) and flushed by ticks, at most one key per tick and one write per
-// [`STORE_FLUSH_GAP_MS`] (a lagging resume point only replays a few seconds of events after a reclaim; the instance is
-// reclaimed after 5 idle minutes, long after the queue drained). Reads see queued values first. A value still queued when the instance goes away is lost; the
-// next instance then connects without resuming (a fresh session) or re-arms one root less — never wrong, and the
-// ticks that follow a connection flush it within seconds.
+// [`STORE_FLUSH_GAP_MS`], in a pause of the editor providers. Reads see queued values first, and a value read from or
+// written to the host is remembered, so writing it again costs nothing. A value still queued when the instance goes
+// away is lost; the next instance then connects without resuming (a fresh session) or re-arms one root less — never
+// wrong, and the ticks that follow a connection flush it within seconds.
+//
+// The resume token is written only when its session or token changes (a new session), not when only its resume point
+// `after` moves (gate G4-5: during T2 that was one 24–37 ms write every 10 s at R1M). A lagging `after` costs nothing:
+// the daemon drops the events a session acknowledged (every `events.poll` acknowledges up to its `after`), and a new
+// instance polls from 0 with empty caches, so it receives exactly the events the daemon still holds either way.
 
 /// Least time between two deferred storage writes (ms).
 pub const STORE_FLUSH_GAP_MS: u64 = 10_000;
+/// A deferred write waits for a pause of the editor providers this long (a write took 25–91 ms on the plugin's thread
+/// while T2 ran at R1M; gate G3-4) …
+pub const EDITOR_QUIET_MS: u64 = 1_000;
+/// … but not longer than this after it was queued.
+pub const STORE_MAX_DEFER_MS: u64 = 60_000;
+/// Least time between two deferred host writes of any kind (storage values here, the run-config cache file in
+/// `run::configs`): one tick never makes two of them, and the ticks of several roots do not stack theirs (gate G4-5:
+/// one R1M tick spent 37.5 ms in a storage write, the tick 5 s earlier 25.3 ms in a cache-file write).
+pub const WRITE_SPACING_MS: u64 = 2_000;
+
+thread_local! {
+    /// When the last deferred host write was made (ms; 0 = none yet).
+    static LAST_DEFERRED_WRITE_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether a deferred host write queued at `queued_ms` may be made by this tick: the editor providers paused for
+/// [`EDITOR_QUIET_MS`] (or it waited [`STORE_MAX_DEFER_MS`]), and no other deferred write was made within
+/// [`WRITE_SPACING_MS`].
+pub fn deferred_write_due(queued_ms: u64) -> bool {
+    let now = sys::now_ms();
+    let last = LAST_DEFERRED_WRITE_MS.with(std::cell::Cell::get);
+    if last != 0 && now.saturating_sub(last) < WRITE_SPACING_MS {
+        return false;
+    }
+    crate::prof::editor_quiet(EDITOR_QUIET_MS) || now.saturating_sub(queued_ms) >= STORE_MAX_DEFER_MS
+}
+
+/// Records that a deferred host write (or the read that replaced one) was just made.
+pub fn note_deferred_write() {
+    LAST_DEFERRED_WRITE_MS.with(|l| l.set(sys::now_ms().max(1)));
+}
 
 #[derive(Default)]
 struct Stores {
@@ -275,6 +311,8 @@ struct Stores {
     /// The value each key was last written with (or read as), to skip writes that change nothing.
     known: std::collections::BTreeMap<String, String>,
     last_flush_ms: u64,
+    /// When the oldest value still queued was queued (ms; 0 = nothing queued).
+    queued_since_ms: u64,
 }
 
 thread_local! {
@@ -285,7 +323,13 @@ fn stored(key: &str) -> Option<String> {
     if let Some(v) = STORES.with(|s| s.borrow().pending.get(key).cloned()) {
         return Some(v);
     }
-    host::storage::get(key).ok().flatten()
+    if let Some(v) = STORES.with(|s| s.borrow().known.get(key).cloned()) {
+        return Some(v);
+    }
+    crate::prof::host_read();
+    let v = host::storage::get(key).ok().flatten()?;
+    STORES.with(|s| s.borrow_mut().known.insert(key.to_string(), v.clone()));
+    Some(v)
 }
 
 /// Queues `key = value` for a later tick (nothing when that is the value already stored or queued).
@@ -295,6 +339,9 @@ fn store_later(key: &str, value: String) {
         if s.known.get(key) == Some(&value) {
             s.pending.remove(key);
         } else {
+            if s.pending.is_empty() {
+                s.queued_since_ms = sys::now_ms().max(1);
+            }
             s.pending.insert(key.to_string(), value);
         }
     });
@@ -306,6 +353,7 @@ fn store_now(key: &str, value: &str) {
         s.pending.remove(key);
         s.known.insert(key.to_string(), value.to_string());
     });
+    crate::prof::host_write();
     let _ = host::storage::set(key, value);
 }
 
@@ -314,8 +362,10 @@ pub fn stores_pending() -> bool {
     STORES.with(|s| !s.borrow().pending.is_empty())
 }
 
-/// Writes one queued value when [`STORE_FLUSH_GAP_MS`] passed since the last write (`all`: every queued value, now —
-/// for calls that end a session, never for ticks).
+/// Writes one queued value when [`STORE_FLUSH_GAP_MS`] passed since the last write and the editor providers paused
+/// for [`EDITOR_QUIET_MS`] (or the value waited [`STORE_MAX_DEFER_MS`]) and no other deferred host write was made
+/// within [`WRITE_SPACING_MS`] (`all`: every queued value, now — for calls
+/// that end a session, never for ticks).
 pub fn flush_stores(all: bool) {
     let now = sys::now_ms();
     loop {
@@ -324,13 +374,22 @@ pub fn flush_stores(all: bool) {
             if !all && now.saturating_sub(s.last_flush_ms) < STORE_FLUSH_GAP_MS && s.last_flush_ms != 0 {
                 return None;
             }
+            if !all && !s.pending.is_empty() && !deferred_write_due(s.queued_since_ms) {
+                return None;
+            }
             let key = s.pending.keys().next().cloned()?;
             let value = s.pending.remove(&key)?;
             s.last_flush_ms = now.max(1);
+            if s.pending.is_empty() {
+                s.queued_since_ms = 0;
+            } else {
+                s.queued_since_ms = now.max(1);
+            }
             Some((key, value))
         });
         let Some((key, value)) = next else { return };
         store_now(&key, &value);
+        note_deferred_write();
         if !all {
             return;
         }
@@ -341,6 +400,7 @@ pub fn flush_stores(all: bool) {
 #[cfg(test)]
 pub fn forget_pending_stores() {
     STORES.with(|s| *s.borrow_mut() = Stores::default());
+    LAST_DEFERRED_WRITE_MS.with(|l| l.set(0));
 }
 
 /// Roots that were in daemon mode when the instance went away (re-armed by `activate`, F-m1).
@@ -373,10 +433,21 @@ pub fn store_resume(w12: &str, r: &gd_proto::Resume) {
     }
 }
 
-/// Queues the resume token for a later tick (the handshake and every event page move it).
+/// Queues the resume token for a later tick when its session or token differs from the one stored or queued (a new
+/// session); a token that differs only in its resume point `after` is not written (see the module notes above).
 pub fn store_resume_later(w12: &str, r: &gd_proto::Resume) {
+    let key = resume_key(w12);
+    let current = STORES.with(|s| {
+        let s = s.borrow();
+        s.pending.get(&key).or_else(|| s.known.get(&key)).cloned()
+    });
+    // (Not read from the host here: the connect that led to this handshake read the token, and it is remembered.)
+    let current = current.and_then(|t| serde_json::from_str::<gd_proto::Resume>(&t).ok());
+    if current.is_some_and(|c| c.session == r.session && c.token == r.token) {
+        return;
+    }
     if let Ok(t) = serde_json::to_string(r) {
-        store_later(&resume_key(w12), t);
+        store_later(&key, t);
     }
 }
 
@@ -489,6 +560,7 @@ fn send_root_open(p: &mut Gleisdreieck, root: &str, client: &Client, budget: &mu
 /// Connects `root` (§3.2): reuse a client of the same workspace, else try the socket candidates and pipeline
 /// `hello{resume}` + `root.open` in one write. Returns whether a connection is in use.
 pub fn try_connect(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> bool {
+    let _prof = crate::prof::span("b.try_connect");
     if let Some(c) = client_for(p, root) {
         let l = link(p, root);
         l.client = Some(c.clone());
@@ -686,6 +758,7 @@ pub fn note_death(p: &mut Gleisdreieck, root: &str) -> bool {
 /// plugin's one thread is late. A root that falls back reopens both ([`open_local`]); one still `Ensuring` after
 /// [`LOCAL_GRACE_MS`] reopens the local engine meanwhile.
 pub fn close_local(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invocation) {
+    let _prof = crate::prof::span("b.close_local");
     skip_warm(p, root);
     if link(p, root).local_closed {
         return;
@@ -723,16 +796,22 @@ pub const LOCAL_GRACE_MS: u64 = 30_000;
 
 /// Whether the in-WASM warm-up (engine preload and BUILD index) should leave `root` alone: its local engine is closed
 /// for the daemon. For a root not adopted yet (the warm-up's first step lists the open projects before any window
-/// call), whether adoption will most likely choose the daemon: `ipc:` granted, `engine` not `inIde`, not Windows.
-/// (Router hook for `events::on_warm_timer`, gate G2-1.)
+/// call), whether adoption will most likely choose the daemon: `ipc:` granted, `engine` not `inIde`, not Windows —
+/// also when `activate` already re-linked it to its daemon (a rebuilt instance reconnecting, gate G3-4: the warm-up's
+/// BUILD-index globs of the R1M root took 2.7 s to over 5 s there, past the host's deadline for events, so every
+/// rebuilt instance trapped again). (Router hook for `events::on_warm_timer`, gate G2-1.)
 pub fn defers_local_warm(p: &Gleisdreieck, root: &str) -> bool {
-    match p.roots.get(root).and_then(|u| u.daemon.as_ref()) {
-        Some(l) => l.local_closed,
-        None => {
-            has_ipc_grant(p)
-                && !is_windows_root(root)
-                && EngineSetting::parse(host::setting_string("engine").as_deref()) != EngineSetting::InIde
-        }
+    let likely_daemon = || {
+        has_ipc_grant(p)
+            && !is_windows_root(root)
+            && EngineSetting::parse(host::setting_string("engine").as_deref()) != EngineSetting::InIde
+    };
+    let Some(u) = p.roots.get(root) else { return likely_daemon() };
+    match u.daemon.as_ref() {
+        Some(l) if l.local_closed => true,
+        // Adopted with the local engine open (fallback, or still `Ensuring` past the grace period): it serves the root.
+        Some(_) if u.adopted || matches!(u.mode, Mode::Fallback(_)) => false,
+        _ => likely_daemon(),
     }
 }
 
@@ -755,6 +834,7 @@ fn requeue_warm(p: &mut Gleisdreieck, root: &str) {
 
 /// Switches `root` to the daemon (after `root.open` answered).
 pub fn to_daemon(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invocation) {
+    let _prof = crate::prof::span("b.to_daemon");
     close_local(p, root, ctx);
     let was = mode(p, root);
     set_mode(p, root, Mode::Daemon);
@@ -842,6 +922,7 @@ pub fn drop_connection(p: &mut Gleisdreieck, root: &str) {
 
 /// §7.2 selection for `root` (adoption, `activate`, re-probe). `budget` = the calling entry point's IPC budget.
 pub fn select(p: &mut Gleisdreieck, root: &str, ctx: &openidea_plugin::Invocation, budget: &mut IpcBudget) {
+    let _prof = crate::prof::span("b.select");
     let engine = link(p, root).v3.engine;
     if engine == EngineSetting::InIde {
         to_fallback(p, root, FallbackReason::Forced, ctx);

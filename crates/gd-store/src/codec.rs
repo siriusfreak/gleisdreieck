@@ -86,6 +86,11 @@ impl<'a> R<'a> {
         self.p >= self.b.len()
     }
 
+    /// Bytes read so far.
+    pub(crate) fn pos(&self) -> usize {
+        self.p
+    }
+
     pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], StoreError> {
         let end = self.p.checked_add(n).ok_or_else(short)?;
         let s = self.b.get(self.p..end).ok_or_else(short)?;
@@ -284,7 +289,11 @@ pub(crate) fn get_target(r: &mut R<'_>) -> Result<TargetRecord, StoreError> {
 /// fnv1a64 of a target's canonical binary form (the `Patch` diff key, S-6): dependencies in display form, without
 /// duplicates and sorted, so a record rebuilt from the CSR hashes like the queried one.
 pub(crate) fn target_hash(t: &TargetRecord) -> u64 {
-    let mut deps = crate::record::edges_of(t);
+    target_hash_with(t, crate::record::edges_of(t))
+}
+
+/// [`target_hash`] with the record's [`crate::record::edges_of`] already computed.
+pub(crate) fn target_hash_with(t: &TargetRecord, mut deps: Vec<(String, EdgeKind)>) -> u64 {
     deps.sort();
     let mut w = W::new();
     w.str(&t.name);
@@ -332,18 +341,24 @@ pub(crate) fn put_package_head(w: &mut W, p: &PackageRecord) {
 }
 
 pub(crate) fn get_package(r: &mut R<'_>) -> Result<PackageRecord, StoreError> {
+    let mut p = get_package_head(r)?;
+    let n = r.var_usize()?;
+    p.targets.reserve(n.min(1 << 16));
+    for _ in 0..n {
+        p.targets.push(get_target(r)?);
+    }
+    Ok(p)
+}
+
+/// The fields of [`put_package_head`] (no targets; the reader stops before the target count).
+pub(crate) fn get_package_head(r: &mut R<'_>) -> Result<PackageRecord, StoreError> {
     let repo = r.string()?;
     let pkg = r.string()?;
     let build_file = r.string()?;
     let build_hash = r.u64()?;
     let state = state_of(r.u8()?);
     let loads = r.strings()?;
-    let n = r.var_usize()?;
-    let mut targets = Vec::with_capacity(n.min(1 << 16));
-    for _ in 0..n {
-        targets.push(get_target(r)?);
-    }
-    Ok(PackageRecord { repo, pkg, build_file, build_hash, state, loads, targets })
+    Ok(PackageRecord { repo, pkg, build_file, build_hash, state, loads, targets: Vec::new() })
 }
 
 /// Package-level fields carried by an internal patch (a `Replace` of a large package turned into a diff, S-6).

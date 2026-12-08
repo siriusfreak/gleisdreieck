@@ -198,6 +198,26 @@ fn warm_up_preloads_the_index_the_build_index_and_the_builtins_without_any_windo
     assert!(h.timers().is_empty());
 }
 
+/// With the `ipc:` grant the daemon will most likely serve the root: the client-less warm-up leaves its local index
+/// and BUILD-index globs alone (220 ms at R100k in one call right where the first editor calls arrive, gate G3-4) and
+/// only loads the builtins.
+#[test]
+fn warm_up_skips_roots_the_daemon_will_serve() {
+    let mut caps = ALL.to_vec();
+    caps.push(gd_proto::paths::IPC_GRANT);
+    let h = windowless(&caps, &[ROOT]);
+    h.add_file("/project/MODULE.bazel", "");
+    h.add_file("/project/java/x/BUILD.bazel", "");
+    commit_snapshot(ROOT, &["//java/x:lib"], Some("8.2.0"));
+    let mut p = activated(&h);
+    warm(&mut p, &h);
+    assert!(p.warm.is_done());
+    assert_eq!(p.warm.detected.get(ROOT), Some(&true));
+    assert!(p.engine.project(ROOT).is_none(), "no local index load");
+    assert!(p.build_index.get(ROOT).is_none(), "no BUILD-index globs");
+    assert_eq!(p.builtins_version, Some("8.2.0"));
+}
+
 #[test]
 fn warm_up_selects_builtins_from_bazelversion_and_skips_other_projects() {
     let h = windowless(ALL, &["/plain", "/ws"]);
@@ -228,6 +248,29 @@ fn adoption_reads_the_windows_settings_and_opens_the_project() {
     let before = h.status_items();
     send(&mut p, &h, Event::Other { kind: "project-tree-expanded".into(), data: "[\"/project/a\"]".into() });
     assert_eq!(h.status_items(), before);
+}
+
+/// Window-bound ticks re-read the settings (≈ 20 host calls) at most every `SETTINGS_REFRESH_MS`, not on every tick
+/// (gate G3-4); a `settings-changed` event outside the root's window makes the next tick re-read them.
+#[test]
+fn ticks_re_read_the_settings_at_most_every_refresh_interval() {
+    let h = host(ALL);
+    let mut p = activated(&h);
+    send(&mut p, &h, Event::Other { kind: "project-tree-expanded".into(), data: "[]".into() });
+    assert_eq!(p.roots[ROOT].settings.program, "auto");
+    h.set_setting("bazelProgram", "\"bazelisk\"");
+    assert!(fire(&mut p, &h, &tick_timer(ROOT)));
+    assert_eq!(p.roots[ROOT].settings.program, "auto", "read at adoption, less than the interval ago");
+    // A change seen by another window (no root): the next tick of this root reads the settings again.
+    h.set_project_root(None);
+    send(&mut p, &h, Event::Other { kind: "settings-changed".into(), data: "[\"bazelProgram\"]".into() });
+    h.set_project_root(Some(ROOT));
+    assert_eq!(p.roots[ROOT].settings_read_ms, 0);
+    if !h.timers().contains_key(&tick_timer(ROOT)) {
+        arm_tick(&mut p, ROOT, MIN_TIMER_MS);
+    }
+    assert!(fire(&mut p, &h, &tick_timer(ROOT)));
+    assert_eq!(p.roots[ROOT].settings.program, "bazelisk");
 }
 
 #[test]

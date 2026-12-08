@@ -231,6 +231,104 @@ pub fn rss_bytes() -> u64 {
     }
 }
 
+/// Physical footprint of this process in bytes: the memory macOS charges it (dirty + compressed, without pages the
+/// allocator marked reusable; §1.4 rule 2). Linux: the RSS.
+pub fn footprint_bytes() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: an all-zero rusage_info_v2 is a valid value of this plain C struct.
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a rusage_info_v2, the struct the RUSAGE_INFO_V2 flavor writes.
+        let r = unsafe {
+            libc::proc_pid_rusage(
+                getpid(),
+                libc::RUSAGE_INFO_V2,
+                (&mut info as *mut libc::rusage_info_v2).cast::<libc::rusage_info_t>(),
+            )
+        };
+        if r == 0 { info.ri_phys_footprint } else { 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        rss_bytes()
+    }
+}
+
+/// Threads of this process (`None`: unknown).
+pub fn thread_count() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: an all-zero proc_taskinfo is a valid value of this plain C struct.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        // SAFETY: `info` is valid for `size` bytes of writes.
+        let n = unsafe {
+            libc::proc_pidinfo(
+                getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                (&mut info as *mut libc::proc_taskinfo).cast(),
+                size,
+            )
+        };
+        if n == size { u32::try_from(info.pti_threadnum).ok() } else { None }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status.lines().find_map(|l| l.strip_prefix("Threads:")).and_then(|v| v.trim().parse().ok())
+    }
+}
+
+/// Removes `names` from this process's environment, but only while the process has a single thread (the only safe
+/// moment: `getenv` in another thread could read freed memory). Returns whether it did. Used once, first thing in
+/// `serve` (`config::ALLOCATOR_ENV_MARK`).
+pub fn remove_env_single_threaded(names: &[&str]) -> bool {
+    if thread_count() != Some(1) {
+        return false;
+    }
+    for n in names {
+        if n.is_empty() || n.contains('=') || n.contains('\0') {
+            continue;
+        }
+        // SAFETY: this is the only thread of the process (checked above; no other thread can have been started in
+        // between, because only this thread could start one), so nothing reads or writes the environment
+        // concurrently.
+        unsafe { std::env::remove_var(n) };
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    // libmalloc (<malloc/malloc.h>): returns free memory of `zone` (NULL: every zone) to the system, up to `goal`
+    // bytes (0: as much as possible); the result is the number of bytes released. Not bound by the `libc` crate.
+    fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: libc::size_t) -> libc::size_t;
+}
+
+/// Asks the allocator to return the free memory it keeps to the system, after a T1/T2 job (§1.4 "memory steady").
+/// macOS: `malloc_zone_pressure_relief` over every zone (returns the bytes it released; macOS 27 reports 0 and
+/// releases nothing, measured at R1M, so `config::ALLOCATOR_ENV` does the work there); glibc: `malloc_trim(0)` (returns
+/// 1 if it released anything, else 0); other targets: no-op, 0. Takes the allocator locks briefly; call it from an
+/// idle thread, not on a request path.
+pub fn release_free_memory() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: a NULL zone means "all zones" and goal 0 means "as much as possible" (documented in malloc.h);
+        // the call only returns memory the allocator owns and does not hand out.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) as u64 }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: malloc_trim has no preconditions; pad 0 keeps nothing extra at the top of the heap.
+        unsafe { libc::malloc_trim(0) as u64 }
+    }
+    #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+    {
+        0
+    }
+}
+
 /// CPU time (user + system) consumed by `pid` so far, in nanoseconds (idle-CPU measurements, health).
 #[allow(deprecated)] // libc's mach_timebase_info (the `mach2` crate is not a design-listed dependency)
 pub fn process_cpu_ns(pid: i32) -> Option<u64> {
@@ -527,6 +625,9 @@ mod tests {
         let t1 = process_start_time(getpid()).unwrap();
         assert_eq!(process_start_time(getpid()), Some(t1));
         assert!(rss_bytes() > 0);
+        assert!(footprint_bytes() > 0);
+        assert!(thread_count().is_some_and(|n| n >= 1));
+        let _ = release_free_memory();
         assert!(process_cpu_ns(getpid()).is_some_and(|n| n > 0));
         assert!(!host_id().is_empty());
         assert!(!boot_id().is_empty());
@@ -534,6 +635,16 @@ mod tests {
         assert!(kill_group(1, 0).is_err());
         assert!(!is_network_fs(&std::env::temp_dir()));
         set_background_qos();
+    }
+
+    #[test]
+    fn env_is_only_removed_while_single_threaded() {
+        // The test harness runs this on a thread of its own: never single-threaded, so nothing is removed.
+        let t = std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_millis(200)));
+        assert!(thread_count().is_some_and(|n| n >= 2));
+        assert!(!remove_env_single_threaded(&["PATH"]));
+        assert!(std::env::var_os("PATH").is_some());
+        t.join().unwrap();
     }
 
     #[test]

@@ -9,6 +9,31 @@ use gd_label::{PackageSpec, Repo, TargetSpec};
 use gd_sync::affected::{LoadGraph, Truncated};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// Hasher of [`TargetId`] keys in the executables walk (an id is a `u32`; SipHash costs more than the rest of a
+/// visit's map work, G3-3).
+#[derive(Default, Clone, Copy)]
+struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        }
+    }
+
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+type IdBuild = std::hash::BuildHasherDefault<IdHasher>;
+type IdMap<V> = HashMap<TargetId, V, IdBuild>;
+type IdSet = HashSet<TargetId, IdBuild>;
+
 /// Maximum nodes a `executables_for_file` traversal visits (§5.6.6).
 pub(crate) const EXEC_VISIT_CAP: usize = 10_000;
 
@@ -136,22 +161,25 @@ impl Snapshot {
 
     /// v2.1 dependents: targets depending on `id` (any edge but `data`), without `id` itself, sorted by label.
     fn dependents(&self, id: TargetId) -> Result<Vec<TargetId>, StoreError> {
-        let mut v: Vec<(String, TargetId)> = Vec::new();
-        let mut seen = HashSet::new();
-        for (s, k) in self.rdeps_of(id)? {
-            if k == EdgeKind::Data || s == id || !seen.insert(s) || !self.is_target(s) {
+        let mut v: Vec<TargetId> = Vec::new();
+        let mut seen = IdSet::default();
+        for (s, k) in self.rdeps_with(id, true)? {
+            if k == EdgeKind::Data || s == id || !seen.insert(s) || !self.is_target(s) || !self.has_label(s) {
                 continue;
             }
-            if let Some(l) = self.label(s) {
-                v.push((l, s));
-            }
+            v.push(s);
         }
-        v.sort();
-        Ok(v.into_iter().map(|(_, s)| s).collect())
+        // Sorted as `(label, id)` pairs; labels are built only when there is an order to decide.
+        if v.len() > 1 {
+            v.sort_by_cached_key(|&s| (self.label(s).unwrap_or_default(), s));
+        }
+        Ok(v)
     }
 
     fn sort_by_label(&self, v: &mut [TargetId]) {
-        v.sort_by_cached_key(|&i| self.label(i).unwrap_or_default());
+        if v.len() > 1 {
+            v.sort_by_cached_key(|&i| self.label(i).unwrap_or_default());
+        }
     }
 
     /// HG `getExecutableTargetsForFile` (v2.1 `TargetIndex::executables_for_file`): the runnable owners of the file;
@@ -164,15 +192,29 @@ impl Snapshot {
         t: &CancelToken,
     ) -> Result<Vec<TargetId>, StoreError> {
         let owners = self.owners(&normalize_rel(ws_rel), t)?;
+        if let Some(v) = self.memo.executables(limit, &owners) {
+            return Ok(v);
+        }
+        let v = self.executables_of_owners(&owners, limit, t)?;
+        self.memo.put_executables(limit, &owners, &v);
+        Ok(v)
+    }
+
+    fn executables_of_owners(
+        &self,
+        owners: &[TargetId],
+        limit: usize,
+        t: &CancelToken,
+    ) -> Result<Vec<TargetId>, StoreError> {
         let direct: Vec<TargetId> = owners.iter().copied().filter(|&o| self.runnable(o)).collect();
         if !direct.is_empty() {
             return Ok(direct);
         }
-        let mut memo: HashMap<TargetId, Vec<TargetId>> = HashMap::new();
-        let mut deps_cache: HashMap<TargetId, Vec<TargetId>> = HashMap::new();
+        let mut memo: IdMap<Vec<TargetId>> = IdMap::default();
+        let mut deps_cache: IdMap<Vec<TargetId>> = IdMap::default();
         let mut visits = 0usize;
         let mut acc: Vec<TargetId> = Vec::new();
-        for o in owners {
+        for &o in owners {
             let exec = self.executables_of(o, &mut memo, &mut deps_cache, &mut visits, limit, t)?;
             add_distinct(&mut acc, &exec, limit);
         }
@@ -182,7 +224,7 @@ impl Snapshot {
     fn dependents_cached(
         &self,
         i: TargetId,
-        cache: &mut HashMap<TargetId, Vec<TargetId>>,
+        cache: &mut IdMap<Vec<TargetId>>,
         visits: &mut usize,
         tok: &CancelToken,
     ) -> Result<Vec<TargetId>, StoreError> {
@@ -203,7 +245,7 @@ impl Snapshot {
     fn enter(
         &self,
         i: TargetId,
-        cache: &mut HashMap<TargetId, Vec<TargetId>>,
+        cache: &mut IdMap<Vec<TargetId>>,
         visits: &mut usize,
         tok: &CancelToken,
     ) -> Result<Option<Vec<TargetId>>, StoreError> {
@@ -223,8 +265,8 @@ impl Snapshot {
     fn executables_of(
         &self,
         start: TargetId,
-        memo: &mut HashMap<TargetId, Vec<TargetId>>,
-        cache: &mut HashMap<TargetId, Vec<TargetId>>,
+        memo: &mut IdMap<Vec<TargetId>>,
+        cache: &mut IdMap<Vec<TargetId>>,
         visits: &mut usize,
         cap: usize,
         tok: &CancelToken,
@@ -242,7 +284,8 @@ impl Snapshot {
             memo.insert(start, v.clone());
             return Ok(v);
         }
-        let mut on_stack: HashSet<TargetId> = HashSet::from([start]);
+        let mut on_stack: IdSet = IdSet::default();
+        on_stack.insert(start);
         let mut stack = vec![Frame { node: start, next: 0, acc: Vec::new() }];
         while let Some(top) = stack.last() {
             let (node, next, full) = (top.node, top.next, top.acc.len() >= cap);

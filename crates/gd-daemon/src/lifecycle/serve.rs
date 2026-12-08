@@ -10,7 +10,7 @@
 use super::idle::{IdleInput, IdlePolicy, idle_due};
 use super::registry::{self, Registry};
 use super::upgrade::{self, UpgradeWatch};
-use super::{aliases, crashloop, journal, lock, log};
+use super::{aliases, crashloop, journal, lock, log, memory};
 use crate::config::{self, DaemonPaths, DaemonToml, Env};
 use crate::server::{
     Control, DaemonState, Extension, HandlerTable, Hub, RootRegistry, Server, ServerOptions, StatusLine,
@@ -133,6 +133,8 @@ enum Exit {
 /// Runs the server until it exits; returns the exit code or the error line to print.
 #[allow(clippy::result_large_err)] // one-shot CLI path: the line is printed and the process exits
 pub fn serve(env: &Env, a: &ServeArgs, hooks: &dyn ServeHooks) -> Result<i32, EnsureLine> {
+    // Before any thread starts: the allocator settings `ensure`/the upgrade re-exec added are not for children.
+    let (alloc_env, alloc_env_removed) = config::strip_allocator_env();
     let ws = config::resolve_workspace(Path::new(&a.workspace)).map_err(|e| super::ensure::config_error(&e))?;
     let paths = super::ensure::paths_for(env, &ws).map_err(|e| super::ensure::config_error(&e))?;
     let uid = crate::sys::getuid();
@@ -140,6 +142,10 @@ pub fn serve(env: &Env, a: &ServeArgs, hooks: &dyn ServeHooks) -> Result<i32, En
         return fail(EnsureCode::UnsafeDir, e.to_string());
     }
     let _ = log::init(&paths.log_file(), a.from_ensure || a.from_upgrade);
+    if !alloc_env.is_empty() {
+        let kept = if alloc_env_removed { "" } else { " (still in the environment: not single-threaded)" };
+        log::line(&format!("allocator: {}{kept}", alloc_env.join(" ")));
+    }
     let host_id = env.host_id();
     let toml = DaemonToml::load(&paths.config_file).unwrap_or_else(|e| {
         log::line(&format!("ignoring daemon.toml: {e}"));
@@ -353,6 +359,7 @@ pub fn serve(env: &Env, a: &ServeArgs, hooks: &dyn ServeHooks) -> Result<i32, En
         }
         let launcher = env.launcher.as_deref().map(PathBuf::from);
         let mut cmd = upgrade::reexec_command(launcher.as_deref(), &engine, &paths.workspace, &extra);
+        config::apply_allocator_env(&mut cmd, &toml.env);
         let e = crate::sys::exec_keeping_lock(&mut cmd, &lock_file);
         // Only reached when exec failed: keep serving is impossible (the server is stopping); exit cleanly.
         log::line(&format!("upgrade re-exec failed: {e}"));
@@ -413,6 +420,7 @@ fn lifecycle_loop(
     let mut last_check = Instant::now();
     let mut last_touch = Instant::now();
     let mut lru: Option<(Instant, bool)> = None;
+    let mut release = memory::ReleaseAfterJobs::default();
     loop {
         match server.control().recv_timeout(tick) {
             Ok(Control::Shutdown { reason, force }) => {
@@ -440,6 +448,9 @@ fn lifecycle_loop(
         let busy = server.busy();
         if state.upgrade_pending() && !busy {
             return Exit::Upgrade;
+        }
+        if release.tick(busy, Instant::now()) {
+            log::line(&memory::release(&|| server.busy()).line());
         }
         let victim = match lru {
             Some((t, v)) if t.elapsed() < Duration::from_secs(60) => v,

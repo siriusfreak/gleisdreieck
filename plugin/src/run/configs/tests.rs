@@ -163,7 +163,8 @@ mod daemon {
     #[test]
     fn the_export_is_served_from_the_cache_file_with_a_silent_daemon() {
         let mut d = daemon_plugin(silent(), 10);
-        write_cache(ROOT, sample_specs());
+        let (text, h) = file_text(sample_specs());
+        write_cache(ROOT, &text, h, &mut BTreeMap::new());
         let t = std::time::Instant::now();
         let v = execution_configurations(&mut d.p, ROOT);
         assert!(t.elapsed() < std::time::Duration::from_secs(2));
@@ -264,6 +265,113 @@ mod daemon {
         assert_eq!(written, sample_specs());
     }
 
+    /// A refresh that returns the list this instance already wrote does not write the file again (one host write of up
+    /// to 4 MiB on a root tick, gate G3-4); a missing file is written again.
+    #[test]
+    fn an_unchanged_list_is_not_written_again() {
+        let mut d = daemon_plugin(listing_peer(sample_specs(), 10), 10);
+        invalidate(&mut d.p, ROOT);
+        settle(&mut d);
+        assert!(cache_text().is_some());
+        // A marker shows whether the next refresh rewrites the file.
+        let path = cache_path(ROOT).unwrap();
+        openidea_plugin::host::fs::write_file(&path, "[]").unwrap();
+        d.client.with(|c| c.meta.g = 9);
+        crate::daemon::sys::set_now_ms(Some(crate::daemon::sys::now_ms() + REFRESH_EVERY_MS + 1));
+        settle(&mut d);
+        assert_eq!(cache_text().as_deref(), Some("[]"), "same list: not written again");
+        assert_eq!(p_refresh(&d).fetched_gen, Some(9));
+        // Missing (here: unreadable as a list) → the export asks the daemon and the next refresh writes it.
+        let _ = execution_configurations(&mut d.p, ROOT);
+        crate::daemon::sys::set_now_ms(Some(crate::daemon::sys::now_ms() + REFRESH_EVERY_MS + 1));
+        settle(&mut d);
+        crate::daemon::sys::set_now_ms(None);
+        let written: Vec<ConfigSpec> = serde_json::from_str(&cache_text().unwrap()).unwrap();
+        assert_eq!(written, sample_specs());
+    }
+
+    /// While the editor providers run, the complete list waits for a pause of `EDITOR_QUIET_MS` before it is written
+    /// (one host write of up to 4 MiB on a tick, gate G3-4), and the tick keeps running until it is.
+    #[test]
+    fn the_file_is_written_in_a_pause_of_the_editor() {
+        let mut d = daemon_plugin(listing_peer(sample_specs(), 10), 10);
+        let t0 = crate::daemon::sys::now_ms();
+        crate::daemon::sys::set_now_ms(Some(t0));
+        crate::prof::note_editor_call();
+        invalidate(&mut d.p, ROOT);
+        for _ in 0..5 {
+            assert!(on_tick(&mut d.p, ROOT), "busy until written");
+        }
+        assert!(cache_text().is_none(), "typing: not written yet");
+        crate::daemon::sys::set_now_ms(Some(t0 + crate::daemon::bootstrap::EDITOR_QUIET_MS));
+        on_tick(&mut d.p, ROOT);
+        crate::daemon::sys::set_now_ms(None);
+        let written: Vec<ConfigSpec> = serde_json::from_str(&cache_text().unwrap()).unwrap();
+        assert_eq!(written, sample_specs());
+    }
+
+    /// A reopened project and a rebuilt instance find their unchanged list on disk and do not write it again (gate
+    /// G4-5: one 21–25 ms host write each at R1M); the rebuilt instance reads the file once instead. A changed list
+    /// is written, as bytes.
+    #[test]
+    fn an_unchanged_file_is_not_rewritten_after_a_reopen_or_an_instance_rebuild() {
+        let mut d = daemon_plugin(listing_peer(sample_specs(), 10), 10);
+        crate::daemon::bootstrap::forget_pending_stores();
+        crate::prof::set_sim_io(0, 0);
+        invalidate(&mut d.p, ROOT);
+        settle(&mut d);
+        assert_eq!(crate::prof::sim_io().writes, 1);
+        let path = cache_path(ROOT).unwrap();
+        // Project closed and reopened.
+        d.p.exported.forget(ROOT);
+        let next = crate::daemon::sys::now_ms() + REFRESH_EVERY_MS + 1;
+        crate::daemon::sys::set_now_ms(Some(next));
+        invalidate(&mut d.p, ROOT);
+        settle(&mut d);
+        assert_eq!(
+            crate::prof::sim_io(),
+            crate::prof::SimIo { writes: 1, ..Default::default() },
+            "nothing read or written"
+        );
+        // Instance rebuilt: the file is read once and found unchanged.
+        d.p.exported = Exported::default();
+        crate::daemon::sys::set_now_ms(Some(next + REFRESH_EVERY_MS + 1));
+        invalidate(&mut d.p, ROOT);
+        settle(&mut d);
+        assert_eq!((crate::prof::sim_io().writes, crate::prof::sim_io().reads), (1, 1));
+        // Another rebuild finds a different file (written by the in-IDE engine meanwhile): written again, as bytes.
+        d.p.exported = Exported::default();
+        openidea_plugin::host::fs::write_file(&path, "[]").unwrap();
+        crate::daemon::sys::set_now_ms(Some(next + 2 * (REFRESH_EVERY_MS + 1)));
+        invalidate(&mut d.p, ROOT);
+        settle(&mut d);
+        crate::daemon::sys::set_now_ms(None);
+        assert_eq!((crate::prof::sim_io().writes, crate::prof::sim_io().reads), (2, 2));
+        let bytes = openidea_plugin::host::fs::read_bytes(&path).unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<ConfigSpec>>(&bytes).unwrap(), sample_specs());
+    }
+
+    /// The cache write keeps `WRITE_SPACING_MS` from other deferred host writes (a storage value written by the same
+    /// or another root's tick), so one tick never makes two (gate G4-5: 37.5 + 25.3 ms within 5 s at R1M).
+    #[test]
+    fn the_file_write_keeps_its_distance_from_other_deferred_writes() {
+        let mut d = daemon_plugin(listing_peer(sample_specs(), 10), 10);
+        crate::daemon::bootstrap::forget_pending_stores();
+        let t0 = crate::daemon::sys::now_ms();
+        crate::daemon::sys::set_now_ms(Some(t0));
+        crate::daemon::bootstrap::note_deferred_write();
+        invalidate(&mut d.p, ROOT);
+        for _ in 0..5 {
+            assert!(on_tick(&mut d.p, ROOT), "busy until written");
+        }
+        assert!(cache_text().is_none(), "a storage write was just made");
+        crate::daemon::sys::set_now_ms(Some(t0 + crate::daemon::bootstrap::WRITE_SPACING_MS));
+        assert!(!on_tick(&mut d.p, ROOT));
+        crate::daemon::sys::set_now_ms(None);
+        assert!(cache_text().is_some());
+        assert!(!crate::daemon::bootstrap::deferred_write_due(crate::daemon::sys::now_ms()), "and it counts as one");
+    }
+
     fn p_refresh(d: &DaemonPlugin) -> Refresh {
         d.p.exported.refresh_of(ROOT).cloned().unwrap_or_default()
     }
@@ -276,5 +384,113 @@ mod daemon {
         let waited = DaemonPlugin::waited_us("export");
         assert!((400_000..=500_000).contains(&waited), "{waited}");
         let _ = m::RunconfigsList::NAME;
+    }
+
+    /// `n` per-target entries of the size a large workspace exports (≈ 400 bytes each; 1 200 ≈ 0.5 MB of JSON).
+    fn big_specs(n: usize, salt: &str) -> Vec<ConfigSpec> {
+        (0..n)
+            .map(|i| {
+                let label = format!("//ads/api/alpha/service_{i}/handlers:handler_{i}_test{salt}");
+                ConfigSpec {
+                    id: gd_runtest::ids::config_id(gd_runtest::ids::ConfigKind::Test, &label),
+                    name: format!("test {label}"),
+                    args: vec![
+                        "test".into(),
+                        "--build_event_json_file=/Users/someone/Library/Application Support/OpenIDEA/plugins/data/\
+                         gleisdreieck.bazel/bep-run-0123456789abcdef.json"
+                            .into(),
+                        "--build_event_publish_all_actions".into(),
+                        "--test_output=errors".into(),
+                        "--remote_download_regex=.*/testlogs/.*".into(),
+                        "--color=yes".into(),
+                        "--curses=no".into(),
+                        "--".into(),
+                        label,
+                    ],
+                    test: true,
+                    plugin_tests: true,
+                }
+            })
+            .collect()
+    }
+
+    /// Cache-file writes and reads (each costing simulated time) and tick times of one root at R1M (gate G4-5): the
+    /// first refresh, six T2 commits with an unchanged list, a project close + reopen, an instance rebuild, then a
+    /// changed list.
+    fn simulate_cache_session(write_ms: u64, read_ms: u64) -> ([u64; 5], u64, usize, u64) {
+        let list = std::sync::Arc::new(std::sync::Mutex::new(big_specs(MAX_REMOTE_CONFIGS, "")));
+        let peer = peer();
+        let l = list.clone();
+        peer.on_typed::<m::RunconfigsList>(move |p| {
+            let specs = l.lock().unwrap();
+            let from: usize = p.page.cursor.as_deref().and_then(|c| c.parse().ok()).unwrap_or(0);
+            let end = (from + 300).min(specs.len());
+            Ok(gd_proto::Page {
+                items: specs[from..end].iter().cloned().map(Into::into).collect(),
+                next: (end < specs.len()).then(|| end.to_string()),
+                total: Some(specs.len() as u64),
+                ..Default::default()
+            })
+        });
+        let mut d = daemon_plugin(peer, 10);
+        crate::daemon::bootstrap::forget_pending_stores();
+        let t0 = crate::daemon::sys::now_ms();
+        crate::prof::set_sim_io(write_ms, read_ms);
+        let mut writes = [0; 5];
+        let (mut slow, mut longest) = (0, 0);
+        let mut now = t0;
+        let mut step = |d: &mut DaemonPlugin, i: usize, gen_bump: bool| {
+            now += REFRESH_EVERY_MS + 1;
+            crate::daemon::sys::set_now_ms(Some(now));
+            if gen_bump {
+                d.client.with(|c| c.meta.g += 1);
+            } else {
+                invalidate(&mut d.p, ROOT);
+            }
+            let before = crate::prof::sim_io().writes;
+            for _ in 0..50 {
+                let t = std::time::Instant::now();
+                let busy = on_tick(&mut d.p, ROOT);
+                let ms = t.elapsed().as_millis() as u64;
+                longest = longest.max(ms);
+                slow += usize::from(ms >= crate::prof::SLOW_CALL_MS);
+                if !busy {
+                    break;
+                }
+                now += 250;
+                crate::daemon::sys::set_now_ms(Some(now));
+            }
+            writes[i] += crate::prof::sim_io().writes - before;
+        };
+        step(&mut d, 0, false);
+        for _ in 0..6 {
+            step(&mut d, 1, true);
+        }
+        d.p.exported.forget(ROOT);
+        step(&mut d, 2, false);
+        d.p.exported = Exported::default();
+        step(&mut d, 3, false);
+        *list.lock().unwrap() = big_specs(MAX_REMOTE_CONFIGS, "x");
+        step(&mut d, 4, false);
+        let reads = crate::prof::sim_io().reads;
+        crate::daemon::sys::set_now_ms(None);
+        crate::prof::set_sim_io(0, 0);
+        assert!(cache_text().is_some_and(|t| t.contains("_testx")), "the changed list is on disk");
+        (writes, reads, slow, longest)
+    }
+
+    /// `cargo test -p gleisdreieck perf_config_cache_writes -- --ignored --nocapture`: cache-file writes, reads and
+    /// slow ticks of a simulated R1M session (gate G4-5), each write costing 0 or 25 ms and each read 0 or 5 ms.
+    #[test]
+    #[ignore = "perf report"]
+    fn perf_config_cache_writes() {
+        for (w, r) in [(0, 0), (25, 5)] {
+            let (writes, reads, slow, longest) = simulate_cache_session(w, r);
+            println!(
+                "write {w:>2} ms, read {r} ms: cache writes first/commits/reopen/rebuild/changed {writes:?} (total {}), \
+                 reads {reads}, ticks ≥ 25 ms {slow}, longest {longest} ms",
+                writes.iter().sum::<u64>()
+            );
+        }
     }
 }

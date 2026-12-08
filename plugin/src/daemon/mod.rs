@@ -52,8 +52,10 @@ pub const TICK_BUSY_MS: u32 = 500;
 pub const TICK_SLOW_MS: u32 = 2000;
 /// How long after the last busy status the slow tick continues.
 pub const AFTER_BUSY_MS: u64 = 30_000;
-/// Wait for a just-sent `events.poll` within a tick ("reads of 0–2 ms").
+/// Wait for a just-sent `events.poll` within a tick ("reads of 0–2 ms"; none under IPC pressure).
 pub const POLL_WAIT_MS: u32 = 2;
+/// Under IPC pressure a tick probes for EOF (a read with a real timeout) only when a request is at least this old.
+pub const EOF_PROBE_AFTER_MS: u64 = 250;
 /// `files.changed` bursts above this become `reconcile` (§5.5.1).
 pub const RECONCILE_PATHS: usize = 2000;
 /// Bytes of one `files.changed` request (§4.6).
@@ -258,7 +260,10 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32
     let _m = meter::enter("tick");
     p.roots.get(root)?.daemon.as_ref()?;
     // At most one deferred host storage write per tick (5–60 ms each; see `bootstrap::flush_stores`).
-    bootstrap::flush_stores(false);
+    {
+        let _s = crate::prof::span("d.flush_stores");
+        bootstrap::flush_stores(false);
+    }
     let mut budget = IpcBudget::tick();
     let now = sys::now_ms();
     match mode(p, root) {
@@ -309,7 +314,14 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32
         Mode::Daemon => {}
     }
     pump(p, root, ctx, &mut budget, POLL_WAIT_MS);
-    next_delay(p, root)
+    let next = next_delay(p, root);
+    if let Some(c) = link(p, root).client.as_ref() {
+        c.with(|c| {
+            let now = c.conn.as_ref().map(conn::DaemonConn::now_us);
+            c.tick_due_us = next.zip(now).map(|(ms, now)| now + u64::from(ms) * 1000);
+        });
+    }
+    next
 }
 
 fn tick_ensuring(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut IpcBudget, now: u64) {
@@ -428,6 +440,7 @@ pub fn pump(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut Ipc
     let Some(client) = p.roots.get(root).and_then(|u| u.daemon.as_ref()).and_then(|l| l.client.clone()) else {
         return;
     };
+    let io = crate::prof::span("d.pump.io");
     client.with(|c| {
         // Drain the send queue as far as acks arrive (each round: write ≤ credit, read the acks without waiting).
         for _ in 0..8 {
@@ -440,10 +453,14 @@ pub fn pump(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut Ipc
         }
         c.flush(budget);
         // With replies outstanding, wait up to 5 ms: they usually arrive, and an EOF shows as an instant empty read
-        // (presumed EOF, §6.0 rule 5). Idle connections are probed by the periodic `events.poll` write instead.
-        let wait = if c.pending_count() > 0 { conn::EOF_PROBE_TIMEOUT_MS } else { 0 };
+        // (presumed EOF, §6.0 rule 5). Idle connections are probed by the periodic `events.poll` write instead. Under
+        // IPC pressure (gate G3-4) a wait holds the call queue many times longer than asked: read only what has
+        // arrived, and probe for EOF only once a request has waited a whole tick (`EOF_PROBE_AFTER_MS`).
+        let probe = c.pending_count() > 0 && (!c.under_pressure() || c.oldest_pending_ms() >= EOF_PROBE_AFTER_MS);
+        let wait = if probe { conn::EOF_PROBE_TIMEOUT_MS } else { 0 };
         c.collect_with(budget, None, wait);
     });
+    drop(io);
     handle_completed(p, &client, ctx, budget);
     // Events (§6.5): poll when a reply header announced newer events.
     let poll = client.with(|c| c.should_poll());
@@ -452,7 +469,9 @@ pub fn pump(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut Ipc
             let params = gd_proto::EventsPoll { after: c.last_seen, wait_ms: 0, max_bytes: events::POLL_MAX_BYTES };
             c.send::<m::EventsPollM>(&params, Purpose::Poll, budget).is_ok()
         });
-        if sent {
+        // Under IPC pressure the page is read by the next tick: a read right after the request finds nothing yet and
+        // costs a host wake-up (gate G3-4).
+        if sent && !client.with(|c| c.under_pressure()) {
             client.with(|c| c.collect_with(budget, None, poll_wait_ms));
             handle_completed(p, &client, ctx, budget);
         }
@@ -463,7 +482,9 @@ pub fn pump(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut Ipc
             cache::prefetch(c, cache::FillKey::Prefetch(path), budget);
         }
     });
+    let health = crate::prof::span("d.health");
     let alive = client.with(|c| c.check_health(budget));
+    drop(health);
     let hello_late = client.with(|c| !c.ready())
         && link(p, root).client.as_ref().is_some_and(|c| c.same(&client))
         && sys::now_ms().saturating_sub(link(p, root).connected_ms) > bootstrap::HELLO_TIMEOUT_MS;
@@ -480,16 +501,27 @@ pub fn pump(p: &mut Gleisdreieck, root: &str, ctx: &Invocation, budget: &mut Ipc
 /// Acts on the replies a tick (or adoption) collected.
 fn handle_completed(p: &mut Gleisdreieck, client: &Client, ctx: &Invocation, budget: &mut IpcBudget) {
     let done = client.with(client::Core::completed);
+    let _s = crate::prof::span("d.handle_completed");
     for c in done {
         let Completed { purpose, payload, .. } = c;
         match purpose {
-            Purpose::Hello => on_hello(p, client, &payload, ctx, budget),
-            Purpose::RootOpen(root) => on_root_open(p, client, &root, &payload, ctx),
+            Purpose::Hello => {
+                let _s = crate::prof::span("d.hello");
+                on_hello(p, client, &payload, ctx, budget)
+            }
+            Purpose::RootOpen(root) => {
+                let _s = crate::prof::span("d.root_open");
+                on_root_open(p, client, &root, &payload, ctx)
+            }
             Purpose::Poll => on_poll(p, client, &payload, ctx, budget),
             Purpose::Fill(key) => {
+                let _s = crate::prof::span("d.fill");
                 client.with(|c| c.caches.fill(&key, &payload));
             }
-            Purpose::Other(root, tag) => on_other(p, &root, tag, &payload, ctx),
+            Purpose::Other(root, tag) => {
+                let _s = crate::prof::span("d.other");
+                on_other(p, &root, tag, &payload, ctx)
+            }
             Purpose::Wait | Purpose::Discard | Purpose::Ping => {}
         }
     }
@@ -629,27 +661,19 @@ fn on_root_open(p: &mut Gleisdreieck, client: &Client, root: &str, payload: &[u8
 }
 
 fn on_poll(p: &mut Gleisdreieck, client: &Client, payload: &[u8], ctx: &Invocation, budget: &mut IpcBudget) {
+    let decode = crate::prof::span("d.poll.decode");
     let Ok((_, page)) = decode_payload::<m::EventsPollM>(payload) else { return };
     let decoded = gd_proto::decode_events(&page);
+    drop(decode);
     let roots: Vec<String> = roots_of(p, client).into_iter().filter(|r| link(p, r).opened).collect();
     let drained = client.with(|c| {
         if page.reset {
             c.caches.evict_all(0);
         }
         let d = events::apply_page(&mut c.caches, &decoded.frames, &roots);
-        let before = c.last_seen;
+        // The moved resume point is not written to host storage (gate G4-5; see `bootstrap`'s deferred storage
+        // writes): the next `events.poll` acknowledges it, and only a new session changes the stored token.
         c.last_seen = c.last_seen.max(page.next).max(decoded.max_seq);
-        // Host storage is written only when the resume point moved: the periodic liveness poll (≥ 1 s, §6.5) mostly
-        // returns empty pages. The write itself is deferred and coalesced (≤ one per 10 s, gate G2-2): while T2 runs,
-        // every tick drains new events, and a `storage.set` per tick (5–60 ms) delayed the editor calls behind it.
-        if c.last_seen != before
-            && let Some(h) = c.hello.as_ref()
-        {
-            bootstrap::store_resume_later(
-                &c.key,
-                &gd_proto::Resume { session: h.session, token: h.resume_token.clone(), after: c.last_seen },
-            );
-        }
         d
     });
     let now = sys::now_ms();
@@ -660,6 +684,7 @@ fn on_poll(p: &mut Gleisdreieck, client: &Client, payload: &[u8], ctx: &Invocati
             l.last_busy_ms = now;
         }
     }
+    let _w = crate::prof::span("d.poll.written");
     let mut io = crate::hostio::SdkHostIo::new(&p.caps);
     for (root, files) in &drained.written {
         events::record_written(&mut io, root, files);
@@ -668,7 +693,9 @@ fn on_poll(p: &mut Gleisdreieck, client: &Client, payload: &[u8], ctx: &Invocati
     for (root, e) in drained.effects {
         by_root.entry(root).or_default().push(e);
     }
+    drop(_w);
     for (root, effects) in by_root {
+        let _s = crate::prof::span("d.poll.effects");
         crate::effects::apply(p, &root, effects, ctx);
     }
     if drained.refetch || page.reset {

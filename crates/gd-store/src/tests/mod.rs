@@ -6,6 +6,7 @@ pub(crate) mod util;
 mod api;
 mod crash;
 mod oracle;
+mod owners_perf;
 mod peak;
 mod perf;
 mod review;

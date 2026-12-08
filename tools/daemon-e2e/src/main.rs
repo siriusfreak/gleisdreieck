@@ -16,6 +16,7 @@ compile_error!("native only");
 mod bench;
 mod e2e;
 mod golden;
+mod jobs;
 mod rpc;
 mod scale;
 

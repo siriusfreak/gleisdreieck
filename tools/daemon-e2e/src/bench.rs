@@ -17,6 +17,14 @@
 //!                      [--lanes main,qob] [--probe <pkg>] [--format proto|json] [--decoder <t1_sink>] [--watchfs]
 //! daemon-e2e bench rpc --socket <path> --workspace <ws> --ndjson <main.ndjson> --scale <s> --out <results.tsv>
 //!                      [--iterations 2000] [--seed 1] [--ready-timeout-s 600] [--load-sync] [--idle-seconds 10]
+//!                      [--settle-s 60]
+//! daemon-e2e bench steady --socket <path> --workspace <ws> --ndjson <main.ndjson> --scale <s> --out <results.tsv>
+//!                      [--iterations 500] [--settle-s 60] [--idle-seconds 10]   (fresh daemon on an existing index:
+//!                      index open after the restart, steady memory)
+//! daemon-e2e bench jobs --socket <path> --workspace <ws> --ndjson <main.ndjson> --scale <s> --out <results.tsv>
+//!                      [--steps t3,p0,peak] [--t3-files 5]          (T3 one file, P0 waits, memory peak; jobs.rs)
+//! daemon-e2e bench ensure --engine <gleisdreieckd> --workspace <ws> --homes <dir> --scale <s> --out <results.tsv>
+//!                      [--runs 5] [--running 3]                                  (ensure cold/running, warm FS cache)
 //! daemon-e2e bench closure --ndjson <main.ndjson> --scope-packages <n> [--skip-packages <n>]   (S-2 closure)
 //! ```
 //!
@@ -24,11 +32,15 @@
 //! lane-less T1 ids are mapped to the per-lane rows by [`canonical_id`]. Ids ending in `:bound` are lower bounds (a
 //! miss when over budget), `:upper` upper bounds (a pass when within budget).
 //!
-//! Measurement methods: memory of the daemon process (Bazel excluded) as the macOS physical footprint (`footprint`,
-//! current and lifetime peak; rule 2) next to `ps` RSS (RSS rows at 1.25 × the budget on macOS; on Linux the budget
+//! Measurement methods: memory of the daemon process (Bazel excluded) as the macOS physical footprint
+//! (`proc_pid_rusage` `ri_phys_footprint` / `ri_lifetime_max_phys_footprint`, [`proc_rusage`]; the `footprint` tool
+//! only as a fallback, it can hang system-wide; rule 2) next to RSS (RSS rows at 1.25 × the budget on macOS; on Linux the budget
 //! applies to RSS); generator RSS of the process tree with `ps` every 100 ms and `/usr/bin/time -l` (macOS) / `-v`
 //! (Linux); RPC latency histograms (client round trip over the Unix socket, an upper bound of the daemon-side time)
-//! with and without a concurrent sync; main-server tax by the R-3 method of `docs/review-v3-scale.md` (one-package
+//! with and without a concurrent sync, and the daemon-side editor-class window of `status.daemon.latency` (dispatch →
+//! reply written, the definition of the §1.4 row) around the sync; steady memory after a settle period
+//! ([`STEADY_SETTLE_S`]) in the long-lived daemon and in a fresh daemon restarted on its index; `ensure` times with a
+//! warm file-system cache ([`ensure_times`]); main-server tax by the R-3 method of `docs/review-v3-scale.md` (one-package
 //! query on the main server before and after a full T1 load); the T1 decoding CPU by piping every shard's
 //! `streamed_proto` output through the daemon's decoder (`gd-bazel-cli/examples/t1_sink --items`); the daemon share of
 //! a full T1 from the daemon log (rule 3); disk peak by sampling the directory size; the quiet-machine check (rule 1:
@@ -728,9 +740,6 @@ pub fn canonical_id(id: &str, note: &str) -> String {
         "t1_full_warm_proto" if qob => "t1_full_qob_warm",
         "t1_incr_build" if main => "t1_incr_build_main",
         "t1_incr_bzl100" | "t1_incr_huge" | "t1_incr_huge_overlay" if main => return format!("{id}_main"),
-        // A warm re-index with the old generation served, without a T2 shard: a lower bound of the peak row.
-        "t1_footprint_peak_warm" => "footprint_peak:bound",
-        "t1_rss_peak_warm" => "rss_peak:bound",
         other => other,
     };
     s.to_string()
@@ -784,7 +793,8 @@ pub fn parse_results(text: &str) -> Result<Vec<Measurement>, String> {
             let Some(value) = v.get("value").and_then(serde_json::Value::as_f64) else {
                 return Err(format!("line {}: JSON result without a numeric value", n + 1));
             };
-            out.push(Measurement { id: s("id"), scale: s("scale"), value, unit: s("unit"), note: s("note") });
+            let (id, note) = harness_id(&s("id"), &s("note"));
+            out.push(Measurement { id, scale: s("scale"), value, unit: s("unit"), note });
             continue;
         }
         if line.starts_with("PERF ") {
@@ -804,6 +814,28 @@ pub fn parse_results(text: &str) -> Result<Vec<Measurement>, String> {
         });
     }
     Ok(out)
+}
+
+/// Ids of the JSON lines (the WP23 harness) that must not fill a §1.4 row as they are. Its memory values are of the
+/// test process, not of the daemon: it builds T1 itself, may hold several T0 walks and a reopened index at once, and
+/// runs without the daemon's allocator environment (`config::ALLOCATOR_ENV`). Gate G3-7: its `steady` step (551 MiB
+/// RSS) gated `rss_steady`; gate G4-6: its warm re-index (656 MiB RSS, and a "footprint" that was RSS because the
+/// `footprint` tool hung, G4-4) gated `footprint_peak`/`rss_peak` while the shipped daemon peaked at 199–203 MiB
+/// footprint / 382–390 MiB RSS. §1.4 memory rows are the daemon process: `bench rpc` (first T1, settled steady),
+/// `bench steady` (fresh daemon), `bench jobs` (the peak scenario) and the scale runs. The harness values stay in
+/// the report as INFO rows (`<id>_harness`).
+fn harness_id(id: &str, note: &str) -> (String, String) {
+    match id {
+        "rss_steady" | "footprint_steady" => (
+            format!("{id}_harness"),
+            format!("{note} (WP23 harness test process, INFO: §1.4 steady is the daemon process)"),
+        ),
+        "t1_footprint_peak_warm" | "t1_rss_peak_warm" | "t1_rss_peak_cold" => (
+            format!("{id}_harness"),
+            format!("{note} (WP23 harness test process, INFO: the §1.4 peak is the daemon process)"),
+        ),
+        _ => (id.to_string(), note.to_string()),
+    }
 }
 
 /// Appends measurements to a results file.
@@ -987,7 +1019,7 @@ pub fn evaluate(results: &[Measurement], scale: Scale, mode: Mode) -> (Vec<Row>,
     (rows, extra)
 }
 
-fn fmt_num(v: f64) -> String {
+pub(crate) fn fmt_num(v: f64) -> String {
     if v == 0.0 || v.abs() >= 100.0 {
         format!("{v:.0}")
     } else if v.abs() >= 1.0 {
@@ -1203,24 +1235,204 @@ pub fn disk_bytes(dir: &Path) -> u64 {
     total
 }
 
-/// RSS (KiB) of one process (not its children), if it exists.
+/// RSS (KiB) of one process (not its children), if it exists: `ri_resident_size` from [`proc_rusage`] on macOS,
+/// else `ps`.
 pub fn pid_rss_kib(pid: u32) -> Option<u64> {
+    if let Some(r) = proc_rusage(pid) {
+        return r.map(|r| r.resident / 1024);
+    }
     let out = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).stderr(Stdio::null()).output().ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-/// The macOS physical footprint of one process, `(current, lifetime peak)` in bytes (`footprint`, §1.4 rule 2:
-/// `ri_phys_footprint` / `ri_lifetime_max_phys_footprint`). `None` on other systems or when the tool fails.
-pub fn footprint_bytes(pid: u32) -> Option<(u64, u64)> {
-    if !cfg!(target_os = "macos") {
+/// `proc_pid_rusage(RUSAGE_INFO_V4)` of one process (macOS), bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcRusage {
+    /// `ri_phys_footprint` (§1.4 rule 2).
+    pub footprint: u64,
+    /// `ri_lifetime_max_phys_footprint`.
+    pub footprint_peak: u64,
+    /// `ri_resident_size` (RSS).
+    pub resident: u64,
+}
+
+/// The reader behind [`proc_rusage`]: one long-lived `python3 -I -S` that calls `proc_pid_rusage` through `ctypes`
+/// for every pid it reads on stdin and prints `footprint lifetime_peak resident` (or `-`). daemon-e2e may not use
+/// `unsafe` (check.sh policy) or new crates; `proc_pid_rusage` is a plain syscall on a same-user pid, so unlike the
+/// `footprint` tool (which inspects the target's VM map and blocked system-wide for > 20 min in gate round 4, G4-4)
+/// it cannot hang on a busy machine. Same fields and flavor as the daemon's own `memory:` lines.
+const RUSAGE_PY: &str = r#"import ctypes, sys
+lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+F = ("user_time system_time pkg_idle_wkups interrupt_wkups pageins wired_size resident_size phys_footprint "
+     "proc_start_abstime proc_exit_abstime child_user_time child_system_time child_pkg_idle_wkups "
+     "child_interrupt_wkups child_pageins child_elapsed_abstime diskio_bytesread diskio_byteswritten "
+     "cpu_time_qos_default cpu_time_qos_maintenance cpu_time_qos_background cpu_time_qos_utility "
+     "cpu_time_qos_legacy cpu_time_qos_user_initiated cpu_time_qos_user_interactive billed_system_time "
+     "serviced_system_time logical_writes lifetime_max_phys_footprint instructions cycles billed_energy "
+     "serviced_energy interval_max_phys_footprint runnable_time").split()
+class RU(ctypes.Structure):
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in F] + [("pad", ctypes.c_uint64 * 16)]
+for line in sys.stdin:
+    r = RU()
+    try:
+        pid = int(line)
+    except ValueError:
+        pid = 0
+    if pid > 0 and lib.proc_pid_rusage(pid, 4, ctypes.byref(r)) == 0:
+        print(r.phys_footprint, r.lifetime_max_phys_footprint, r.resident_size, flush=True)
+    else:
+        print("-", flush=True)
+"#;
+
+/// The running reader of [`RUSAGE_PY`].
+struct RusageReader {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl RusageReader {
+    fn start() -> Option<RusageReader> {
+        // The system Python of the Command Line Tools (cargo's linker needs them on macOS); `GD_BENCH_PYTHON`
+        // overrides it.
+        let py = std::env::var("GD_BENCH_PYTHON").unwrap_or_else(|_| {
+            if Path::new("/usr/bin/python3").exists() { "/usr/bin/python3".into() } else { "python3".into() }
+        });
+        let mut child = Command::new(py)
+            .args(["-I", "-S", "-c", RUSAGE_PY])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = child.stdout.take()?;
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("bench-rusage".into())
+            .spawn(move || {
+                for l in BufReader::new(stdout).lines() {
+                    let Ok(l) = l else { break };
+                    if tx.send(l).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(RusageReader { child, stdin, lines })
+    }
+
+    /// `Err(())`: the reader is gone or did not answer in time (it is killed; the caller drops it).
+    fn query(&mut self, pid: u32) -> Result<Option<ProcRusage>, ()> {
+        writeln!(self.stdin, "{pid}").map_err(|_| ())?;
+        self.stdin.flush().map_err(|_| ())?;
+        match self.lines.recv_timeout(RUSAGE_TIMEOUT) {
+            Ok(l) => Ok(parse_rusage_line(&l)),
+            Err(_) => {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                Err(())
+            }
+        }
+    }
+}
+
+/// Longest wait for one [`proc_rusage`] answer (the first one includes the interpreter start, ≈ 50 ms).
+const RUSAGE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The shared reader; `Err(())` once it could not be started or stopped answering (no retry: the `footprint` tool
+/// and then RSS take over, labelled).
+static RUSAGE: std::sync::Mutex<Option<Result<RusageReader, ()>>> = std::sync::Mutex::new(None);
+
+/// One reader answer: `footprint lifetime_peak resident` (bytes), or `-` (no such process / not permitted).
+pub fn parse_rusage_line(l: &str) -> Option<ProcRusage> {
+    let mut w = l.split_whitespace().map(|v| v.parse::<u64>().ok());
+    let (Some(Some(footprint)), Some(Some(peak)), Some(Some(resident))) = (w.next(), w.next(), w.next()) else {
+        return None;
+    };
+    (footprint > 0).then_some(ProcRusage { footprint, footprint_peak: peak.max(footprint), resident })
+}
+
+/// `proc_pid_rusage(RUSAGE_INFO_V4)` of `pid` on macOS ([`RUSAGE_PY`]): `None` = no reader (other systems, or it
+/// failed), `Some(None)` = the reader answered that `pid` cannot be read (gone).
+pub fn proc_rusage(pid: u32) -> Option<Option<ProcRusage>> {
+    if !cfg!(target_os = "macos") || pid == 0 {
         return None;
     }
-    let out = Command::new("footprint")
-        .args(["--noCategories", "-f", "bytes", &pid.to_string()])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    parse_footprint(&String::from_utf8_lossy(&out.stdout))
+    let mut g = RUSAGE.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        *g = Some(RusageReader::start().ok_or(()));
+    }
+    let r = match g.as_mut() {
+        Some(Ok(reader)) => reader.query(pid),
+        _ => return None,
+    };
+    match r {
+        Ok(v) => Some(v),
+        Err(()) => {
+            *g = Some(Err(()));
+            eprintln!("bench: the proc_pid_rusage reader stopped answering; memory falls back to `footprint`/RSS");
+            None
+        }
+    }
+}
+
+/// The macOS physical footprint of one process, `(current, lifetime peak)` in bytes (§1.4 rule 2:
+/// `ri_phys_footprint` / `ri_lifetime_max_phys_footprint`): [`proc_rusage`], else the `footprint` tool. `None` on
+/// other systems or when both fail.
+pub fn footprint_bytes(pid: u32) -> Option<(u64, u64)> {
+    if let Some(r) = proc_rusage(pid) {
+        return r.map(|r| (r.footprint, r.footprint_peak));
+    }
+    if !cfg!(target_os = "macos") || FOOTPRINT_HUNG.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let mut cmd = Command::new("footprint");
+    cmd.args(["--noCategories", "-f", "bytes", &pid.to_string()]);
+    match output_within(cmd, FOOTPRINT_TIMEOUT) {
+        Ok(out) => parse_footprint(&out),
+        Err(true) => {
+            // Seen on the reference machine under load 30–130: `footprint` (and `top`, `sample`) blocked for
+            // > 20 min system-wide, and the sampler of `bench rpc` with it. Stop asking for the rest of the run.
+            if !FOOTPRINT_HUNG.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "bench: `footprint` did not answer within {} s; memory rows use RSS (labelled) for the rest \
+                     of this run",
+                    FOOTPRINT_TIMEOUT.as_secs()
+                );
+            }
+            None
+        }
+        Err(false) => None,
+    }
+}
+
+/// Longest wait for one `footprint` call.
+const FOOTPRINT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Set once a `footprint` call timed out ([`footprint_bytes`]).
+static FOOTPRINT_HUNG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Stdout of `cmd` if it exits within `timeout`; `Err(true)` on a timeout (the child is killed and not waited for:
+/// a process blocked in the kernel may not die at once), `Err(false)` when it cannot be started.
+pub fn output_within(mut cmd: Command, timeout: Duration) -> Result<String, bool> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| false)?;
+    let t = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if t.elapsed() < timeout => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                return Err(true);
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut so) = child.stdout.take() {
+        let _ = so.read_to_string(&mut out);
+    }
+    Ok(out)
 }
 
 /// Parses `footprint --noCategories -f bytes` output (`phys_footprint: N B`, `phys_footprint_peak: N B`).
@@ -1672,7 +1884,7 @@ pub fn write_shards(packages: &[String], per_shard: usize, dir: &Path) -> Result
     Ok(files)
 }
 
-fn median(v: &mut [f64]) -> f64 {
+pub(crate) fn median(v: &mut [f64]) -> f64 {
     v.sort_by(|a, b| a.total_cmp(b));
     match v.len() {
         0 => f64::NAN,
@@ -2144,14 +2356,29 @@ fn to_json<T: serde::Serialize>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or(serde_json::Value::Null)
 }
 
-/// Opens the root and waits (polling `index.stats`) until a full T1 is complete.
-pub fn wait_ready(c: &mut dyn RpcClient, root: &str, timeout: Duration) -> Result<serde_json::Value, String> {
-    let open = gd_proto::RootOpen {
+/// The bench's `root.open`: trusted, every grant, and `largeRepoTargets` = [`BENCH_LARGE_REPO_TARGETS`]. Both are
+/// needed for a real T2: without `project.write` the daemon's sync is query-only (§4.2.3: "Full Bazel sync needs
+/// write access"); with the default `largeRepoTargets` (100 000) the whole-workspace scope of R100k (closure
+/// ≈ 101 840, the §1.4 "T2 full-scope sync of R100k" row) ends as `TooLarge`. Without them `bench rpc --load-sync`
+/// measured the editor-under-load window around a sync that ran no aspect build (found while wiring `bench jobs`,
+/// gate G4-7). At R1M the scope comes from the workspace's `.bazelproject`.
+pub fn bench_root_open(root: &str) -> gd_proto::RootOpen {
+    let mut o = gd_proto::RootOpen {
         root: root.into(),
         trusted: true,
-        grants: gd_proto::Grants { bazel: true, bazelisk: true, project_write: false, run_output: true },
+        grants: gd_proto::Grants { bazel: true, bazelisk: true, project_write: true, run_output: true },
         ..Default::default()
     };
+    o.settings.large_repo_targets = BENCH_LARGE_REPO_TARGETS;
+    o
+}
+
+/// `largeRepoTargets` of the bench's root (see [`bench_root_open`]).
+pub const BENCH_LARGE_REPO_TARGETS: u64 = 150_000;
+
+/// Opens the root and waits (polling `index.stats`) until a full T1 is complete.
+pub fn wait_ready(c: &mut dyn RpcClient, root: &str, timeout: Duration) -> Result<serde_json::Value, String> {
+    let open = bench_root_open(root);
     let r = c.call(methods::RootOpenM::NAME, &to_json(&open), 0)?;
     if let Some((code, msg)) = r.error {
         return Err(format!("root.open: {code}: {msg}"));
@@ -2166,6 +2393,60 @@ pub fn wait_ready(c: &mut dyn RpcClient, root: &str, timeout: Duration) -> Resul
             return Err(format!("index not complete after {} s", timeout.as_secs()));
         }
         std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// §1.4 "index open after restart" in a daemon that has not opened the root yet (the indexer opens the store on the
+/// first `root.open` of its workspace): `root.open` sent → the first `target.search` that returns hits with
+/// `index.stats.t1_complete` (polled every 2 ms). Client side, so an upper bound of the daemon's open; the T0 walk
+/// and reconciliation run after it in the background and are not part of it.
+pub fn index_open(
+    c: &mut dyn RpcClient,
+    root: &str,
+    corpus: &Corpus,
+    scale: &str,
+    timeout: Duration,
+) -> Result<Measurement, String> {
+    let open = bench_root_open(root);
+    let word = corpus.labels.first().and_then(|l| l.rsplit(':').next()).unwrap_or("a").to_string();
+    let search = to_json(&methods::SearchParams {
+        query: word.clone(),
+        page: gd_proto::PageReq { cursor: None, limit: 10 },
+        ..Default::default()
+    });
+    let t = Instant::now();
+    let r = c.call(methods::RootOpenM::NAME, &to_json(&open), 0)?;
+    if let Some((code, msg)) = r.error {
+        return Err(format!("root.open: {code}: {msg}"));
+    }
+    let root_open_ms = t.elapsed().as_secs_f64() * 1e3;
+    let mut polls = 0u32;
+    loop {
+        polls += 1;
+        let st = c.call(methods::IndexStatsM::NAME, &serde_json::json!({}), 0)?;
+        let complete = st.result.as_ref().and_then(|s| s.get("t1_complete")).and_then(|v| v.as_bool()) == Some(true);
+        if complete {
+            let hits = c.call(methods::TargetSearch::NAME, &search, 0)?;
+            let n = hits.result.as_ref().and_then(|r| r.get("items")).and_then(|i| i.as_array()).map_or(0, Vec::len);
+            if n > 0 {
+                let s = t.elapsed().as_secs_f64();
+                return Ok(Measurement::new(
+                    "index_open",
+                    scale,
+                    s,
+                    "s",
+                    &format!(
+                        "fresh daemon, first root.open of the workspace -> index.stats t1_complete and target.search \
+                         {word:?} answered with {n} hits (client side; root.open replied after {} ms; {polls} polls)",
+                        fmt_num(root_open_ms)
+                    ),
+                ));
+            }
+        }
+        if t.elapsed() > timeout {
+            return Err(format!("the index was not served within {} s of root.open", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -2283,7 +2564,8 @@ pub fn under_load(c: &mut dyn RpcClient, corpus: &Corpus, root: &str, limit: Dur
     while t.elapsed() < limit {
         for _ in 0..50 {
             if let Some(f) = corpus.files.get(i % corpus.files.len().max(1)) {
-                let p = methods::OwnersParams { paths: vec![f.clone()], executables: false };
+                // As the plugin's providers send it (and the WP31 scale probe): owners plus executables.
+                let p = methods::OwnersParams { paths: vec![f.clone()], executables: true };
                 timed(c, &mut h, methods::FileOwners::NAME, &to_json(&p), editor_d);
             }
             if let Some((pkg, labels)) = corpus.resolve.get(i % corpus.resolve.len().max(1)) {
@@ -2298,6 +2580,251 @@ pub fn under_load(c: &mut dyn RpcClient, corpus: &Corpus, root: &str, limit: Dur
         }
     }
     Ok(h)
+}
+
+/// The daemon-side latency of call class `class` since the daemon started (`status.daemon.latency`, §1.4: dispatch
+/// → reply written); `None` when the class has no requests yet or the daemon predates the field.
+pub fn daemon_latency(c: &mut dyn RpcClient, class: &str) -> Result<Option<gd_proto::ClassLatency>, String> {
+    let r = c.call(methods::Status::NAME, &to_json(&methods::RootRef { root: String::new() }), 0)?;
+    if let Some((code, msg)) = r.error {
+        return Err(format!("status: {code}: {msg}"));
+    }
+    let Some(lat) = r.result.as_ref().and_then(|s| s.pointer("/daemon/latency")).filter(|l| !l.is_null()) else {
+        return Ok(None);
+    };
+    let all: Vec<gd_proto::ClassLatency> =
+        serde_json::from_value(lat.clone()).map_err(|e| format!("status.daemon.latency: {e}"))?;
+    Ok(all.into_iter().find(|l| l.class == class))
+}
+
+/// A window between two `status.daemon.latency` readings of one class.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatencyWindow {
+    /// Requests answered in the window.
+    pub count: u64,
+    /// Median (bucket upper bound, µs).
+    pub p50_us: u32,
+    /// 99th percentile (bucket upper bound, µs; the largest value since start when it falls in the overflow bucket).
+    pub p99_us: u32,
+    /// Requests over 3 ms (exact: 3 ms is a bucket bound).
+    pub over_3ms: u64,
+    /// Requests over 5 ms (exact).
+    pub over_5ms: u64,
+    /// Stage p99/max since start (µs): `run` (handler), `queue`, `write`.
+    pub stages: String,
+}
+
+/// The window `after − before` (`before = None`: since start).
+pub fn latency_window(before: Option<&gd_proto::ClassLatency>, after: &gd_proto::ClassLatency) -> LatencyWindow {
+    let w = gd_proto::latency_diff(&after.buckets, before.map_or(&[][..], |b| &b.buckets[..]));
+    let over = |bound: u32| -> u64 {
+        w.iter().skip(gd_proto::LATENCY_BOUNDS_US.partition_point(|&x| x <= bound)).sum::<u64>()
+    };
+    let p99 = gd_proto::latency_percentile_us(&w, 99.0);
+    LatencyWindow {
+        count: w.iter().sum(),
+        p50_us: gd_proto::latency_percentile_us(&w, 50.0),
+        p99_us: if p99 == u32::MAX { after.max_us } else { p99 },
+        over_3ms: over(3_000),
+        over_5ms: over(5_000),
+        stages: format!(
+            "since start: max {} us; stage p99/max us: run {}/{}, queue {}/{}, write {}/{}",
+            after.max_us,
+            after.run_p99_us,
+            after.run_max_us,
+            after.queue_p99_us,
+            after.queue_max_us,
+            after.write_p99_us,
+            after.write_max_us
+        ),
+    }
+}
+
+/// The §1.4 editor-under-load row from a daemon-side window (`editor_under_load_p99`, exact: the row is defined
+/// daemon-side) and its exact counts over 3 / 5 ms (INFO). Nothing for an empty window.
+pub fn editor_window_measurements(w: &LatencyWindow, scale: &str, what: &str) -> Vec<Measurement> {
+    if w.count == 0 {
+        return Vec::new();
+    }
+    let note = format!(
+        "{what}; {} editor-class requests, daemon side (status.daemon.latency window, dispatch -> reply written, \
+         bucket upper bound), p50 <= {} ms, {} > 3 ms, {} > 5 ms; {}",
+        w.count,
+        fmt_num(f64::from(w.p50_us) / 1000.0),
+        w.over_3ms,
+        w.over_5ms,
+        w.stages
+    );
+    vec![
+        Measurement::new("editor_under_load_p99", scale, f64::from(w.p99_us) / 1000.0, "ms", &note),
+        Measurement::new("editor_under_load_over_3ms", scale, w.over_3ms as f64, "count", &note),
+        Measurement::new("editor_under_load_over_5ms", scale, w.over_5ms as f64, "count", &note),
+    ]
+}
+
+/// Settle period (s) between the end of the last job (or the query suite) and the steady memory sample. §1.4 "memory
+/// steady" is the idle daemon (index open, block cache warm, jobs finished). Measured at R1M (footprint every 2 s;
+/// `perf_steady_settle_curve` reproduces the curve): a fresh daemon dropped from 176 to 122 MiB within 6 s after its startup job (T0
+/// walk + reconciliation) ended and stayed flat for 120 s; gate round 3 saw 169–216 → 146–161 MiB within 90 s after
+/// T2 + suite. The long-lived daemon right after its first full T1 stayed flat (390 MiB for 125 s): no settle period
+/// hides retained memory, it only keeps the tail of the last job out of the sample (the gate's 10 s did not).
+pub const STEADY_SETTLE_S: f64 = 60.0;
+
+/// Waits until the root is idle: `job.list` empty and `status.busy` false (the startup T0 walk and reconciliation
+/// are not jobs, `busy` covers them) in two readings 500 ms apart (the walk may not have started at the first one);
+/// the seconds it took.
+pub fn wait_idle(c: &mut dyn RpcClient, root: &str, timeout: Duration) -> Result<f64, String> {
+    let t = Instant::now();
+    let mut quiet = 0;
+    loop {
+        let jobs = c.call(methods::JobList::NAME, &to_json(&methods::JobListParams { root: Some(root.into()) }), 0)?;
+        if let Some((code, msg)) = jobs.error {
+            return Err(format!("job.list: {code}: {msg}"));
+        }
+        let st = c.call(methods::Status::NAME, &to_json(&methods::RootRef { root: root.into() }), 0)?;
+        let no_jobs = jobs.result.as_ref().and_then(|j| j.as_array()).is_some_and(|a| a.is_empty());
+        let busy = st.result.as_ref().and_then(|s| s.get("busy")).and_then(|b| b.as_bool()).unwrap_or(false);
+        quiet = if no_jobs && !busy && st.error.is_none() { quiet + 1 } else { 0 };
+        if quiet >= 2 {
+            return Ok(t.elapsed().as_secs_f64());
+        }
+        if t.elapsed() > timeout {
+            return Err(format!("not idle after {} s", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Waits `settle_s` (the process idles, one client stays connected), then samples the steady memory rows and idle
+/// CPU over `secs` ([`idle_measurements`]).
+pub fn steady_measurements(pid: u32, settle_s: f64, secs: f64, scale: &str, what: &str) -> Vec<Measurement> {
+    std::thread::sleep(Duration::from_secs_f64(settle_s.max(0.0)));
+    let st = sample_idle(pid, secs, Duration::from_millis(100));
+    idle_measurements(
+        &st,
+        scale,
+        &format!("{what}; settled {settle_s} s, then averaged over {secs} s, one idle client"),
+    )
+}
+
+/// `ensure` timings of [`ensure_times`] (ms).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EnsureTimes {
+    /// The first exec of the engine in this run (`print-meta`): pays the macOS code-signature check of a freshly
+    /// linked binary and the page-in of its text; not part of the measured starts.
+    pub first_exec_ms: f64,
+    /// Cold starts: no daemon running, a fresh `$HOME` (empty state directory), `ensure` → socket ready.
+    pub cold_ms: Vec<f64>,
+    /// `ensure` against the daemon of the preceding cold start.
+    pub running_ms: Vec<f64>,
+}
+
+fn timed_output(cmd: &mut Command) -> Result<(f64, String), String> {
+    let t = Instant::now();
+    let o = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    Ok((t.elapsed().as_secs_f64() * 1000.0, String::from_utf8_lossy(&o.stdout).into_owned()))
+}
+
+fn pid_alive(pid: u32) -> bool {
+    Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// Measures `ensure` (§1.4 "Reconnect after daemon restart": cold start to socket ready ≤ 500 ms, `ensure` against a
+/// running daemon ≤ 300 ms, both measured in the launcher). Policy (WP27, gate G3-6): warm file-system cache — the
+/// engine is executed once first (`print-meta`), because the first exec of a freshly linked binary pays the macOS
+/// code-signature check once per engine update, not per start; then `runs` cold starts, each with no daemon running
+/// and a fresh `$HOME` under `homes` (`$XDG_*` removed), each followed by `running` `ensure`s against that daemon,
+/// `stop` and a wait for the process to exit. Run it on a quiet machine, before the Bazel benchmarks.
+pub fn ensure_times(
+    engine: &Path,
+    ws: &Path,
+    homes: &Path,
+    runs: usize,
+    running: usize,
+) -> Result<EnsureTimes, String> {
+    let mut e =
+        EnsureTimes { first_exec_ms: timed_output(Command::new(engine).arg("print-meta"))?.0, ..Default::default() };
+    let cmd = |home: &Path, verb: &str| {
+        let mut c = Command::new(engine);
+        c.env("HOME", home)
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .arg(verb)
+            .arg("--project")
+            .arg(ws);
+        if verb == "ensure" {
+            c.args(["--json", "--deadline-ms", "3000"]);
+        }
+        c
+    };
+    let parse = |out: &str| -> serde_json::Value {
+        out.lines().rev().find_map(|l| serde_json::from_str(l).ok()).unwrap_or(serde_json::Value::Null)
+    };
+    for i in 0..runs {
+        let home = homes.join(format!("h{i}"));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+        let (ms, out) = timed_output(&mut cmd(&home, "ensure"))?;
+        let v = parse(&out);
+        let pid = v.get("pid").and_then(serde_json::Value::as_u64).map(|p| p as u32);
+        let result = if v.get("ok") != Some(&serde_json::Value::Bool(true)) {
+            Err(format!("cold ensure {i}: {}", out.trim()))
+        } else if v.get("started") == Some(&serde_json::Value::Bool(false)) {
+            Err(format!("cold ensure {i} found a running daemon: {}", out.trim()))
+        } else {
+            e.cold_ms.push(ms);
+            (0..running).try_for_each(|_| {
+                let (ms, out) = timed_output(&mut cmd(&home, "ensure"))?;
+                if parse(&out).get("ok") != Some(&serde_json::Value::Bool(true)) {
+                    return Err(format!("running ensure {i}: {}", out.trim()));
+                }
+                e.running_ms.push(ms);
+                Ok(())
+            })
+        };
+        // `--force`: the fresh daemon is still running its T0 job, which a plain `stop` refuses (Busy).
+        let _ = cmd(&home, "stop").arg("--force").stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if let Some(pid) = pid {
+            let t = Instant::now();
+            while pid_alive(pid) && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if pid_alive(pid) {
+                let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            }
+        }
+        let _ = fs::remove_dir_all(&home);
+        result?;
+    }
+    Ok(e)
+}
+
+/// `ensure_cold` / `ensure_running` (medians; every value and the worst in the note) and the first exec (INFO).
+pub fn ensure_measurements(e: &EnsureTimes, scale: &str) -> Vec<Measurement> {
+    let list = |v: &[f64]| v.iter().map(|x| fmt_num(*x)).collect::<Vec<_>>().join(", ");
+    let worst = |v: &[f64]| v.iter().copied().fold(f64::NAN, f64::max);
+    let mut v = vec![Measurement::new(
+        "ensure_first_exec",
+        scale,
+        e.first_exec_ms,
+        "ms",
+        "first exec of the engine in this run (`print-meta`; code-signature check + page-in), excluded from ensure_*",
+    )];
+    for (id, xs, what) in [
+        ("ensure_cold", &e.cold_ms, "cold start to socket ready (no daemon, fresh HOME, warm FS cache)"),
+        ("ensure_running", &e.running_ms, "ensure against a running daemon"),
+    ] {
+        if !xs.is_empty() {
+            v.push(Measurement::new(
+                id,
+                scale,
+                median(&mut xs.clone()),
+                "ms",
+                &format!("median of {} runs, worst {} ms: [{}]; {what}", xs.len(), fmt_num(worst(xs)), list(xs)),
+            ));
+        }
+    }
+    v
 }
 
 /// What [`sample_idle`] saw.
@@ -2657,8 +3184,8 @@ impl Args {
     }
 }
 
-const USAGE: &str = "usage: daemon-e2e bench budgets|report|measure|rss|quiet|share|tax|rpc|closure … (see \
-tools/daemon-e2e/src/bench.rs)";
+const USAGE: &str = "usage: daemon-e2e bench budgets|report|measure|rss|quiet|share|tax|rpc|steady|jobs|ensure|closure … \
+(see tools/daemon-e2e/src/bench.rs, jobs.rs)";
 
 /// Entry point of `daemon-e2e bench <args>`; returns the process exit code.
 pub fn cli(args: &[String]) -> i32 {
@@ -2945,13 +3472,27 @@ t1_sink)",
             if let Some(d) = stats.get("disk_bytes").and_then(|v| v.as_u64()) {
                 ms.push(Measurement::new("index_disk", &scale, d as f64 / 1e6, "MB", "index.stats disk_bytes"));
             }
+            let secs = a.num("--idle-seconds", 10.0)?;
+            let settle = a.num("--settle-s", STEADY_SETTLE_S)?;
             if pid != 0 {
-                let secs = a.num("--idle-seconds", 10.0)?;
-                let st = sample_idle(pid, secs, Duration::from_millis(100));
-                ms.extend(idle_measurements(&st, &scale, &format!("{secs} s after the suite, one idle client")));
+                ms.extend(steady_measurements(
+                    pid,
+                    settle,
+                    secs,
+                    &scale,
+                    "long-lived daemon after its first full T1 + the suite",
+                ));
             }
             if a.switches.contains("--load-sync") {
+                let before = daemon_latency(&mut c, "editor").ok().flatten();
                 let h = under_load(&mut c, &corpus, &root, Duration::from_secs(300))?;
+                if let Ok(Some(after)) = daemon_latency(&mut c, "editor") {
+                    ms.extend(editor_window_measurements(
+                        &latency_window(before.as_ref(), &after),
+                        &scale,
+                        "during sync.start Full (T2) after the first full T1",
+                    ));
+                }
                 ms.push(Measurement::new(
                     "editor_under_load_p99:upper",
                     &scale,
@@ -2964,8 +3505,69 @@ t1_sink)",
                         h.errors
                     ),
                 ));
+                if pid != 0 {
+                    ms.extend(steady_measurements(
+                        pid,
+                        settle,
+                        secs,
+                        &scale,
+                        "long-lived daemon after T2 (sync.start Full)",
+                    ));
+                }
             }
             append_results(&out, &ms)?;
+            Ok(0)
+        }
+        "steady" => {
+            // §1.4 "memory steady" in a fresh process: the daemon was restarted on the index the `rpc` run built.
+            let scale = a.req("--scale")?.to_string();
+            let out = PathBuf::from(a.req("--out")?);
+            let root = a.req("--workspace")?.to_string();
+            let corpus = load_corpus(Path::new(a.req("--ndjson")?), 5000, 1)?;
+            let (mut c, hello) = FrameClient::connect(Path::new(a.req("--socket")?))?;
+            let pid = hello.pointer("/daemon/pid").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
+            if pid == 0 {
+                return Err("hello without a daemon pid".into());
+            }
+            let timeout = Duration::from_secs(a.num("--ready-timeout-s", 600u64)?);
+            let t = Instant::now();
+            // root.open + the index served (t1_complete holds at once: the index is on disk).
+            let open = index_open(&mut c, &root, &corpus, &scale, timeout)?;
+            // The startup job (T0 walk + reconciliation) still runs and its allocations are not steady state.
+            wait_idle(&mut c, &root, timeout)?;
+            let mut ms = vec![open];
+            ms.push(Measurement::new(
+                "restart_idle_wall",
+                &scale,
+                t.elapsed().as_secs_f64(),
+                "s",
+                "fresh daemon on the existing index: root.open -> idle (T0 walk + reconciliation done; INFO)",
+            ));
+            // Warm the block cache with the query mix (results discarded: the `rpc` suite measures latency).
+            let _ = run_suite(&mut c, &corpus, &root, a.num("--iterations", 500usize)?, 2);
+            ms.extend(steady_measurements(
+                pid,
+                a.num("--settle-s", STEADY_SETTLE_S)?,
+                a.num("--idle-seconds", 10.0)?,
+                &scale,
+                "fresh daemon restarted on the existing index, startup job done, block cache warmed by the suite",
+            ));
+            append_results(&out, &ms)?;
+            Ok(0)
+        }
+        // T3 one file, P0 waits, the memory peak scenario (jobs.rs; G4-7).
+        "jobs" => crate::jobs::run(rest),
+        "ensure" => {
+            let scale = a.req("--scale")?.to_string();
+            let out = PathBuf::from(a.req("--out")?);
+            let e = ensure_times(
+                Path::new(a.req("--engine")?),
+                Path::new(a.req("--workspace")?),
+                Path::new(a.req("--homes")?),
+                a.num("--runs", 5usize)?,
+                a.num("--running", 3usize)?,
+            )?;
+            append_results(&out, &ensure_measurements(&e, &scale))?;
             Ok(0)
         }
         "closure" => {
@@ -3231,7 +3833,9 @@ PERF t2_full_scope targets=98489 wall_s=33.6
         assert_eq!(row("t1_incr_build_main").status, Status::Pass);
         assert_eq!(row("t1_incr_build").status, Status::Pending, "a main-lane edit never fills the qob row");
         assert_eq!(row("reconcile").status, Status::Pass);
-        assert_eq!(row("footprint_peak").status, Status::BoundOk, "a warm T1 without a T2 shard: lower bound");
+        // G4-6: the harness's memory is its test process (656 MiB RSS gated `rss_peak` in gate round 4): INFO only.
+        assert_eq!(row("footprint_peak").status, Status::Pending, "the harness test process never fills a peak row");
+        assert!(extra.iter().any(|m| m.id == "t1_footprint_peak_warm_harness" && m.value == 442.0));
         assert!(extra.iter().any(|m| m.id == "t1_incr_huge_main"));
         let old = [
             Measurement::new("gen_seconds", "R1M", 87.4, "s", "exit 0; xtask gen-scale --emit workspace,query-ndjson"),
@@ -3364,13 +3968,29 @@ phys_footprint: 2310576 B\n    phys_footprint_peak: 4310576 B\n";
 --max_idle_secs=600\n  303  0,4 java -jar /p/A-server.jar\n";
         assert_eq!(parse_bazel_servers(ps), vec![(202, 87.5), (303, 0.4)]);
         if cfg!(target_os = "macos") {
-            let (cur, peak) = footprint_bytes(std::process::id()).expect("footprint(1) on macOS");
-            assert!(cur > 0 && peak >= cur);
+            // proc_pid_rusage, not the `footprint` tool (G4-4: it hung system-wide and every call took the 5 s
+            // timeout); the reader answers for this process and nothing for a pid that does not exist.
+            let t = Instant::now();
+            let r =
+                proc_rusage(std::process::id()).flatten().expect("proc_pid_rusage reader (python3 + ctypes) on macOS");
+            assert!(r.footprint > 0 && r.footprint_peak >= r.footprint && r.resident > 0, "{r:?}");
+            assert_eq!(footprint_bytes(std::process::id()).map(|f| f.0 > 0), Some(true));
+            assert_eq!(proc_rusage(u32::MAX >> 1), Some(None));
+            assert_eq!(footprint_bytes(u32::MAX >> 1), None, "a gone pid does not fall back to the tool");
+            assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+            assert!(!FOOTPRINT_HUNG.load(std::sync::atomic::Ordering::Relaxed), "the tool was not asked");
             assert!(load_avg_1m().is_some());
         }
+        assert_eq!(
+            parse_rusage_line("1048576 2097152 4194304"),
+            Some(ProcRusage { footprint: 1 << 20, footprint_peak: 2 << 20, resident: 4 << 20 })
+        );
+        assert_eq!(parse_rusage_line("5 3 9").map(|r| r.footprint_peak), Some(5), "peak >= current");
+        assert_eq!(parse_rusage_line("-"), None);
+        assert_eq!(parse_rusage_line("0 0 0"), None);
         let me = std::process::id();
         let (bytes, _, kind) = budget_memory(me).unwrap();
-        assert!(bytes > 0 && (kind == "footprint" || kind == "RSS"));
+        assert!(bytes > 0 && kind == if cfg!(target_os = "macos") { "footprint" } else { "RSS" });
         let st = sample_idle(me, 0.6, Duration::from_millis(100));
         assert!(st.rss_avg_kib > 0 && st.mem_avg.is_some(), "{st:?}");
         let q = quiet_measurements("R1M");
@@ -3441,7 +4061,8 @@ phys_footprint: 2310576 B\n    phys_footprint_peak: 4310576 B\n";
         assert!(peaks.rss_kib > 0 && peaks.disk_bytes >= 100_000, "{peaks:?}");
         let (mem, kind) = peaks.mem.unwrap();
         assert!(mem > 0);
-        assert_eq!(kind, if cfg!(target_os = "macos") { "footprint" } else { "RSS" });
+        let hung = FOOTPRINT_HUNG.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(kind, if cfg!(target_os = "macos") && !hung { "footprint" } else { "RSS" });
         let ms = memory_measurements(&peaks, "footprint_peak:bound", "rss_peak:bound", "R1M", "test");
         assert_eq!(ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["footprint_peak:bound", "rss_peak:bound"]);
         assert_eq!(Sampler::start(0, None).stop(), Peaks::default(), "pid 0 samples nothing");
@@ -3619,6 +4240,7 @@ echo 123MB ;;\n  *' query '*) echo //a/p1:x ;;\nesac\nexit 0\n",
         std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             let mut consumed = 0u64;
+            let mut status_calls = 0u64;
             while !stop2.load(Ordering::SeqCst) {
                 let Ok((kind, _, id, body)) = read_frame(&mut s) else { break };
                 assert_eq!(kind, 1);
@@ -3638,6 +4260,19 @@ echo 123MB ;;\n  *' query '*) echo //a/p1:x ;;\nesac\nexit 0\n",
                         serde_json::json!({"g": 1, "r": {"t1_complete": true, "disk_bytes": 123_000_000u64}})
                     }
                     "job.list" => serde_json::json!({"r": []}),
+                    "status" => {
+                        // Every reading adds 10 editor requests at <= 200 us and one each at <= 3 ms and <= 6 ms.
+                        status_calls += 1;
+                        let n = status_calls;
+                        let mut b = vec![0u64; 17];
+                        b[3] = 10 * n;
+                        b[13] = n;
+                        b[16] = n;
+                        serde_json::json!({"r": {"daemon": {"rss_mb": 1, "latency": [
+                            {"class": "search", "count": 1, "buckets": [1]},
+                            {"class": "editor", "count": 12 * n, "max_us": 5_800, "run_max_us": 5_700, "buckets": b}
+                        ]}}})
+                    }
                     "graph.edges" => serde_json::json!({"err": {"code": "not_found", "msg": "no such label"}}),
                     _ => serde_json::json!({"g": 1, "r": {"items": []}}),
                 };
@@ -3661,6 +4296,8 @@ echo 123MB ;;\n  *' query '*) echo //a/p1:x ;;\nesac\nexit 0\n",
         assert_eq!(hello["session"], 7);
         let stats = wait_ready(&mut c, "/ws", Duration::from_secs(5)).unwrap();
         assert_eq!(stats["disk_bytes"], 123_000_000u64);
+        let idle = wait_idle(&mut c, "/ws", Duration::from_secs(5)).unwrap();
+        assert!((0.4..2.0).contains(&idle), "no jobs, not busy: idle after the second reading ({idle} s)");
         let suite = run_suite(&mut c, &corpus, "/ws", 40, 1);
         assert_eq!(suite.search.len(), 40);
         assert_eq!(suite.rdeps.errors as usize, suite.rdeps.len(), "error replies are counted");
@@ -3670,8 +4307,17 @@ echo 123MB ;;\n  *' query '*) echo //a/p1:x ;;\nesac\nexit 0\n",
             let m = ms.iter().find(|m| m.id == id).unwrap();
             assert!(m.value > 0.0 && m.value < 1000.0, "{id}: {}", m.value);
         }
+        let before = daemon_latency(&mut c, "editor").unwrap();
         let h = under_load(&mut c, &corpus, "/ws", Duration::from_secs(5)).unwrap();
         assert!(h.len() >= 50);
+        let after = daemon_latency(&mut c, "editor").unwrap().unwrap();
+        assert!(daemon_latency(&mut c, "nope").unwrap().is_none());
+        let w = latency_window(before.as_ref(), &after);
+        assert_eq!((w.count, w.over_3ms, w.over_5ms), (12, 1, 1), "{w:?}");
+        let ms = editor_window_measurements(&w, "100", "during sync");
+        assert_eq!(ms[0].id, "editor_under_load_p99");
+        assert_eq!(ms[0].value, 6.0, "p99 of 12 requests is the largest: bucket bound 6 ms");
+        assert!(ms[0].note.contains("12 editor-class requests, daemon side") && ms[0].note.contains("run 0/5700"));
         stop.store(true, Ordering::SeqCst);
         let seen = seen.lock().unwrap().clone();
         for m in [
@@ -3687,6 +4333,7 @@ echo 123MB ;;\n  *' query '*) echo //a/p1:x ;;\nesac\nexit 0\n",
             "graph.edges",
             "sync.start",
             "job.list",
+            "status",
         ] {
             assert!(seen.iter().any(|s| s == m), "{m} never sent");
         }
@@ -3709,5 +4356,253 @@ echo 123MB ;;\n  *' query '*) echo //a/p1:x ;;\nesac\nexit 0\n",
         huge[4..8].copy_from_slice(&(u32::MAX).to_le_bytes());
         assert!(read_frame(&mut huge.as_slice()).is_err());
         assert!(encode_frame(1, 1, &vec![0u8; gd_proto::MAX_FRAME], &mut Vec::new()).is_err());
+    }
+
+    fn lat(buckets: &[(usize, u64)], max_us: u32) -> gd_proto::ClassLatency {
+        let mut b = vec![0u64; gd_proto::LATENCY_BOUNDS_US.len() + 1];
+        for (i, n) in buckets {
+            b[*i] = *n;
+        }
+        gd_proto::ClassLatency { class: "editor".into(), buckets: b, max_us, ..Default::default() }
+    }
+
+    #[test]
+    fn daemon_side_editor_window_gates_the_row() {
+        // G3-5: the round trip alone left the row UB-OVER; the daemon-side window is the row's own definition.
+        let idx = |us: u32| gd_proto::latency_bucket(u64::from(us));
+        let before = lat(&[(idx(200), 500), (idx(6_000), 7)], 6_000);
+        // Window: 970 fast requests, 29 at <= 3 ms, 1 at <= 4 ms: p99 is the 3 ms bound -> PASS.
+        let after = lat(&[(idx(200), 1_470), (idx(3_000), 29), (idx(4_000), 1), (idx(6_000), 7)], 6_000);
+        let w = latency_window(Some(&before), &after);
+        assert_eq!((w.count, w.p99_us, w.over_3ms, w.over_5ms), (1_000, 3_000, 1, 0), "{w:?}");
+        let mut ms = editor_window_measurements(&w, "R1M", "T2");
+        ms.push(Measurement::new("editor_under_load_p99:upper", "R1M", 12.0, "ms", "client round trip"));
+        let (rows, extra) = evaluate(&ms, Scale::R1m, Mode::Ref);
+        let row = rows.iter().find(|r| r.budget.id == "editor_under_load_p99").unwrap();
+        assert_eq!(row.status, Status::Pass, "the exact daemon-side value wins over the round trip");
+        assert_eq!(row.measured.as_ref().unwrap().value, 3.0);
+        assert!(extra.iter().any(|m| m.id == "editor_under_load_over_3ms" && m.value == 1.0));
+        // 20 of 1 000 over 3 ms: p99 in the 4 ms bucket -> MISS.
+        let after = lat(&[(idx(200), 1_480), (idx(4_000), 20), (idx(6_000), 7)], 6_000);
+        let ms = editor_window_measurements(&latency_window(Some(&before), &after), "R1M", "T2");
+        let (rows, _) = evaluate(&ms, Scale::R1m, Mode::Ref);
+        assert_eq!(rows.iter().find(|r| r.budget.id == "editor_under_load_p99").unwrap().status, Status::Miss);
+        // p99 in the overflow bucket (> 1 s): the largest value since start stands in for it.
+        let w = latency_window(None, &lat(&[(gd_proto::LATENCY_BOUNDS_US.len(), 5)], 1_700_000));
+        assert_eq!(w.p99_us, 1_700_000);
+        // An empty window fills nothing.
+        assert!(editor_window_measurements(&latency_window(Some(&before), &before), "R1M", "x").is_empty());
+    }
+
+    /// A scripted client: `reply(method, call number of that method)`.
+    struct Scripted<F: FnMut(&str, usize) -> serde_json::Value>(F, BTreeMap<String, usize>);
+
+    impl<F: FnMut(&str, usize) -> serde_json::Value> RpcClient for Scripted<F> {
+        fn call(&mut self, method: &str, _p: &serde_json::Value, _d: u32) -> Result<Reply, String> {
+            let n = self.1.entry(method.to_string()).or_default();
+            let r = (self.0)(method, *n);
+            *n += 1;
+            Ok(Reply { bytes: 0, result: Some(r), error: None })
+        }
+    }
+
+    #[test]
+    fn bench_root_open_allows_a_real_t2() {
+        let o = bench_root_open("/ws");
+        assert!(o.trusted && o.grants.bazel && o.grants.project_write, "T2 without project.write is query-only");
+        assert!(
+            o.settings.large_repo_targets > 101_840,
+            "the R100k full scope (closure ≈ 101 840) must not be TooLarge"
+        );
+    }
+
+    #[test]
+    fn index_open_waits_for_a_served_index() {
+        // G4-7: the store opens on the first root.open; complete only once stats say so and a search returns hits.
+        let corpus = Corpus { labels: vec!["//a/b:server".into()], ..Default::default() };
+        let mut c = Scripted(
+            |m: &str, n: usize| match m {
+                "index.stats" => serde_json::json!({"t1_complete": n >= 2}),
+                "target.search" => {
+                    serde_json::json!({"items": if n >= 1 { vec![serde_json::json!({})] } else { vec![] }})
+                }
+                _ => serde_json::json!({}),
+            },
+            BTreeMap::new(),
+        );
+        let m = index_open(&mut c, "/ws", &corpus, "R1M", Duration::from_secs(5)).unwrap();
+        assert_eq!((m.id.as_str(), m.scale.as_str(), m.unit.as_str()), ("index_open", "R1M", "s"));
+        assert_eq!(c.1.get("index.stats"), Some(&4), "polled until complete and a search answered");
+        assert!(m.note.contains("target.search \"server\" answered with 1 hits"), "{}", m.note);
+        let mut never = Scripted(|_: &str, _: usize| serde_json::json!({"t1_complete": false}), BTreeMap::new());
+        assert!(index_open(&mut never, "/ws", &corpus, "R1M", Duration::from_millis(50)).is_err());
+    }
+
+    #[test]
+    fn harness_steady_lines_do_not_gate_the_steady_rows() {
+        // G3-7: the harness's steady step sampled the test process that had just built T1 (551 MiB RSS).
+        let text = "{\"id\":\"rss_steady\",\"value\":551.0,\"unit\":\"MiB\",\"note\":\"index open after a restart\"}\n\
+                    {\"id\":\"footprint_steady\",\"value\":269.0,\"unit\":\"MiB\",\"note\":\"same moment\"}\n\
+                    rss_steady\tR1M\t300\tMiB\tfresh daemon\n";
+        let ms = parse_results(text).unwrap();
+        assert_eq!(ms[0].id, "rss_steady_harness");
+        assert!(ms[0].note.contains("WP23 harness test process"));
+        let (rows, extra) = evaluate(&ms, Scale::R1m, Mode::Ref);
+        let row = |id: &str| rows.iter().find(|r| r.budget.id == id).unwrap().clone();
+        assert_eq!(row("rss_steady").measured.unwrap().value, 300.0);
+        assert_eq!(row("rss_steady").status, Status::Pass);
+        assert_eq!(row("footprint_steady").status, Status::Pending);
+        assert!(extra.iter().any(|m| m.id == "rss_steady_harness" && m.value == 551.0));
+        assert!(extra.iter().any(|m| m.id == "footprint_steady_harness"));
+    }
+
+    #[test]
+    fn ensure_times_with_a_fake_engine() {
+        let dir = tmp("ensure");
+        let engine = dir.join("engine");
+        // ensure: starts a background "daemon" (sleep) once per HOME, 20 ms to socket ready; stop needs --force
+        // while the fresh daemon still runs its first job (like the real engine).
+        script(
+            &engine,
+            r#"case "$1" in
+print-meta) echo '{"ok":true}' ;;
+ensure)
+  if [ -f "$HOME/pid" ]; then echo "{\"ok\":true,\"pid\":$(cat "$HOME/pid"),\"started\":false}"; exit 0; fi
+  sleep 0.02; sleep 30 >/dev/null 2>&1 & echo $! > "$HOME/pid"
+  echo "{\"ok\":true,\"pid\":$(cat "$HOME/pid"),\"started\":true}" ;;
+stop)
+  case " $* " in *" --force "*) kill "$(cat "$HOME/pid")"; rm -f "$HOME/pid"; echo '{"ok":true}' ;;
+  *) echo '{"ok":false,"message":"Busy"}' ;; esac ;;
+esac
+"#,
+        );
+        let homes = dir.join("homes");
+        let e = ensure_times(&engine, Path::new("/ws"), &homes, 3, 2).unwrap();
+        assert_eq!((e.cold_ms.len(), e.running_ms.len()), (3, 6));
+        assert!(e.cold_ms.iter().all(|ms| *ms >= 20.0), "{:?}", e.cold_ms);
+        assert!(e.first_exec_ms > 0.0);
+        assert!(!homes.join("h0").exists() && !homes.join("h2").exists(), "every HOME is removed");
+        let ms = ensure_measurements(&e, "R1M");
+        let ids: Vec<&str> = ms.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["ensure_first_exec", "ensure_cold", "ensure_running"]);
+        assert!(ms[1].note.starts_with("median of 3 runs, worst "), "{}", ms[1].note);
+        let (rows, _) = evaluate(&ms, Scale::R1m, Mode::Ref);
+        assert_eq!(rows.iter().find(|r| r.budget.id == "ensure_cold").unwrap().status, Status::Pass);
+        // A running daemon is not a cold start.
+        let busy = dir.join("busy");
+        fs::create_dir_all(busy.join("h0")).unwrap();
+        script(
+            &dir.join("engine2"),
+            "case \"$1\" in ensure) echo '{\"ok\":true,\"pid\":1,\"started\":false}';; esac\n",
+        );
+        let err = ensure_times(&dir.join("engine2"), Path::new("/ws"), &busy, 1, 0).unwrap_err();
+        assert!(err.contains("found a running daemon"), "{err}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ensure_measurement_medians() {
+        let e = EnsureTimes { first_exec_ms: 290.0, cold_ms: vec![449.0, 49.0, 105.0], running_ms: vec![5.0, 11.0] };
+        let ms = ensure_measurements(&e, "R1M");
+        assert_eq!(ms[1].value, 105.0);
+        assert!(ms[1].note.contains("worst 449 ms") && ms[1].note.contains("[449, 49.00, 105]"), "{}", ms[1].note);
+        assert_eq!(ms[2].value, 8.0);
+        assert!(ensure_measurements(&EnsureTimes::default(), "R1M").len() == 1);
+    }
+
+    /// (Ref, manual) The settle curve behind [`STEADY_SETTLE_S`]: footprint and RSS of a running daemon every 2 s.
+    /// `GD_BENCH_PID=<daemon pid> [GD_BENCH_SECONDS=180] cargo test -p daemon-e2e perf_steady_settle_curve --
+    /// --ignored --nocapture`, started right after the last job (or the suite) finished.
+    #[test]
+    #[ignore = "needs a running daemon: GD_BENCH_PID"]
+    fn perf_steady_settle_curve() {
+        let pid: u32 = std::env::var("GD_BENCH_PID").expect("GD_BENCH_PID").parse().unwrap();
+        let secs: u64 = std::env::var("GD_BENCH_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(secs) {
+            let fp = budget_memory(pid).map_or(f64::NAN, |m| mib(m.0));
+            let rss = pid_rss_kib(pid).map_or(f64::NAN, |k| k as f64 / 1024.0);
+            println!(
+                "t={:>4} s footprint {fp:.1} MiB rss {rss:.1} MiB load {:?}",
+                t.elapsed().as_secs(),
+                load_avg_1m()
+            );
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    /// (Ref, manual; G4-4) Cost of one memory sample of a process: [`proc_rusage`] (the reader of every memory row)
+    /// vs. the `footprint` tool (5 s timeout) vs. `ps` RSS. `[GD_BENCH_PID=<pid>] cargo test -p daemon-e2e
+    /// perf_memory_sample_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "manual timing"]
+    fn perf_memory_sample_cost() {
+        let pid: u32 = std::env::var("GD_BENCH_PID").ok().and_then(|s| s.parse().ok()).unwrap_or(std::process::id());
+        let t = Instant::now();
+        let first = proc_rusage(pid).flatten();
+        let first_ms = t.elapsed().as_secs_f64() * 1e3;
+        let mut v: Vec<f64> = (0..200)
+            .map(|_| {
+                let t = Instant::now();
+                assert!(proc_rusage(pid).flatten().is_some());
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        println!(
+            "proc_rusage: first {first_ms:.1} ms (reader start), then median {:.3} ms, max {:.3} ms over 200; {first:?}",
+            median(&mut v.clone()),
+            v.iter().copied().fold(0.0, f64::max)
+        );
+        let mut ps: Vec<f64> = (0..20)
+            .map(|_| {
+                let t = Instant::now();
+                let out = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output().unwrap();
+                assert!(out.status.success());
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        println!("ps rss: median {:.1} ms over 20", median(&mut ps));
+        let mut cmd = Command::new("footprint");
+        cmd.args(["--noCategories", "-f", "bytes", &pid.to_string()]);
+        let t = Instant::now();
+        let tool = output_within(cmd, FOOTPRINT_TIMEOUT).map(|o| parse_footprint(&o));
+        println!("footprint tool: {:.0} ms, {tool:?} (Err(true) = timed out)", t.elapsed().as_secs_f64() * 1e3);
+        v.sort_by(f64::total_cmp);
+        assert!(median(&mut v) < 5.0);
+    }
+
+    /// (Ref, manual) `ensure` cold/running with the WP27 policy against a real engine:
+    /// `GD_BENCH_ENGINE=<target>/daemon/gleisdreieckd [GD_BENCH_WS=<workspace>] cargo test -p daemon-e2e
+    /// perf_ensure_cold -- --ignored --nocapture` (budgets: cold 500 ms, running 300 ms).
+    #[test]
+    #[ignore = "needs a built engine: GD_BENCH_ENGINE"]
+    fn perf_ensure_cold() {
+        let engine = PathBuf::from(std::env::var("GD_BENCH_ENGINE").expect("GD_BENCH_ENGINE"));
+        let dir = PathBuf::from(format!("/tmp/gd-ens-{}", std::process::id()));
+        let ws = std::env::var("GD_BENCH_WS").map(PathBuf::from).unwrap_or_else(|_| {
+            let ws = dir.join("ws");
+            fs::create_dir_all(&ws).unwrap();
+            fs::write(ws.join("MODULE.bazel"), "").unwrap();
+            ws
+        });
+        let e = ensure_times(&engine, &ws, &dir.join("h"), 5, 3).unwrap();
+        for m in ensure_measurements(&e, "perf") {
+            println!("{} = {:.1} {} ({})", m.id, m.value, m.unit, m.note);
+        }
+        let _ = fs::remove_dir_all(&dir);
+        assert!(median(&mut e.cold_ms.clone()) <= 500.0 && median(&mut e.running_ms.clone()) <= 300.0, "{e:?}");
+    }
+
+    #[test]
+    fn slow_helpers_time_out() {
+        let mut quick = Command::new("sh");
+        quick.args(["-c", "echo hi"]);
+        assert_eq!(output_within(quick, Duration::from_secs(5)).unwrap(), "hi\n");
+        let mut slow = Command::new("sleep");
+        slow.arg("5");
+        let t = Instant::now();
+        assert_eq!(output_within(slow, Duration::from_millis(100)), Err(true));
+        assert!(t.elapsed() < Duration::from_secs(2));
+        assert_eq!(output_within(Command::new("/nonexistent/x"), Duration::from_secs(1)), Err(false));
     }
 }

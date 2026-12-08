@@ -739,9 +739,18 @@ fn run_output(p: &mut Gleisdreieck, ctx: &Invocation, e: &openidea_plugin::RunOu
 /// pages and refreshes the export's cache file (daemon mode). Returns whether anything of `root` is still in progress
 /// (13c keeps the root's tick armed while it is, §3.6 `RunStarted`/`RunExited`).
 pub fn poll_live(p: &mut Gleisdreieck, root: &str) -> bool {
-    let view = crate::ui::targets::on_tick(p, root);
-    let configs = super::configs::on_tick(p, root);
-    let remote_runs = poll_remote(p, root);
+    let view = {
+        let _s = crate::prof::span("live.view");
+        crate::ui::targets::on_tick(p, root)
+    };
+    let configs = {
+        let _s = crate::prof::span("live.configs");
+        super::configs::on_tick(p, root)
+    };
+    let remote_runs = {
+        let _s = crate::prof::span("live.remote");
+        poll_remote(p, root)
+    };
     let now = super::now_ms();
     // Daemon-mode runs are read by the daemon; their file is read here only when the daemon is gone (v2.1 path).
     let connected = remote::client(p, root).is_some();

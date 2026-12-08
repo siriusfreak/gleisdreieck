@@ -27,6 +27,66 @@ pub const LRU_MAX_ALIVE: usize = 3;
 /// Environment variables of the launcher/debug handoff that are never passed on to children (§3.3).
 pub const STRIPPED_ENV: &[&str] = &["GLEISDREIECK_ENGINE", "GLEISDREIECK_LAUNCHER"];
 
+/// Allocator settings of the `serve` process (§1.4 "memory steady", G3-2). macOS: libmalloc reads them once, at
+/// process start, so `ensure` and the upgrade re-exec put them into the environment of the `serve` they start.
+/// `MallocLargeCache=0`: freed large blocks go back to the system at once instead of into libmalloc's large cache,
+/// which otherwise keeps the T1 commit's sort runs and buffers. R1M, shipped daemon, first T1 + T2 of the
+/// 17 909-target scope + query suite (2026-12-07, load 30–70): steady footprint 103 MiB (before: 164; gate round 3:
+/// 146–254), T1 peak footprint 200 MiB (before: 323). `MallocSpaceEfficient=1` keeps 80 MiB but costs 11 % more
+/// daemon cycles over the same run and 16 % more in the store build + commit (`diag_steady_after_build`: 102.4 vs
+/// 87.9 G cycles, 85.9 without either), which is part of the T1 daemon share. Neither lowers the steady RSS (377 MiB;
+/// gate round 4: 344–371): pages freed from small allocations stay resident as "reusable" until the system needs
+/// them. `sys::pages` takes them out of the RSS after each job (G4-3). `lifecycle::memory`'s
+/// `perf_alloc_env_returns_freed_memory` checks both effects.
+#[cfg(target_os = "macos")]
+pub const ALLOCATOR_ENV: &[(&str, &str)] = &[("MallocLargeCache", "0")];
+/// See the macOS definition (glibc trims after jobs instead, `sys::release_free_memory`).
+#[cfg(not(target_os = "macos"))]
+pub const ALLOCATOR_ENV: &[(&str, &str)] = &[];
+/// Names the [`ALLOCATOR_ENV`] variables that `ensure`/the upgrade re-exec added (comma-separated). `serve` removes
+/// them and this marker from its own environment at start, so Bazel and every other child inherits the user's
+/// environment unchanged (E-34); variables the user set (process environment or `daemon.toml [env]`) are never
+/// touched.
+pub const ALLOCATOR_ENV_MARK: &str = "GLEISDREIECK_ALLOC_ENV";
+
+/// The variables to add to the environment of a `serve` process: every [`ALLOCATOR_ENV`] entry that `is_set` (the
+/// parent environment or `daemon.toml [env]`) does not define, plus [`ALLOCATOR_ENV_MARK`] naming them. Empty when
+/// nothing is added.
+pub fn allocator_env(is_set: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> =
+        ALLOCATOR_ENV.iter().filter(|(k, _)| !is_set(k)).map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
+    if !out.is_empty() {
+        let names: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
+        let mark = names.join(",");
+        out.push((ALLOCATOR_ENV_MARK.to_string(), mark));
+    }
+    out
+}
+
+/// First thing in `serve`: removes the [`ALLOCATOR_ENV`] variables named by [`ALLOCATOR_ENV_MARK`] (the allocator
+/// has read them by now) and the marker from this process's environment, so children do not inherit them. Returns
+/// the `name=value` pairs that were injected (for the log; empty if none were) and whether they were removed (not
+/// once the process has a second thread, `sys::remove_env_single_threaded`).
+pub fn strip_allocator_env() -> (Vec<String>, bool) {
+    let Some(mark) = std::env::var_os(ALLOCATOR_ENV_MARK) else { return (Vec::new(), false) };
+    let mark = mark.to_string_lossy().into_owned();
+    let names: Vec<&str> = mark.split(',').filter(|n| ALLOCATOR_ENV.iter().any(|(k, _)| k == n)).collect();
+    let in_effect: Vec<String> =
+        names.iter().map(|n| format!("{n}={}", std::env::var(n).unwrap_or_default())).collect();
+    let mut all = names.clone();
+    all.push(ALLOCATOR_ENV_MARK);
+    let removed = crate::sys::remove_env_single_threaded(&all);
+    (in_effect, removed)
+}
+
+/// Adds [`allocator_env`] to `cmd` (a `serve` about to be started), given the `daemon.toml [env]` it also gets.
+pub fn apply_allocator_env(cmd: &mut std::process::Command, toml_env: &BTreeMap<String, String>) {
+    let set = |k: &str| toml_env.contains_key(k) || std::env::var_os(k).is_some();
+    for (k, v) in allocator_env(set) {
+        cmd.env(k, v);
+    }
+}
+
 /// The process environment the daemon depends on (captured once; tests construct it directly).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env {
@@ -743,5 +803,45 @@ index_external_repos = true
         assert_eq!(keys, vec!["extraBazelFlags", "queryServer"]);
         assert_eq!(a.describe(&keys), "extraBazelFlags = [], queryServer = main");
         assert!(a.differing_keys(&a).is_empty());
+    }
+
+    #[test]
+    fn allocator_env_respects_the_user_and_names_what_it_adds() {
+        let added = allocator_env(|_| false);
+        if ALLOCATOR_ENV.is_empty() {
+            assert!(added.is_empty());
+            return;
+        }
+        // Every default, then the marker naming them.
+        assert_eq!(added.len(), ALLOCATOR_ENV.len() + 1);
+        for ((k, v), (dk, dv)) in added.iter().zip(ALLOCATOR_ENV) {
+            assert_eq!((k.as_str(), v.as_str()), (*dk, *dv));
+        }
+        let names: Vec<&str> = ALLOCATOR_ENV.iter().map(|(k, _)| *k).collect();
+        assert_eq!(added.last(), Some(&(ALLOCATOR_ENV_MARK.to_string(), names.join(","))));
+        // A variable the user set (environment or daemon.toml [env]) is left alone; nothing set → no marker.
+        assert!(allocator_env(|_| true).is_empty());
+        let first = names[0];
+        assert!(allocator_env(|k| k == first).iter().all(|(k, v)| k != first && !v.split(',').any(|n| n == first)));
+        // ensure: daemon.toml [env] wins over the default.
+        let mut cmd = std::process::Command::new("true");
+        let toml: BTreeMap<String, String> = [(first.to_string(), "0".to_string())].into();
+        apply_allocator_env(&mut cmd, &toml);
+        assert!(cmd.get_envs().all(|(k, _)| k != first));
+        let mut cmd = std::process::Command::new("true");
+        apply_allocator_env(&mut cmd, &BTreeMap::new());
+        let set: Vec<_> = cmd.get_envs().map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned()))).collect();
+        if std::env::var_os(first).is_none() {
+            assert!(set.iter().any(|(k, v)| k == first && v.is_some()), "{set:?}");
+            assert!(set.iter().any(|(k, _)| k == ALLOCATOR_ENV_MARK), "{set:?}");
+        }
+    }
+
+    #[test]
+    fn strip_allocator_env_without_a_marker_is_a_no_op() {
+        // The test process never has the marker (and has many threads, so nothing could be removed anyway).
+        if std::env::var_os(ALLOCATOR_ENV_MARK).is_none() {
+            assert_eq!(strip_allocator_env(), (Vec::new(), false));
+        }
     }
 }

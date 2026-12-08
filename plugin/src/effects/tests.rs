@@ -109,6 +109,21 @@ fn output_is_appended_to_its_channel() {
     assert_eq!(host.output()["Bazel"], "[gleisdreieck] $ bazel info\nx\n");
 }
 
+/// One drained event page appends each channel's consecutive chunks with one host call (gate G3-4), in order.
+#[test]
+fn consecutive_output_chunks_are_appended_at_once() {
+    let out = |c: &'static str, t: &str| Effect::Output { channel: c, text: t.to_string() };
+    let st = Effect::Status { root: ROOT.into(), text: "s".into(), tooltip: String::new() };
+    let merged = coalesce_output(vec![
+        out("Bazel", "a"),
+        out("Bazel", "b"),
+        st.clone(),
+        out("Bazel", "c"),
+        out("Bazel Build", "d"),
+    ]);
+    assert_eq!(merged, vec![out("Bazel", "ab"), st, out("Bazel", "c"), out("Bazel Build", "d")]);
+}
+
 #[test]
 fn diagnostic_sets_are_replaced_as_a_whole_and_merged_per_file() {
     let host = MockHost::install().with_capabilities(CAPS);

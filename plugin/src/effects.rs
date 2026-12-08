@@ -198,7 +198,17 @@ pub fn apply(p: &mut Gleisdreieck, root: &str, effects: Vec<gd_engine::Effect>, 
     let window = window_root(ctx);
     let bound = |r: &str| window.as_deref() == Some(r);
     let mut refresh = false;
-    for e in effects {
+    for e in coalesce_output(effects) {
+        let _s = crate::prof::span(match &e {
+            Effect::Notify { .. } => "fx.notify",
+            Effect::Status { .. } => "fx.status",
+            Effect::Output { .. } => "fx.output",
+            Effect::Diagnostics { .. } => "fx.diagnostics",
+            Effect::IndexChanged { .. } => "fx.index_changed",
+            Effect::RunConfigsChanged { .. } => "fx.run_configs",
+            Effect::FileNotes { .. } => "fx.file_notes",
+            Effect::JobFinished { .. } => "fx.job_finished",
+        });
         match e {
             Effect::Notify { root: r, level, title, body, actions } => {
                 notify(r.as_deref(), r.as_deref().is_none_or(bound), level, &title, &body, &actions);
@@ -231,9 +241,28 @@ pub fn apply(p: &mut Gleisdreieck, root: &str, effects: Vec<gd_engine::Effect>, 
         }
     }
     if refresh {
+        let _s = crate::prof::span("fx.refresh_view");
         host::refresh_view(crate::ui::targets::VIEW);
     }
     let _ = root;
+}
+
+/// Joins consecutive `Output` effects of one channel into one: a drained daemon event page carries many output
+/// chunks, and every `output_append` is a host call on the plugin's single call queue (gate G3-4: up to 22 ms each
+/// while Bazel loads the machine). Order is kept.
+fn coalesce_output(effects: Vec<Effect>) -> Vec<Effect> {
+    let mut out: Vec<Effect> = Vec::with_capacity(effects.len());
+    for e in effects {
+        if let Effect::Output { channel, text } = &e
+            && let Some(Effect::Output { channel: last, text: acc }) = out.last_mut()
+            && last == channel
+        {
+            acc.push_str(text);
+            continue;
+        }
+        out.push(e);
+    }
+    out
 }
 
 /// Shows the `bazel` status item of the invoking window (and the view badge). When the host refuses it (a view

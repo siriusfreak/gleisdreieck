@@ -796,32 +796,47 @@ fn events_are_drained_into_effects() {
     assert_eq!(next_delay(&h.p, ROOT), None, "idle: the tick stops so the instance can be reclaimed");
 }
 
-/// Empty liveness polls leave the stored resume token alone; a page that moves the resume point stores it.
+/// The resume token is stored for a new session only: neither empty liveness polls nor pages that move the resume
+/// point write it (gate G4-5), and a reconnect that resumes the stored session writes nothing.
 #[test]
-fn the_resume_token_is_stored_only_when_the_resume_point_moves() {
+fn the_resume_token_is_stored_for_a_new_session_only() {
     let mut h = H::new(&[IPC]);
     h.listen();
     h.adopt();
     let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
     assert!(!key.is_empty() && bootstrap::stored_resume(&key).is_some());
-    let sentinel = gd_proto::Resume { session: 999, token: "sentinel".into(), after: 0 };
-    bootstrap::store_resume(&key, &sentinel);
+    let hello = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.hello.clone().unwrap());
+    bootstrap::flush_stores(true);
     let polls = |h: &H| h.peer().requests().iter().filter(|r| r.method == "events.poll").count();
     let before = polls(&h);
-    for _ in 0..3 {
+    crate::prof::set_sim_io(0, 0);
+    for i in 0..6 {
+        if i == 3 {
+            h.peer().queue_event(Some(ROOT), gd_proto::Event::FileNotes { unsynced: vec![] });
+        }
         h.advance(1500);
         h.tick();
     }
     assert!(polls(&h) > before, "liveness polls were sent");
-    assert_eq!(bootstrap::stored_resume(&key).unwrap().token, "sentinel", "empty pages write nothing");
-    h.peer().queue_event(Some(ROOT), gd_proto::Event::FileNotes { unsynced: vec![] });
-    for _ in 0..3 {
-        h.advance(1500);
-        h.tick();
-    }
-    let stored = bootstrap::stored_resume(&key).unwrap();
-    assert_ne!(stored.token, "sentinel");
-    assert!(stored.after > 0);
+    assert!(link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.last_seen) > 0);
+    assert!(!bootstrap::stores_pending(), "the moved resume point is not queued");
+    // A token of the same session that differs only in `after` is not queued either …
+    let same = gd_proto::Resume { session: hello.session, token: hello.resume_token.clone(), after: 77 };
+    bootstrap::store_resume_later(&key, &same);
+    assert!(!bootstrap::stores_pending());
+    // … a reconnect that resumes it writes nothing …
+    on_project_closed(&mut h.p, ROOT);
+    h.adopt();
+    assert_eq!(h.mode(), Mode::Daemon);
+    assert!(!bootstrap::stores_pending());
+    assert_eq!(crate::prof::sim_io().writes, 0);
+    // … and a new session's token is.
+    let new = gd_proto::Resume { session: hello.session + 1, token: "new".into(), after: 0 };
+    bootstrap::store_resume_later(&key, &new);
+    assert!(bootstrap::stores_pending());
+    bootstrap::flush_stores(true);
+    bootstrap::forget_pending_stores();
+    assert_eq!(bootstrap::stored_resume(&key).unwrap().token, "new");
 }
 
 #[test]
@@ -1077,6 +1092,26 @@ fn unadopted_roots_defer_the_warm_up_when_the_daemon_is_likely() {
     assert!(!bootstrap::defers_local_warm(&p, "/ws"), "no ipc grant: in-IDE engine");
 }
 
+/// A rebuilt instance re-links the roots that were in daemon mode (`activate`, before any window call): the
+/// warm-up leaves them alone too (gate G3-4: its BUILD-index globs of the R1M root ran past the host's 5 s deadline
+/// for events, so every rebuilt instance trapped again). An adopted root whose local engine serves it is warmed.
+#[test]
+fn reactivated_daemon_roots_defer_the_warm_up() {
+    let h = H::new(&[IPC]);
+    let mut p = Gleisdreieck { caps: h.p.caps.clone(), ..Default::default() };
+    let ui = p.roots.entry("/ws".into()).or_default();
+    ui.mode = Mode::Reconnecting { attempt: 0, next_ms: 0 };
+    ui.daemon = Some(RootLink::default());
+    assert!(bootstrap::defers_local_warm(&p, "/ws"), "re-linked by activate, not adopted yet");
+    let ui = p.roots.get_mut("/ws").unwrap();
+    ui.adopted = true;
+    assert!(!bootstrap::defers_local_warm(&p, "/ws"), "adopted with its local engine open");
+    let ui = p.roots.get_mut("/ws").unwrap();
+    ui.adopted = false;
+    ui.mode = Mode::Fallback(FallbackReason::Forced);
+    assert!(!bootstrap::defers_local_warm(&p, "/ws"));
+}
+
 /// The connect tick writes no host storage (each `storage.set` is 5–60 ms on the plugin's thread): the roots list and
 /// the resume token are written by later ticks, one per tick and at most one per `STORE_FLUSH_GAP_MS`, and the tick
 /// keeps running until they are.
@@ -1111,35 +1146,393 @@ fn the_connection_defers_its_storage_writes_to_later_ticks() {
     assert!(bootstrap::stored_resume(&key).is_some());
 }
 
-/// While events stream in (T2), the resume token moves every tick but is written at most once per
-/// `STORE_FLUSH_GAP_MS`; when the stream stops the newest point is written.
+/// Deferred storage writes wait for a pause of the editor providers (`EDITOR_QUIET_MS`), at most
+/// `STORE_MAX_DEFER_MS` (gate G3-4: 25–91 ms per write while T2 ran at R1M).
 #[test]
-fn a_stream_of_events_writes_the_resume_token_at_most_every_two_seconds() {
+fn deferred_storage_writes_wait_for_a_pause_of_the_editor() {
     let mut h = H::new(&[IPC]);
     h.listen();
     h.adopt();
-    let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
-    let resume_key = format!("v3/daemon/{key}/resume");
-    let mut changes = 0;
-    let mut last = h.host.storage().get(&resume_key).cloned();
-    for i in 0..24 {
-        h.peer().queue_event(Some(ROOT), gd_proto::Event::FileNotes { unsynced: vec![format!("f{i}")] });
-        h.advance(250);
+    assert!(bootstrap::stores_pending());
+    let before = h.host.storage();
+    // Typing: a provider call ends before every tick.
+    for _ in 0..4 {
+        h.advance(bootstrap::STORE_FLUSH_GAP_MS);
+        crate::prof::note_editor_call();
         h.tick();
-        let now = h.host.storage().get(&resume_key).cloned();
-        if now != last {
-            changes += 1;
-            last = now;
-        }
     }
-    // 6 s of ticks every 250 ms: one resume write instead of one per tick.
-    assert_eq!(changes, 1, "{changes} resume writes in 6 s");
-    for _ in 0..3 {
+    assert_eq!(h.host.storage(), before, "nothing written while typing");
+    // A pause: the next tick writes one value.
+    h.advance(bootstrap::EDITOR_QUIET_MS);
+    h.tick();
+    assert_ne!(h.host.storage(), before);
+    // Typing never stops: written anyway once queued for `STORE_MAX_DEFER_MS`.
+    bootstrap::forget_pending_stores();
+    let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
+    bootstrap::store_resume_later(&key, &gd_proto::Resume { session: 1, token: "t".into(), after: 99 });
+    let before = h.host.storage();
+    let mut ticks = 0;
+    while h.host.storage() == before {
+        h.advance(bootstrap::STORE_FLUSH_GAP_MS);
+        crate::prof::note_editor_call();
+        h.tick();
+        ticks += 1;
+        assert!(ticks <= 7, "written within STORE_MAX_DEFER_MS");
+    }
+    assert!(ticks >= 5, "{ticks}");
+}
+
+/// A deferred storage write keeps `WRITE_SPACING_MS` from any other deferred host write (the run-config cache file of
+/// this or another root), so one tick never makes two (gate G4-5).
+#[test]
+fn deferred_storage_writes_keep_their_distance_from_other_deferred_writes() {
+    let mut h = H::new(&[IPC]);
+    h.listen();
+    h.adopt();
+    assert!(bootstrap::stores_pending());
+    h.advance(bootstrap::STORE_FLUSH_GAP_MS);
+    let before = h.host.storage();
+    bootstrap::note_deferred_write();
+    h.tick();
+    assert_eq!(h.host.storage(), before, "another deferred write was just made");
+    h.advance(bootstrap::WRITE_SPACING_MS);
+    h.tick();
+    assert_ne!(h.host.storage(), before);
+}
+
+/// While events stream in (T2), the resume point moves every tick but nothing is written to host storage (gate G4-5:
+/// one 24–37 ms write every 10 s at R1M); the stored token still resumes the session, and the next instance polls
+/// from 0, so it receives what the daemon still holds.
+#[test]
+fn a_stream_of_events_writes_nothing_to_host_storage() {
+    let mut h = H::new(&[IPC]);
+    h.listen();
+    h.adopt();
+    // The connection's own writes (roots list, the new session's token) first.
+    while bootstrap::stores_pending() {
         h.advance(bootstrap::STORE_FLUSH_GAP_MS);
         h.tick();
     }
+    let key = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.key.clone());
+    let stored = h.host.storage();
+    crate::prof::set_sim_io(0, 0);
+    for i in 0..240 {
+        h.peer().queue_event(
+            Some(ROOT),
+            gd_proto::Event::Status {
+                text: format!("Bazel: syncing {i}"),
+                tooltip: String::new(),
+                phase: Default::default(),
+                busy: false,
+            },
+        );
+        h.advance(250);
+        h.tick();
+    }
     let seen = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.last_seen);
-    assert_eq!(bootstrap::stored_resume(&key).unwrap().after, seen);
+    assert!(seen >= 240, "{seen}");
+    assert!(!bootstrap::stores_pending());
+    assert_eq!(crate::prof::sim_io().writes, 0, "60 s of events: no storage write");
+    assert_eq!(h.host.storage(), stored);
+    // A rebuilt instance resumes the same session and polls from 0 (the daemon dropped what was acknowledged).
     bootstrap::forget_pending_stores();
-    assert_eq!(bootstrap::stored_resume(&key).unwrap().after, seen, "written to host storage");
+    let r = bootstrap::stored_resume(&key).unwrap();
+    let hello = link(&mut h.p, ROOT).client.as_ref().unwrap().with(|c| c.hello.clone().unwrap());
+    assert_eq!((r.session, r.token.as_str()), (hello.session, hello.resume_token.as_str()));
+    assert!(r.after < seen);
+}
+
+// ------------------------------------------------------------------------------------------------ IPC pressure (G3-4)
+
+/// A daemon answering `label.complete` after `delay_ms` (one item per prefix) and everything else after 2 ms.
+fn completing_peer(delay_ms: u64) -> ScriptedPeer {
+    let p = daemon_peer();
+    p.fallback(|_| Script::Default.after(2));
+    p.on("label.complete", move |r| {
+        let prefix = r.params::<m::LabelComplete>().map(|x| x.prefix).unwrap_or_default();
+        Script::reply(&gd_proto::CompletionsWire {
+            items: vec![gd_proto::CompletionWire {
+                text: format!("{prefix}x"),
+                kind: gd_proto::CompletionKindWire::Target,
+                detail: None,
+            }],
+            complete: true,
+        })
+        .after(delay_ms)
+    });
+    p
+}
+
+/// One editor-class completion through the backend (as a provider call makes it).
+fn complete_now(prefix: &str) -> gd_index::Lookup<gd_index::Completions> {
+    backend::with_remote(ROOT, gd_proto::CallClass::Editor, |q| {
+        q.complete(prefix, "a", gd_index::CompleteMode::Labels, 10)
+    })
+}
+
+/// What the plugin's single call queue spent in a simulated T2 sync (virtual ms).
+#[derive(Debug, Default)]
+struct SyncSim {
+    tick_max: u64,
+    tick_sum: u64,
+    ticks: u64,
+    provider_max: u64,
+    provider_sum: u64,
+    providers: u64,
+    /// Provider answers with the daemon's items.
+    ready: u64,
+    /// Provider calls that would miss the host's 50 ms soft deadline when queued right behind the tick before them.
+    late: u64,
+}
+
+/// A T2 sync for `rounds` ticks of 250 ms: the daemon streams status/output events, and between two ticks the user
+/// types (a completion with a new prefix, which misses the cache, then the previous round's prefix again). Every host
+/// `read` that has to wait takes `overshoot_ms` longer than asked (the host's wake-up latency under CPU load).
+fn simulate_sync(overshoot_ms: u64, pressure_on: bool, rounds: u32) -> SyncSim {
+    conn::pressure::reset();
+    conn::pressure::set_enabled(pressure_on);
+    let mut h = H::new(&[IPC]);
+    h.listen_with(|| completing_peer(3));
+    h.adopt();
+    for _ in 0..4 {
+        if h.mode() == Mode::Daemon {
+            break;
+        }
+        h.advance(250);
+        h.tick();
+    }
+    assert_eq!(h.mode(), Mode::Daemon);
+    h.net.overshoot_ms.set(overshoot_ms);
+    let peer = h.peer();
+    let mut s = SyncSim::default();
+    for i in 0..rounds {
+        peer.queue_event(
+            Some(ROOT),
+            gd_proto::Event::Status {
+                text: format!("Bazel: analysing {i}"),
+                tooltip: String::new(),
+                phase: gd_proto::Phase::Walking,
+                busy: true,
+            },
+        );
+        peer.queue_event(
+            Some(ROOT),
+            gd_proto::Event::Output {
+                channel: gd_proto::Channel::Bazel,
+                text: format!("INFO: analysed {i}\n"),
+                truncated: false,
+                job: None,
+            },
+        );
+        let t = peer.now_ms();
+        h.tick();
+        let tick = peer.now_ms() - t;
+        s.tick_max = s.tick_max.max(tick);
+        s.tick_sum += tick;
+        s.ticks += 1;
+        for prefix in [format!("//a/p{i}:"), format!("//a/p{}:", i.saturating_sub(1))] {
+            let t = peer.now_ms();
+            let r = complete_now(&prefix);
+            let took = peer.now_ms() - t;
+            s.provider_max = s.provider_max.max(took);
+            s.provider_sum += took;
+            s.providers += 1;
+            if matches!(r, gd_index::Lookup::Ready(_)) {
+                s.ready += 1;
+            }
+            // Worst case: the provider call was queued right behind this round's tick.
+            if tick + took >= 50 {
+                s.late += 1;
+            }
+        }
+        let spent = peer.now_ms() - t;
+        h.advance(250u64.saturating_sub(spent).max(1));
+    }
+    conn::pressure::set_enabled(true);
+    s
+}
+
+/// Under IPC pressure a provider call makes no blocking RPC and reads nothing while the tick runs, and the tick does
+/// not wait for bytes: neither holds the call queue for more than one overshooting read. The daemon's answers still
+/// reach the cache (through the tick) for the next call.
+#[test]
+fn under_ipc_pressure_providers_and_ticks_do_not_wait() {
+    let s = simulate_sync(20, true, 40);
+    assert!(conn::pressure::seen() > 0);
+    // The first overshoot is paid once (it is what reveals the pressure); after it nothing waits.
+    assert!(s.tick_max <= 20, "a tick holds the queue for at most one late read: {s:?}");
+    assert!(s.tick_sum <= 3 * 20, "{s:?}");
+    assert_eq!(s.late, 0, "{s:?}");
+    assert!(s.provider_sum <= 2 * 23, "providers neither wait nor read, except while pressure is not known: {s:?}");
+    assert!(s.ready >= 38, "the tick fills the cache for the next call: {s:?}");
+    // Without the pressure rules the same daemon costs every tick and every cache miss its waits plus the overshoot.
+    let before = simulate_sync(20, false, 40);
+    assert!(before.provider_max >= 20 && before.late > 0, "{before:?}");
+    assert!(before.tick_sum >= 10 * s.tick_sum, "{before:?} vs {s:?}");
+}
+
+/// Under pressure a provider leaves the reading to a tick due within `TICK_FAST_MS`; with the tick further away (the
+/// 2 s cadence after a busy period, or stopped) it reads what has arrived itself, so its fill is not left waiting.
+#[test]
+fn under_pressure_providers_read_only_when_no_tick_is_due_soon() {
+    conn::pressure::reset();
+    let mut h = H::new(&[IPC]);
+    h.listen_with(|| completing_peer(3));
+    h.adopt();
+    for _ in 0..4 {
+        if h.mode() == Mode::Daemon {
+            break;
+        }
+        h.advance(250);
+        h.tick();
+    }
+    let client = link(&mut h.p, ROOT).client.clone().unwrap();
+    let peer = h.peer();
+    let now_us = || peer.now_ms() * 1000;
+    conn::pressure::note(0, 10_000, now_us());
+    assert!(client.with(|c| c.under_pressure()));
+    // Slow cadence: the next tick is 2 s away.
+    client.with(|c| c.tick_due_us = Some(now_us() + 2_000_000));
+    assert!(matches!(complete_now("//a:"), gd_index::Lookup::Pending), "no blocking RPC under pressure");
+    h.advance(10);
+    assert!(matches!(complete_now("//a:"), gd_index::Lookup::Ready(_)), "read by the next provider call");
+    // A tick due within 250 ms collects the reply instead.
+    client.with(|c| c.tick_due_us = Some(now_us() + 100_000));
+    assert!(matches!(complete_now("//b:"), gd_index::Lookup::Pending));
+    h.advance(10);
+    assert!(matches!(complete_now("//b:"), gd_index::Lookup::Pending), "left to the tick");
+    h.tick();
+    assert!(matches!(complete_now("//b:"), gd_index::Lookup::Ready(_)));
+}
+
+/// On a quiet machine (no overshoot) nothing changes: one blocking RPC per provider call answers at once.
+#[test]
+fn without_pressure_a_cache_miss_is_answered_by_its_blocking_rpc() {
+    let s = simulate_sync(0, true, 6);
+    assert_eq!(conn::pressure::seen(), 0);
+    assert_eq!(s.ready, s.providers, "{s:?}");
+    assert!(s.provider_max <= 8, "{s:?}");
+}
+
+/// `cargo test -p gleisdreieck perf_ipc_pressure -- --ignored --nocapture`: the call-queue time of a simulated T2
+/// sync with and without the pressure rules, for host read overshoots of 0–40 ms (gate G3-4).
+#[test]
+#[ignore = "perf report"]
+fn perf_ipc_pressure_call_queue() {
+    for overshoot in [0, 5, 10, 20, 40] {
+        for on in [false, true] {
+            let s = simulate_sync(overshoot, on, 120);
+            println!(
+                "overshoot {overshoot:>2} ms, pressure rules {}: ticks {} max {} ms, sum {} ms; providers {} max {} ms, \
+                 mean {:.1} ms, ready {}/{}, late behind a tick {}",
+                if on { "on " } else { "off" },
+                s.ticks,
+                s.tick_max,
+                s.tick_sum,
+                s.providers,
+                s.provider_max,
+                s.provider_sum as f64 / s.providers.max(1) as f64,
+                s.ready,
+                s.providers,
+                s.late
+            );
+        }
+    }
+}
+
+/// Storage writes and tick times of one simulated session at R1M (gate G4-5): connect, T2 streaming events while the
+/// user types (60 s), the same stream with the editor quiet (30 s), project close + reopen (resumed session), then
+/// idle until the tick stops. Every host storage write costs `write_ms` of real time.
+struct StoreRun {
+    /// Writes per phase: typing, quiet, reopen, idle.
+    writes: [u64; 4],
+    ticks: usize,
+    /// Ticks of at least `SLOW_CALL_MS` (25 ms), and the longest (ms).
+    slow: usize,
+    longest_ms: u64,
+}
+
+fn simulate_store_session(write_ms: u64) -> StoreRun {
+    let mut h = H::new(&[IPC]);
+    h.listen();
+    h.adopt();
+    assert_eq!(h.mode(), Mode::Daemon);
+    crate::prof::set_sim_io(write_ms, 0);
+    let mut run = StoreRun { writes: [0; 4], ticks: 0, slow: 0, longest_ms: 0 };
+    let timed = |h: &mut H, run: &mut StoreRun| {
+        let t = std::time::Instant::now();
+        h.tick();
+        let ms = t.elapsed().as_millis() as u64;
+        run.ticks += 1;
+        run.longest_ms = run.longest_ms.max(ms);
+        if ms >= crate::prof::SLOW_CALL_MS {
+            run.slow += 1;
+        }
+    };
+    let mut seq = 0;
+    let mut phase = |h: &mut H, run: &mut StoreRun, i: usize, ticks: usize, typing: bool, every: usize| {
+        let before = crate::prof::sim_io().writes;
+        for n in 0..ticks {
+            if every > 0 && n % every == 0 {
+                seq += 1;
+                h.peer().queue_event(
+                    Some(ROOT),
+                    gd_proto::Event::Status {
+                        text: format!("Bazel: syncing {seq}"),
+                        tooltip: String::new(),
+                        phase: Default::default(),
+                        busy: false,
+                    },
+                );
+            }
+            if typing {
+                crate::prof::note_editor_call();
+            }
+            h.advance(250);
+            timed(h, run);
+        }
+        run.writes[i] += crate::prof::sim_io().writes - before;
+    };
+    // T2 streams events (one page per tick) while the user types, then while the editor is quiet.
+    phase(&mut h, &mut run, 0, 240, true, 1);
+    phase(&mut h, &mut run, 1, 120, false, 1);
+    // Close and reopen the project: the session is resumed with the stored token.
+    let before = crate::prof::sim_io().writes;
+    on_project_closed(&mut h.p, ROOT);
+    h.adopt();
+    assert_eq!(h.mode(), Mode::Daemon);
+    run.writes[2] += crate::prof::sim_io().writes - before;
+    phase(&mut h, &mut run, 2, 120, false, 4);
+    // Idle: slow ticks until the tick stops (the instance can then be reclaimed).
+    let before = crate::prof::sim_io().writes;
+    for _ in 0..200 {
+        if next_delay(&h.p, ROOT).is_none() {
+            break;
+        }
+        h.advance(u64::from(TICK_SLOW_MS));
+        timed(&mut h, &mut run);
+    }
+    assert_eq!(next_delay(&h.p, ROOT), None, "the tick stops when idle");
+    run.writes[3] += crate::prof::sim_io().writes - before;
+    crate::prof::set_sim_io(0, 0);
+    run
+}
+
+/// `cargo test -p gleisdreieck perf_tick_storage_writes -- --ignored --nocapture`: host storage writes and slow ticks
+/// of a simulated R1M session (gate G4-5) with each write costing 0 or 30 ms.
+#[test]
+#[ignore = "perf report"]
+fn perf_tick_storage_writes() {
+    for write_ms in [0, 30] {
+        let r = simulate_store_session(write_ms);
+        println!(
+            "write {write_ms:>2} ms: storage writes typing/quiet/reopen/idle {:?} (total {}), ticks {}, ≥ 25 ms {}, \
+             longest {} ms",
+            r.writes,
+            r.writes.iter().sum::<u64>(),
+            r.ticks,
+            r.slow,
+            r.longest_ms
+        );
+    }
 }

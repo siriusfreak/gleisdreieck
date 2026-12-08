@@ -9,6 +9,8 @@
 //! - **Writes never block**: at most `max_unacked` (4 KiB) bytes are written beyond the newest `Ack`; the rest waits in
 //!   the send queue (≤ 1 MiB) for later calls. Frames are split at any byte (the daemon acks partial frames every
 //!   2 KiB). Editor requests (≤ 2 KiB) are written only when they fit the credit at once (else *unknown*).
+//! - **IPC pressure** ([`pressure`], gate G3-4): reads that overshoot their timeout switch editor calls and ticks to
+//!   reading only what has arrived, without waiting.
 //! - **Dead connection** (rule 5): a failed or cancelled `write`; a read error other than `cancelled`; a framing error;
 //!   two reads with a timeout ≥ 5 ms that return empty in < 1 ms (presumed EOF: [`DaemonConn::suspect_eof`], confirmed
 //!   by the client's `ping`). A cancelled **read** keeps the connection.
@@ -160,6 +162,67 @@ pub mod meter {
     /// Forgets everything recorded.
     pub fn reset() {
         METER.with(|m| *m.borrow_mut() = Meter::default());
+    }
+}
+
+/// Host IPC latency (gate G3-4). The host answers `read(max, timeout)` on a shared async runtime: under CPU load
+/// (Bazel analysis at R1M) waking the plugin's thread takes far longer than the timeout — reads with an 8 ms timeout
+/// were seen to return after 40–80 ms, reads with timeout 0 after up to 30 ms. Each such read holds the instance's
+/// single call queue, and the provider calls queued behind it miss the host's 50 ms soft deadline. When a read or
+/// write overshoots its timeout by more than [`pressure::OVERSHOOT_US`], the plugin is *under pressure* for
+/// [`pressure::HOLD_US`]: editor calls make no blocking RPC (cache or *unknown*, the reply fills the cache for the next
+/// call), and ticks read only what has arrived (no waits).
+pub mod pressure {
+    use std::cell::Cell;
+
+    /// Overshoot beyond a read's timeout that marks pressure.
+    pub const OVERSHOOT_US: u64 = 4_000;
+    /// How long pressure lasts after the last overshoot (overshoots come in bursts while Bazel analyses; a shorter
+    /// hold paid the next burst's first overshoot in a blocking editor wait, 17–63 ms, every few seconds at R1M).
+    pub const HOLD_US: u64 = 30_000_000;
+
+    thread_local! {
+        /// Pressure lasts until this time (connection clock, µs; 0 = none seen).
+        static UNTIL_US: Cell<u64> = const { Cell::new(0) };
+        /// Overshooting IPC operations seen (tests, diagnostics).
+        static SEEN: Cell<u64> = const { Cell::new(0) };
+        /// Test seam: `false` ignores pressure (the behaviour before gate G3-4, for before/after comparisons).
+        static ENABLED: Cell<bool> = const { Cell::new(true) };
+    }
+
+    /// Records one host IPC operation of `timeout_ms` that took `took_us`, ending at `now_us`.
+    pub fn note(timeout_ms: u32, took_us: u64, now_us: u64) {
+        if took_us > u64::from(timeout_ms) * 1000 + OVERSHOOT_US {
+            UNTIL_US.with(|u| u.set(now_us.saturating_add(HOLD_US)));
+            SEEN.with(|s| s.set(s.get() + 1));
+        }
+    }
+
+    /// Whether the plugin is under pressure at `now_us`.
+    pub fn active(now_us: u64) -> bool {
+        ENABLED.with(Cell::get) && UNTIL_US.with(|u| now_us < u.get())
+    }
+
+    /// Test seam: whether pressure changes anything (default `true`).
+    #[cfg(test)]
+    pub fn set_enabled(on: bool) {
+        ENABLED.with(|e| e.set(on));
+    }
+
+    /// Whether the read-saving rules of gate G3-4 apply (always, except in before/after comparisons of tests).
+    pub fn rules() -> bool {
+        ENABLED.with(Cell::get)
+    }
+
+    /// Overshooting operations seen so far.
+    pub fn seen() -> u64 {
+        SEEN.with(Cell::get)
+    }
+
+    /// Forgets the pressure state (tests).
+    pub fn reset() {
+        UNTIL_US.with(|u| u.set(0));
+        SEEN.with(|s| s.set(0));
     }
 }
 
@@ -322,6 +385,11 @@ impl DaemonConn {
         self.received
     }
 
+    /// Whether host IPC on this thread is under pressure now ([`pressure`]).
+    pub fn under_pressure(&self) -> bool {
+        pressure::active(self.t.now_us())
+    }
+
     /// Appends a whole frame to the send queue (`false` when the queue is full or the connection dead).
     pub fn enqueue(&mut self, frame: Vec<u8>) -> bool {
         if self.dead.is_some() || self.queued + frame.len() > MAX_QUEUE {
@@ -346,9 +414,12 @@ impl DaemonConn {
     }
 
     fn write_raw(&mut self, bytes: &[u8], budget: &mut IpcBudget) -> bool {
+        let _s = crate::prof::span("ipc.write");
         let start = self.t.now_us();
         let r = self.t.write(bytes);
-        budget.charge(self.t.now_us().saturating_sub(start));
+        let end = self.t.now_us();
+        budget.charge(end.saturating_sub(start));
+        pressure::note(0, end.saturating_sub(start), end);
         match r {
             Ok(()) => {
                 self.written += bytes.len() as u64;
@@ -400,10 +471,13 @@ impl DaemonConn {
         }
         let timeout = timeout_ms.min(budget.left_ms());
         let max = self.dec.need().clamp(READ_CHUNK, MAX_FRAME);
+        let _s = crate::prof::span(if timeout == 0 { "ipc.read0" } else { "ipc.read" });
         let start = self.t.now_us();
         let r = self.t.read(u32::try_from(max).unwrap_or(u32::MAX), timeout);
-        let took = self.t.now_us().saturating_sub(start);
+        let end = self.t.now_us();
+        let took = end.saturating_sub(start);
         budget.charge(took);
+        pressure::note(timeout, took, end);
         match r {
             Ok(bytes) if bytes.is_empty() => {
                 if timeout >= EOF_PROBE_TIMEOUT_MS && took < FAST_EMPTY_US {

@@ -9,6 +9,7 @@ pub mod idle;
 pub mod journal;
 pub mod lock;
 pub mod log;
+pub mod memory;
 pub mod registry;
 pub mod serve;
 pub mod upgrade;

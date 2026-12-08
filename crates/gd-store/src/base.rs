@@ -181,6 +181,9 @@ pub(crate) struct Base {
     rdeps: PagedFile,
     ext_arena: Vec<u8>,
     ext_off: Vec<u32>,
+    /// Distinct repositories of the ext keys (sorted; may include `""`): lets a cross-base lookup skip a base without
+    /// building and searching a key (the editor path's executables walk visits every base per node, G3-3).
+    ext_repo_set: Vec<String>,
     bzl: Vec<String>,
     loads: Csr,
     rloads: Csr,
@@ -406,7 +409,18 @@ impl Base {
                 p.execs += c.execs;
             }
         }
+        let mut ext_repo_set: Vec<String> = Vec::new();
+        for e in 0..ext_off.len().saturating_sub(1) {
+            let (a, b) = (ext_off.get(e).copied().unwrap_or(0), ext_off.get(e + 1).copied().unwrap_or(0));
+            let (r, _, _) = parse_key(ext_arena.get(a as usize..b as usize).unwrap_or(&[]));
+            if ext_repo_set.last().is_none_or(|l| l != r) {
+                ext_repo_set.push(r.to_string());
+            }
+        }
+        ext_repo_set.sort();
+        ext_repo_set.dedup();
         Ok(Base {
+            ext_repo_set,
             kinds,
             kind_ids,
             strings,
@@ -475,6 +489,7 @@ impl Base {
             + self.files_bidx.iter().map(|(_, k)| k.len() + 32).sum::<usize>()
             + self.ext_arena.len()
             + self.ext_off.len() * 4
+            + self.ext_repo_set.iter().map(|r| r.len() + 24).sum::<usize>()
             + self.dir_arena.len()
             + self.dirs.len() * 12
             + self.dir_counts.len() * 16
@@ -704,6 +719,20 @@ impl Base {
         Self::csr_row(&self.rdeps_off, &self.rdeps, id)
     }
 
+    /// [`Base::rdeps`] with a point read (the editor path's executables walk, [`crate::cache::PagedFile::read_point`]).
+    pub(crate) fn rdeps_point(&self, id: u32) -> Result<Vec<(u32, EdgeKind)>, StoreError> {
+        let (a, b) = match (self.rdeps_off.get(id as usize), self.rdeps_off.get(id as usize + 1)) {
+            (Some(&a), Some(&b)) => (a, b),
+            _ => return Ok(Vec::new()),
+        };
+        Ok(self
+            .rdeps
+            .u32s_point(u64::from(a), u64::from(b.saturating_sub(a)))?
+            .into_iter()
+            .map(|w| (w & ID_MASK, edge_kind_of(u8::try_from(w >> ID_BITS).unwrap_or(4))))
+            .collect())
+    }
+
     // -------------------------------------------------------------------------------------------- ext labels
 
     pub(crate) fn ext_key(&self, e: u32) -> &[u8] {
@@ -727,6 +756,11 @@ impl Base {
             }
         }
         None
+    }
+
+    /// Whether some ext key of this base is in repository `repo` (no allocation; see [`Base::find_ext`]).
+    pub(crate) fn has_ext_repo(&self, repo: &str) -> bool {
+        self.ext_repo_set.binary_search_by(|r| r.as_str().cmp(repo)).is_ok()
     }
 
     /// Repositories referenced by ext labels (sorted, without duplicates; `""` excluded).
@@ -772,22 +806,6 @@ impl Base {
         self.h.n_files
     }
 
-    fn decode_block(&self, b: usize) -> Result<Vec<Vec<u8>>, StoreError> {
-        let Some(&(start, _)) = self.files_bidx.get(b) else { return Ok(Vec::new()) };
-        let end = self.files_bidx.get(b + 1).map_or(self.files_seg.len(), |(o, _)| *o);
-        let bytes = self.files_seg.read_vec(start, end.saturating_sub(start))?;
-        let mut r = R::new(&bytes);
-        let mut out: Vec<Vec<u8>> = Vec::with_capacity(crate::build::FC_BLOCK);
-        while !r.is_empty() {
-            let shared = r.var_usize()?;
-            let suffix = r.bytes()?;
-            let mut v = out.last().and_then(|p| p.get(..shared)).map(<[u8]>::to_vec).unwrap_or_default();
-            v.extend_from_slice(suffix);
-            out.push(v);
-        }
-        Ok(out)
-    }
-
     /// The file id of a repository-relative path.
     pub(crate) fn find_file(&self, path: &str) -> Result<Option<u32>, StoreError> {
         let p = path.as_bytes();
@@ -795,17 +813,35 @@ impl Base {
         if b == 0 {
             return Ok(None);
         }
-        let block = self.decode_block(b - 1)?;
-        Ok(block
-            .iter()
-            .position(|k| k.as_slice() == p)
-            .map(|i| u32::try_from((b - 1) * crate::build::FC_BLOCK + i).unwrap_or(0)))
+        // Walks the front-coded block in place (one key buffer, no per-entry allocation).
+        let Some(&(start, _)) = self.files_bidx.get(b - 1) else { return Ok(None) };
+        let end = self.files_bidx.get(b).map_or(self.files_seg.len(), |(o, _)| *o);
+        let bytes = self.files_seg.read_point(start, end.saturating_sub(start))?;
+        let mut r = R::new(&bytes);
+        let mut key: Vec<u8> = Vec::with_capacity(p.len() + 32);
+        let mut i = 0usize;
+        while !r.is_empty() {
+            let shared = r.var_usize()?;
+            let suffix = r.bytes()?;
+            if shared > key.len() {
+                key.clear();
+            } else {
+                key.truncate(shared);
+            }
+            key.extend_from_slice(suffix);
+            if key.as_slice() == p {
+                return Ok(Some(u32::try_from((b - 1) * crate::build::FC_BLOCK + i).unwrap_or(0)));
+            }
+            i += 1;
+        }
+        Ok(None)
     }
 
     pub(crate) fn file_owners(&self, fid: u32) -> Result<Vec<u32>, StoreError> {
-        let a = self.files_own.u32_at(u64::from(fid))?;
-        let b = self.files_own.u32_at(u64::from(fid) + 1)?;
-        self.files_ids.u32s(u64::from(a), u64::from(b.saturating_sub(a)))
+        // Point reads (editor path): the two offsets in one read, then the owner ids.
+        let ab = self.files_own.u32s_point(u64::from(fid), 2)?;
+        let (Some(&a), Some(&b)) = (ab.first(), ab.get(1)) else { return Ok(Vec::new()) };
+        self.files_ids.u32s_point(u64::from(a), u64::from(b.saturating_sub(a)))
     }
 
     // -------------------------------------------------------------------------------------------- load graph

@@ -698,3 +698,132 @@ fn diag_search_loop() {
         println!("DIAG {q:?}: {:.2} ms avg over {n}", tot / f64::from(n.max(1)));
     }
 }
+
+/// T0 data shaped like the daemon's for the generated workspace (`packages.tsv` next to `main.ndjson`): every package
+/// with its BUILD file and two `.bzl` loads.
+fn t0_of(q: &Path) -> Option<T0Data> {
+    let tsv = std::fs::read_to_string(q.join("packages.tsv")).ok()?;
+    let mut packages = Vec::new();
+    let mut loads = Vec::new();
+    for (i, l) in tsv.lines().enumerate() {
+        let pkg = l.split('\t').next().unwrap_or("").to_string();
+        let build = if pkg.is_empty() { "BUILD.bazel".to_string() } else { format!("{pkg}/BUILD.bazel") };
+        loads.push((
+            format!("p:{pkg}"),
+            vec![format!("//tools/bzl/l0:f{}.bzl", i % 1500), format!("//tools/bzl/l1:f{}.bzl", i % 7)],
+        ));
+        packages.push((pkg, build, i as u64 + 1));
+    }
+    Some(T0Data { packages, loads, walk_ms: 0 })
+}
+
+/// `file size hash` per file of the (single) `base-*` directory below `index`, sorted by name.
+fn base_files_fingerprint(index: &Path) -> String {
+    use std::hash::Hasher;
+    let base = std::fs::read_dir(index)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("base-")))
+        .unwrap();
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&base).unwrap().filter_map(|e| e.ok().map(|e| e.path())).collect();
+    names.sort();
+    let mut out = String::new();
+    for p in names {
+        let bytes = std::fs::read(&p).unwrap();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write(&bytes);
+        out.push_str(&format!(
+            "FILE {} {} {:016x}\n",
+            p.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+            bytes.len(),
+            h.finish()
+        ));
+    }
+    out
+}
+
+/// The store commit of a full T1 alone (§1.4 "T1 daemon share", WP23/G3-1): `main.ndjson` is fed once into a build
+/// directory with a `shard_done` every 3 000 packages (kept in `GD_STORE_COMMIT_PREP`, default
+/// `<ndjson>/../gd-store-commit-prep`); every repetition clones that store, resumes the build with all shards done and
+/// times `commit_base` (`GD_STORE_COMMIT_REPS`, default 3; the median is reported). `GD_STORE_TRACE=1` prints the
+/// phases.
+#[test]
+#[ignore = "perf (needs GD_STORE_NDJSON)"]
+fn perf_commit_ref() {
+    let Some((q, _, scale)) = ref_env() else {
+        println!("perf_commit_ref: GD_STORE_NDJSON not set; skipped");
+        return;
+    };
+    let prep =
+        std::env::var("GD_STORE_COMMIT_PREP").map(PathBuf::from).unwrap_or_else(|_| q.join("../gd-store-commit-prep"));
+    let meta = BaseMeta { t0: t0_of(&q), ..BaseMeta::default() };
+    let resume_path = prep.join("resume.json");
+    if !resume_path.exists() {
+        let _ = std::fs::remove_dir_all(&prep);
+        std::fs::create_dir_all(&prep).unwrap();
+        let s = Store::open(store_cfg(&prep.join("index"), &scale)).unwrap();
+        let mut b = s.begin_base(meta.clone(), None).unwrap();
+        let t = Instant::now();
+        let (pkgs, targets) = feed(&q.join("main.ndjson"), &mut b, 1);
+        let r = b.resume_point();
+        println!("prep: {pkgs} packages, {targets} targets fed in {:.1} s", t.elapsed().as_secs_f64());
+        drop(b);
+        drop(s);
+        let done: Vec<String> = r.done.iter().map(|(s, a)| format!("{s},{a}")).collect();
+        std::fs::write(&resume_path, format!("{}\n{}\n", r.generation, done.join(" "))).unwrap();
+    }
+    let text = std::fs::read_to_string(&resume_path).unwrap();
+    let mut lines = text.lines();
+    let generation: u64 = lines.next().unwrap().parse().unwrap();
+    let done: Vec<(u32, u32)> = lines
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .map(|p| {
+            let (s, a) = p.split_once(',').unwrap();
+            (s.parse().unwrap(), a.parse().unwrap())
+        })
+        .collect();
+    let reps: usize = std::env::var("GD_STORE_COMMIT_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    let mut times = Vec::new();
+    let mut last_fp = String::new();
+    for rep in 0..reps {
+        let work = tempdir("commit-ref");
+        let st = std::process::Command::new("cp")
+            .args(["-c", "-R"])
+            .arg(prep.join("index"))
+            .arg(work.join("index"))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let mut s = Store::open(store_cfg(&work.join("index"), &scale)).unwrap();
+        let b = s.begin_base(meta.clone(), Some(BuildResume { generation, done: done.clone() })).unwrap();
+        crate::fsutil::trace("commit: begin");
+        let t = Instant::now();
+        s.commit_base(b).unwrap();
+        let secs = t.elapsed().as_secs_f64();
+        crate::fsutil::trace("commit: end");
+        let snap = s.snapshot();
+        let st = snap.stats();
+        let fp = base_files_fingerprint(&work.join("index"));
+        println!("rep {rep}: commit {secs:.2} s; {st:?}");
+        if rep == 0 {
+            println!("{fp}");
+        }
+        assert!(last_fp.is_empty() || last_fp == fp, "commit result differs between repetitions");
+        last_fp = fp;
+        times.push(secs);
+        drop(snap);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    let med = percentile(&mut times, 0.5);
+    report(
+        "store_commit_full_t1",
+        &scale,
+        med,
+        "s",
+        4.5,
+        &format!("median of {reps} commits of a resumed build, all shards done; all: {times:?}"),
+    );
+}

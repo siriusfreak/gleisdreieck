@@ -5,7 +5,7 @@
 use super::sys::{EnsureChild, Net, Transport};
 use gd_proto::testkit::{IpcError, ScriptedNet, ScriptedPeer};
 use openidea_plugin::Error;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -26,6 +26,8 @@ pub struct PeerTransport {
     pub peer: ScriptedPeer,
     /// The peer runs on the virtual clock.
     pub virtual_clock: bool,
+    /// Extra virtual time every `read` takes (the host's wake-up latency under CPU load, gate G3-4).
+    pub overshoot_ms: Rc<Cell<u64>>,
 }
 
 impl Transport for PeerTransport {
@@ -33,7 +35,15 @@ impl Transport for PeerTransport {
         self.peer.write(bytes).map_err(host_error)
     }
     fn read(&mut self, max_bytes: u32, timeout_ms: u32) -> Result<Vec<u8>, Error> {
-        self.peer.read(max_bytes, timeout_ms).map_err(host_error)
+        let before = self.peer.now_ms();
+        let r = self.peer.read(max_bytes, timeout_ms).map_err(host_error);
+        // A read that had to wait (for bytes or its timeout) is woken late; one that found bytes returns at once.
+        let waited = self.peer.now_ms() > before || r.as_ref().is_ok_and(Vec::is_empty);
+        let extra = self.overshoot_ms.get();
+        if extra > 0 && self.virtual_clock && waited {
+            self.peer.advance(extra);
+        }
+        r
     }
     fn close(&mut self) {
         let _ = self.peer.close();
@@ -79,13 +89,16 @@ pub struct TestNet {
     pub net: ScriptedNet,
     /// Peers run on the virtual clock.
     pub virtual_clock: bool,
+    /// Extra virtual time of every `read` on its connections ([`PeerTransport::overshoot_ms`]).
+    pub overshoot_ms: Rc<Cell<u64>>,
     state: Rc<RefCell<NetState>>,
 }
 
 impl TestNet {
     /// A net on the virtual clock, installed as the thread's seam.
     pub fn install() -> Self {
-        let t = TestNet { net: ScriptedNet::new(), virtual_clock: true, state: Rc::default() };
+        let t =
+            TestNet { net: ScriptedNet::new(), virtual_clock: true, overshoot_ms: Rc::default(), state: Rc::default() };
         super::sys::set_net(Some(Rc::new(t.clone())));
         t
     }
@@ -160,7 +173,7 @@ impl Net for TestNet {
     fn connect(&self, name: &str) -> Result<Box<dyn Transport>, Error> {
         self.state.borrow_mut().connects.push(name.to_string());
         let peer = self.net.connect(name).map_err(host_error)?;
-        Ok(Box::new(PeerTransport { peer, virtual_clock: self.virtual_clock }))
+        Ok(Box::new(PeerTransport { peer, virtual_clock: self.virtual_clock, overshoot_ms: self.overshoot_ms.clone() }))
     }
     fn start_ensure(&self, argv: &[String]) -> Result<Box<dyn EnsureChild>, Error> {
         let script = {
@@ -185,7 +198,7 @@ impl Net for TestNet {
 
 /// A connection over `peer` (virtual clock).
 pub fn conn_with(peer: ScriptedPeer) -> (super::conn::DaemonConn, ScriptedPeer) {
-    let t = PeerTransport { peer: peer.clone(), virtual_clock: true };
+    let t = PeerTransport { peer: peer.clone(), virtual_clock: true, overshoot_ms: Rc::default() };
     (super::conn::DaemonConn::new(Box::new(t)), peer)
 }
 

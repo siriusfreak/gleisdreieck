@@ -1,8 +1,9 @@
 //! `RemoteIndex: gd_index::IndexQuery` (docs/DESIGN-v3-daemon.md §6.3): the daemon-mode implementation of the one
 //! seam every plugin index read goes through. It is constructed per plugin call with the call's class:
 //!
-//! - **Editor** (providers): cache first, at most one blocking RPC within the fixed 8 ms ([`super::cache::lookup`]);
-//!   a miss answers [`Lookup::Pending`] (*unknown*) and the reply fills the cache later. Methods without an editor
+//! - **Editor** (providers): cache first, at most one blocking RPC within the fixed 8 ms ([`super::cache::lookup`];
+//!   sent without waiting under IPC pressure, gate G3-4); a miss answers [`Lookup::Pending`] (*unknown*) and the
+//!   reply fills the cache later. Methods without an editor
 //!   cache (`package`, `search`, `deps_of`, `tree_children`) answer `Pending` in this class.
 //! - **Every other class**: one RPC per question within the class's client wait (§4.5), which all questions of the
 //!   call share; a timeout or `Busy`/`NotReady` is `Pending` ("Loading…"), other errors `Unavailable`.
