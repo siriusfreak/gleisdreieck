@@ -2,7 +2,7 @@
 # Sourced by scripts/runtime/*.sh. Paths of the runtime harness (docs/runtime-harness.md).
 GD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GD_NIGHTLY_TAG="${GD_NIGHTLY_TAG:-v0.1.58-nightly.20261205}"
-GD_NIGHTLY_DIR="${GD_NIGHTLY_DIR:-/Users/sirius/Downloads/openidea-nightly-20261205}"
+GD_NIGHTLY_DIR="${GD_NIGHTLY_DIR:-$HOME/Downloads/openidea-nightly-20261205}"
 # The official release binary, gunzipped by setup.sh.
 OPENIDEA_SERVER="${OPENIDEA_SERVER:-$GD_NIGHTLY_DIR/openidea-server}"
 # The frontend of the same tag (web mode serves it), built by setup.sh.

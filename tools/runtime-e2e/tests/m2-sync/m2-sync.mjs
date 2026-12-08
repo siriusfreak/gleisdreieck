@@ -33,7 +33,7 @@ if (!wsArg || !home) {
 const ROOT = new URL("../../../../", import.meta.url).pathname;
 const ws = realpathSync(wsArg);
 const pluginDir = join(ROOT, "plugin");
-const server = process.env.OPENIDEA_SERVER ?? "/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server";
+const server = process.env.OPENIDEA_SERVER ?? `${process.env.HOME}/Downloads/openidea-nightly-20261205/openidea-server`;
 const manifest = readManifest(pluginDir);
 const PLUGIN = manifest.id;
 const caps = manifest.capabilities ?? {};

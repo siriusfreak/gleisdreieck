@@ -68,7 +68,7 @@ if (!ws || !home || !pkg || !bin || !userHome) {
 const ALL = ["install", "ensure", "editor", "sync", "stop-cont", "reopen", "upgrade", "idle", "pin"];
 const phases = (opt("phases") ?? ALL.join(",")).split(",");
 const out = opt("out", join(home, "checklist.json"));
-const server = opt("server", process.env.OPENIDEA_SERVER ?? "/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server");
+const server = opt("server", process.env.OPENIDEA_SERVER ?? `${process.env.HOME}/Downloads/openidea-nightly-20261205/openidea-server`);
 const SOFT_MS = 50; // ide_plugin::Limits::default().edit_soft
 const PLUGIN = readManifest(pkg).id;
 const caps = readManifest(pkg).capabilities ?? {};

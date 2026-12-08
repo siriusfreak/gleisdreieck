@@ -1,11 +1,11 @@
-# Homebrew formula template (docs/DESIGN-v3-daemon.md section 9.1, D21; WP28). Rendered by scripts/release-daemon.sh into
-# dist/daemon-v<ver>/homebrew/gleisdreieck-launcher.rb for the tap @TAP@ (Formula/gleisdreieck-launcher.rb).
+# Homebrew formula template (docs/DESIGN-v3-daemon.md section 9.1, D21; WP28). Rendered by scripts/release-daemon.sh
+# into dist/daemon-v<ver>/homebrew/gleisdreieck-launcher.rb, for Formula/ of the tap @TAP@.
 #
 # The launcher is the only file OpenIDEA pins (`process:gleisdreieck-daemon`, path + hash). This formula installs the
 # launcher-v1 release asset byte for byte and is practically never updated: no `revision` bumps, no rebuilds.
 # `brew upgrade gleisdreieck-daemon` only replaces the engine (bin/gleisdreieckd), so the approval stays valid.
 class GleisdreieckLauncher < Formula
-  desc "Launcher of gleisdreieck-daemon, the Bazel indexing daemon of the gleisdreieck plugin"
+  desc "Launcher of gleisdreieck-daemon, the Bazel indexing daemon for OpenIDEA"
   homepage "https://github.com/@REPO@"
   version "1"
   license "Apache-2.0"
@@ -17,8 +17,9 @@ class GleisdreieckLauncher < Formula
     bin.install launcher => "gleisdreieck-daemon"
     chmod 0755, bin/"gleisdreieck-daemon"
     # The engine: Homebrew's bin/ is group-writable (admin) by default, so the launcher refuses the engine linked next
-    # to it (lookup rule 1, design section 3.1). Rule 3 looks at realpath(launcher)/../libexec/gleisdreieck/gleisdreieckd,
-    # i.e. this keg: point it at the engine formula's opt/ path, which stays valid across `brew upgrade`.
+    # to it (lookup rule 1, design section 3.1). Rule 3 looks at
+    # realpath(launcher)/../libexec/gleisdreieck/gleisdreieckd, i.e. this keg: point it at the engine formula's opt/
+    # path, which stays valid across `brew upgrade`.
     (libexec/"gleisdreieck").mkpath
     ln_sf HOMEBREW_PREFIX/"opt/gleisdreieck-daemon/bin/gleisdreieckd", libexec/"gleisdreieck/gleisdreieckd"
   end

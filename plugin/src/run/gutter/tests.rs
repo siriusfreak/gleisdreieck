@@ -307,6 +307,130 @@ mod daemon {
         let _ = m::FileOwners::NAME;
     }
 
+    /// The sample index plus `//java/com/x:tool`, a `java_binary` written through a macro: its rule-class guess
+    /// (`my_tool_macro`: build only) differs from what the index knows (runnable).
+    fn index_with_macro_target() -> gd_index::TargetIndex {
+        let mut index = gd_index::TargetIndex::default();
+        index.targets = sample_targets();
+        index.targets.push(summary("//java/com/x:tool", "java_binary", 27, &[]));
+        index.finish();
+        index
+    }
+
+    fn build_with_macro() -> String {
+        format!("{BUILD}\nmy_tool_macro(\n    name = \"tool\",\n)\n")
+    }
+
+    fn versioned(path: &str, language: &str, text: &str, version: u64) -> Document {
+        Document { path: path.to_string(), language: language.to_string(), version, text: text.to_string() }
+    }
+
+    /// The IPC wait (µs) of one gutter call.
+    fn waited(d: &mut DaemonPlugin, document: &Document) -> (Vec<GutterAction>, u64) {
+        crate::daemon::conn::meter::reset();
+        let acts = actions(&mut d.p, document);
+        (acts, DaemonPlugin::waited_us("gutter"))
+    }
+
+    /// Gate G4-1: typing in a BUILD file adds a name the index cannot know yet in every call. Only the first call for
+    /// the file waits for the daemon; later calls answer at once (the new names as one fire-and-forget fill), even
+    /// while the daemon is too busy to answer, and keep every marker.
+    #[test]
+    fn typing_in_a_build_file_waits_for_the_daemon_only_once() {
+        let mut d = daemon_plugin(mirror_peer(index_with_macro_target()), 11);
+        let path = abs("java/com/x/BUILD.bazel");
+        let base = build_with_macro();
+        let (want, _) = waited(&mut d, &versioned(&path, "starlark", &base, 1));
+        assert_eq!(d.sent(m::LabelResolve::NAME), 1, "the first call resolves the file's targets");
+        let tool = want.iter().find(|a| a.tooltip.ends_with(":tool")).unwrap();
+        assert_eq!(tool.tooltip, "Run //java/com/x:tool");
+        // T2 keeps the daemon busy: a resolve is not answered within the provider's 8 ms.
+        d.peer.on(m::LabelResolve::NAME, |_| Script::Silence);
+        for i in 0..6u64 {
+            let text = format!("{base}\nfilegroup(\n    name = \"typed_{i}\",\n)\n");
+            let (acts, us) = waited(&mut d, &versioned(&path, "starlark", &text, 2 + i));
+            assert!(us < 1_000, "round {i}: the call waited {us} µs for the daemon");
+            assert_eq!(&acts[..want.len()], &want[..], "round {i}: the markers stay, with their icons");
+            assert_eq!(acts.len(), want.len() + 1);
+            assert_eq!(acts.last().unwrap().tooltip, format!("Build //java/com/x:typed_{i}"));
+        }
+        let typed: Vec<_> =
+            d.peer.requests().into_iter().filter(|r| r.method == m::LabelResolve::NAME).skip(1).collect();
+        assert!(!typed.is_empty(), "the typed names went out as fills");
+        assert!(typed[0].params.to_string().contains("typed_0"), "{}", typed[0].params);
+    }
+
+    /// Gate G4-1: T2 commits the package of an open BUILD file (its resolutions are evicted) while the daemon is busy:
+    /// the next call neither waits nor loses a marker or an icon (the macro target stays runnable).
+    #[test]
+    fn an_evicted_build_file_keeps_its_markers_without_waiting() {
+        let mut d = daemon_plugin(mirror_peer(index_with_macro_target()), 11);
+        let path = abs("java/com/x/BUILD.bazel");
+        let text = build_with_macro();
+        let (want, _) = waited(&mut d, &versioned(&path, "starlark", &text, 1));
+        d.client.with(|c| {
+            let g = c.meta.g + 1;
+            c.caches.evict_packages(&["java/com/x".to_string()], g);
+        });
+        d.peer.on(m::LabelResolve::NAME, |_| Script::Silence);
+        let (acts, us) = waited(&mut d, &versioned(&path, "starlark", &text, 2));
+        assert!(us < 1_000, "waited {us} µs");
+        assert_eq!(acts, want);
+        assert_eq!(arg(acts.iter().find(|a| a.tooltip.ends_with(":tool")).unwrap())["kind"], "java_binary");
+        assert_eq!(d.sent(m::LabelResolve::NAME), 2, "the misses went out as one fill");
+        // A file seen for the first time still gets its one blocking RPC (and a silent daemon costs ≤ 8 ms).
+        let other = abs("java/com/y/BUILD.bazel");
+        let (acts, us) = waited(&mut d, &versioned(&other, "starlark", "java_test(name = \"t\")\n", 1));
+        assert_eq!(acts.len(), 1);
+        assert!((1_000..=8_000).contains(&us), "{us}");
+    }
+
+    /// Gate G4-1: the owners of an open source file are evicted by T2 while the daemon is busy: its test markers stay
+    /// and the call does not wait; the owners go out as one fill.
+    #[test]
+    fn an_evicted_source_file_keeps_its_markers_without_waiting() {
+        let mut d = daemon_plugin(mirror_peer(sample_index()), 10);
+        let src = versioned(&abs("java/com/x/FooTest.java"), "java", FOO_TEST, 1);
+        let (want, _) = waited(&mut d, &src);
+        assert_eq!(want.len(), 3);
+        d.client.with(|c| {
+            let g = c.meta.g + 1;
+            c.caches.evict_packages(&["java/com/x".to_string()], g);
+            assert!(c.caches.owners.is_empty());
+        });
+        d.peer.on(m::FileOwners::NAME, |_| Script::Silence);
+        let (acts, us) = waited(&mut d, &versioned(&src.path, "java", FOO_TEST, 2));
+        assert!(us < 1_000, "waited {us} µs");
+        assert_eq!(acts, want);
+        assert_eq!(d.sent(m::FileOwners::NAME), 2);
+    }
+
+    /// Gate G4-1: a BUILD file with thousands of targets resolves one bounded batch per call (≤ 1 800 bytes of
+    /// labels), waits only in the first call, and shows a marker for every target from the start.
+    #[test]
+    fn large_build_files_resolve_one_bounded_batch_per_call() {
+        let mut d = daemon_plugin(mirror_peer(sample_index()), 10);
+        let path = abs("java/com/x/BUILD.bazel");
+        let mut text = String::new();
+        for i in 0..2_000 {
+            text.push_str(&format!("java_test(\n    name = \"t{i}\",\n)\n"));
+        }
+        for v in 1..=3u64 {
+            let (acts, us) = waited(&mut d, &versioned(&path, "starlark", &text, v));
+            assert_eq!(acts.len(), 2_000);
+            if v > 1 {
+                assert!(us < 1_000, "call {v} waited {us} µs");
+            }
+        }
+        let batches: Vec<_> = d.peer.requests().into_iter().filter(|r| r.method == m::LabelResolve::NAME).collect();
+        assert_eq!(batches.len(), 3, "one batch per call");
+        for b in &batches {
+            let labels = b.params["labels"].as_array().unwrap();
+            let bytes: usize = labels.iter().map(|l| l.as_str().unwrap().len() + 3).sum();
+            assert!(bytes <= MAX_RESOLVE_BYTES && labels.len() > 100, "{} labels, {bytes} bytes", labels.len());
+        }
+    }
+
     #[test]
     fn a_daemon_that_closes_mid_call_does_not_spin_the_provider() {
         // EOF reads return at once without spending budget: the wait loop must still end (a spinning provider
@@ -319,4 +443,25 @@ mod daemon {
         assert_eq!(tips[1], "Test //java/com/x:FooTest");
         assert!(DaemonPlugin::waited_us("gutter") <= 8_000);
     }
+}
+
+/// The arguments are serialised without a JSON tree; they must stay byte for byte what `json!` produced.
+#[test]
+fn action_arguments_are_the_json_of_their_parts() {
+    let f = FilterArgs {
+        test_filter: Some("com.x.FooTest#testA$".into()),
+        test_args: vec!["--a".into()],
+        test_env: vec![("K".into(), "v\"q".into())],
+    };
+    let labels = vec!["//java/com/x:FooTest".to_string()];
+    let arg = SourceArg { filter: FilterOut::of(&f), labels: &labels, mode: "test", name: "testA", root: "/p" };
+    let want = json!({"root": "/p", "labels": labels, "mode": "test", "filter": filter_json(&f), "name": "testA"});
+    assert_eq!(serde_json::to_string(&arg).unwrap(), want.to_string());
+    let none = FilterArgs::default();
+    let arg = SourceArg { filter: FilterOut::of(&none), labels: &labels, mode: "run", name: "main", root: "/p" };
+    let want = json!({"root": "/p", "labels": labels, "mode": "run", "filter": filter_json(&none), "name": "main"});
+    assert_eq!(serde_json::to_string(&arg).unwrap(), want.to_string());
+    let b = BuildArg { file: "/p/BUILD", kind: "java_test", label: "//:t", line: 3, root: "/p" };
+    let want = json!({"root": "/p", "label": "//:t", "kind": "java_test", "file": "/p/BUILD", "line": 3});
+    assert_eq!(serde_json::to_string(&b).unwrap(), want.to_string());
 }

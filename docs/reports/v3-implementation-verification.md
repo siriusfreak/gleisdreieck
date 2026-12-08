@@ -177,7 +177,7 @@ WP27 verification: **PASS** on all three CI criteria. Both Ref misses the engine
 
 Cleanup: my Bazel servers are shut down, and `/tmp/gd-v3-verify-wp27*` and `target/verify-wp27` are deleted. Nothing is needed by a later package.
 
-Files changed: `/Users/sirius/repos/gleisdreieck/tools/daemon-e2e/src/bench.rs`, `/Users/sirius/repos/gleisdreieck/docs/reports/wp27-scale-benchmarks.md`
+Files changed: `<repo>/tools/daemon-e2e/src/bench.rs`, `<repo>/docs/reports/wp27-scale-benchmarks.md`
 
 ## wp27b
 WP27b verification: PASS, after two fixes to `tools/fake-bazel`. I re-ran every check myself after the fixes.
@@ -213,11 +213,11 @@ The README and a new verification section in `docs/reports/wp27b-fake-bazel.md` 
 My target dir and `/tmp` scratch are deleted. No Bazel was started and no lock-holder processes are left running.
 
 Files:
-- /Users/sirius/repos/gleisdreieck/tools/fake-bazel/src/run.rs
-- /Users/sirius/repos/gleisdreieck/tools/fake-bazel/src/bep.rs
-- /Users/sirius/repos/gleisdreieck/tools/fake-bazel/tests/generator.rs
-- /Users/sirius/repos/gleisdreieck/tools/fake-bazel/README.md
-- /Users/sirius/repos/gleisdreieck/docs/reports/wp27b-fake-bazel.md
+- <repo>/tools/fake-bazel/src/run.rs
+- <repo>/tools/fake-bazel/src/bep.rs
+- <repo>/tools/fake-bazel/tests/generator.rs
+- <repo>/tools/fake-bazel/README.md
+- <repo>/docs/reports/wp27b-fake-bazel.md
 
 ## wp20
 WP20 (gd-proto): **PASS**. Every acceptance criterion passes when I run it myself. The full `scripts/check.sh gd-proto` still fails, but the failures are only in other packages' unfinished files, as the engineer said. I ran it with `CARGO_FLAGS=--offline` in `target/verify-wp20`.
@@ -297,10 +297,10 @@ All within budget, with two caveats:
 - Aspect compaction holds all live aspect records in memory; a large T2 scope could reach hundreds of MB.
 - If a commit fails after the MANIFEST rename, the writer keeps appending to the old log; it is not marked unusable.
 
-I logged no interface changes. I added a verification section to `/Users/sirius/repos/gleisdreieck/docs/reports/wp21-store.md`. Generated data and `target/verify-wp21` are deleted, and I started no Bazel.
+I logged no interface changes. I added a verification section to `<repo>/docs/reports/wp21-store.md`. Generated data and `target/verify-wp21` are deleted, and I started no Bazel.
 
 Files I changed:
-- `/Users/sirius/repos/gleisdreieck/crates/gd-store/src/{store.rs,search.rs,tree.rs,aspect.rs,extsort.rs,lib.rs,tests/mod.rs,tests/review.rs}`
+- `<repo>/crates/gd-store/src/{store.rs,search.rs,tree.rs,aspect.rs,extsort.rs,lib.rs,tests/mod.rs,tests/review.rs}`
 
 ## wp22
 WP22 verdict: **PASS**, after I fixed four defects in WP22's own files. With the fixes, every acceptance criterion and Ref number passes; I ran each one again myself.
@@ -341,7 +341,7 @@ WP22 verdict: **PASS**, after I fixed four defects in WP22's own files. With the
 - On log rotation, stderr is redirected to the log file even for a terminal `serve`.
 - The "last sync was interrupted" notification is still open (belongs to WP22b/WP24b).
 
-I appended a verification section to `/Users/sirius/repos/gleisdreieck/docs/reports/wp22-daemon-core.md`. Other changed files: `/Users/sirius/repos/gleisdreieck/crates/gd-daemon/src/server/{conn,listener,dispatch,pool,cursors}.rs`, `/Users/sirius/repos/gleisdreieck/crates/gd-daemon/src/lifecycle/{journal,serve}.rs` and `/Users/sirius/repos/gleisdreieck/crates/gd-daemon/tests/server.rs`. Cleanup is done: `target/verify-wp22` and the temporary directories are deleted, no daemons are left running, and no Bazel was used.
+I appended a verification section to `<repo>/docs/reports/wp22-daemon-core.md`. Other changed files: `<repo>/crates/gd-daemon/src/server/{conn,listener,dispatch,pool,cursors}.rs`, `<repo>/crates/gd-daemon/src/lifecycle/{journal,serve}.rs` and `<repo>/crates/gd-daemon/tests/server.rs`. Cleanup is done: `target/verify-wp22` and the temporary directories are deleted, no daemons are left running, and no Bazel was used.
 
 ## wp22b
 **WP22b verification: PASS, after three defects fixed.** `scripts/check.sh gd-daemon gd-bazel-cli` passes after the fixes (policy greps, fmt, native and wasm clippy, all tests). The fake-bazel suite passed 7 more times, once under 12 busy-looping processes. Real Bazel was run again on 7.5.0, 8.2.0 and 9.3.3.
@@ -364,7 +364,7 @@ I appended a verification section to `/Users/sirius/repos/gleisdreieck/docs/repo
 2. `crates/gd-daemon/src/lanes/mod.rs` `fill_status`: every queued job went into the `status` reply. `status` can't be paged and is capped at 16 KiB, so a full T1/T2 queue would make it fail with `TooLarge`. The list is now capped at 32 entries / 6 KiB; new test `status_queued_list_is_bounded`.
 3. `crates/gd-daemon/src/lanes/mod.rs`: a ticket was marked admitted before the lanes snapshot was updated, so `job.list` could still show the job as queued. `external_admission_ticket` failed 1 run in 8. The snapshot is now updated first, and 6 later runs passed.
 
-I added a "verification" section to `/Users/sirius/repos/gleisdreieck/docs/reports/wp22b-lanes.md`. Bazel servers are shut down, and `/tmp/gd-v3-verify-wp22b` and `target/verify-wp22b` are deleted. No Cargo files changed.
+I added a "verification" section to `<repo>/docs/reports/wp22b-lanes.md`. Bazel servers are shut down, and `/tmp/gd-v3-verify-wp22b` and `target/verify-wp22b` are deleted. No Cargo files changed.
 
 **Remaining issues (not fixed):**
 - **Integrator:** the three `lanes::Wiring` lines are still missing from `main.rs`, so the daemon doesn't use the lanes yet.
@@ -411,13 +411,13 @@ I also made `backend::with_remote` answer `Unavailable` instead of panicking whe
 No Bazel was used, and `target/verify-wp25` is deleted.
 
 **Files changed:**
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/client.rs`
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/conn.rs`
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/cache.rs`
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/mod.rs`
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/backend.rs`
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/{client,cache,backend}/tests.rs`
-- `/Users/sirius/repos/gleisdreieck/plugin/src/daemon/tests.rs`
+- `<repo>/plugin/src/daemon/client.rs`
+- `<repo>/plugin/src/daemon/conn.rs`
+- `<repo>/plugin/src/daemon/cache.rs`
+- `<repo>/plugin/src/daemon/mod.rs`
+- `<repo>/plugin/src/daemon/backend.rs`
+- `<repo>/plugin/src/daemon/{client,cache,backend}/tests.rs`
+- `<repo>/plugin/src/daemon/tests.rs`
 
 ## wp29
 WP29 verification (`wp29`): FAIL. The two decoder criteria pass, but the R1M T1 time misses its ≤ 18 s budget because Bazel itself is too slow. I fixed two small bugs in the package's own files.
@@ -450,7 +450,7 @@ WP29 verification (`wp29`): FAIL. The two decoder criteria pass, but the R1M T1 
 1. **`ignored_bytes()` double-counted** in `query_proto.rs` and `gd-bep/src/proto.rs`. When a length prefix was not a varint, the rest of the chunk was counted twice (452 instead of 226 bytes in the test). `broken()` now counts only the prefix bytes already consumed, and both tests assert the exact count.
 2. **An empty event id was misread** in `gd-bep/src/proto.rs` `id_field`. With an empty `BuildEventId` it read the next top-level field as the event kind (for example "progress"). It now reads only inside the id message; a unit test was added in `proto/tests.rs`.
 
-I appended a verification section to `/Users/sirius/repos/gleisdreieck/docs/reports/wp29-binary-decoders.md`.
+I appended a verification section to `<repo>/docs/reports/wp29-binary-decoders.md`.
 
 **Remaining issues**
 - The ≤ 18 s T1 budget needs an architect decision.
@@ -536,7 +536,7 @@ The Ref runs (T3 multilang, the 20k scope and R1M) ran with fixes 2–4 and 7–
 - `runconfigs.list` recomputes over all runnable targets on every new aspect generation, with no deadline check. I did not measure it at R1M.
 - The engineer's open items still stand: `put_aspect` and `IndexAccess` from WP23, `runs_dir` and the `analysisOnOpen = off` parsing from WP22, wiring into `main.rs`, and WP21's compaction memory.
 
-I appended a verification section to `/Users/sirius/repos/gleisdreieck/docs/reports/wp24b-sync.md`. New tests are in `crates/gd-daemon/src/{runs,sync/jobs,sync/scope}.rs` and `crates/gd-daemon/tests/sync/{t2,engine,perf}.rs`. Bazel servers are shut down, and `/tmp/gd-v3-wp24b`, the `/tmp` perf data and `target/verify-wp24b` are deleted.
+I appended a verification section to `<repo>/docs/reports/wp24b-sync.md`. New tests are in `crates/gd-daemon/src/{runs,sync/jobs,sync/scope}.rs` and `crates/gd-daemon/tests/sync/{t2,engine,perf}.rs`. Bazel servers are shut down, and `/tmp/gd-v3-wp24b`, the `/tmp` perf data and `target/verify-wp24b` are deleted.
 
 ## wp26
 WP26 verdict: all five acceptance criteria PASS, re-measured on the M1 Max. I found 5 real defects in WP26's own files, fixed them and added a regression test for each.
@@ -567,7 +567,7 @@ WP26 verdict: all five acceptance criteria PASS, re-measured on the M1 Max. I fo
   - Fallback first render after an index change still takes about 90 ms; the fix belongs in gd-index.
 - **Not verified:** no real daemon or IDE was run. Everything above was tested against scripted daemons only.
 
-I appended a verification section to `/Users/sirius/repos/gleisdreieck/docs/reports/wp26-ui-over-rpc.md`. No Bazel was started, and `target/verify-wp26` is deleted.
+I appended a verification section to `<repo>/docs/reports/wp26-ui-over-rpc.md`. No Bazel was started, and `target/verify-wp26` is deleted.
 
 ## wp28
 WP28 verification: 7 of 8 criteria PASS when I re-ran them on this machine (one is n/a). The plugin-connects-with-only-`ipc:` criterion FAILS with a default release build. The cause is in WP22/WP25 code, not WP28 files.
@@ -601,7 +601,7 @@ WP28 verification: 7 of 8 criteria PASS when I re-ran them on this machine (one 
 
 **Cleanup:** removed `/tmp/gd-v3-verify-wp28` (including zig and cargo-zigbuild), `target/verify-wp28`, the test tap and kegs, the launchd agent, `~/.cache/gleisdreieck`, and the Docker images this run pulled. No Bazel was used.
 
-Files are in /Users/sirius/repos/gleisdreieck:
+Files are in <repo>:
 - packaging/install.sh
 - packaging/tests/run.sh
 - packaging/tests/e2e.sh
@@ -635,7 +635,7 @@ WP31 verdict: **FAIL**. The shipped `gleisdreieckd` never indexes. Even with the
 
    I re-ran it after the changes and the checks pass.
 
-The verification is appended as §7 of `/Users/sirius/repos/gleisdreieck/docs/reports/wp31-integration.md`.
+The verification is appended as §7 of `<repo>/docs/reports/wp31-integration.md`.
 
 **Remaining issues**
 - **Not WP31's to fix:** wiring `main.rs`; `IndexAccess` for the indexer; the root package and rule `srcs` in the index; `manual`/`no-ide` tests in run configs; the build-id mismatch between plugin and daemon.

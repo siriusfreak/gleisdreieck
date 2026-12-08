@@ -125,5 +125,5 @@ binding range) without `TokenModifier::Declaration`.
   providers (§3.2: at most 2 small reads); it was not investigated further.
 - The status/notification UI that the plugin sends (`windowStatusItemChanged`, `notification`) was read from host
   events. There are no capability prompts in host mode (the client is the authority).
-- Each workspace copy has its own Bazel output base under `/private/var/tmp/_bazel_sirius/`. The servers of ws, ws2
+- Each workspace copy has its own Bazel output base under `/private/var/tmp/_bazel_$USER/`. The servers of ws, ws2
   and ws3 were shut down (ws4 never ran Bazel), but the output bases remain on disk.

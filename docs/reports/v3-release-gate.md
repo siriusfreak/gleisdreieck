@@ -5,7 +5,7 @@
 Verifier: one agent, alone on the reference machine (Apple M1 Max, 10 cores, 64 GiB, APFS, macOS; Bazel 8.2.0 via
 bazelisk; OpenIDEA `openidea-server 0.1.58-nightly.20261205`, host mode). Budgets: `docs/DESIGN-v3-daemon.md` §1.4 as
 re-baselined in v3.2 (§17). Private `CARGO_TARGET_DIR=target/gate1`, Bazel only under `--output_user_root`s in
-`/tmp/gd-v3-gate1/…` (all shut down and deleted afterwards; no new output base under `/private/var/tmp/_bazel_sirius`).
+`/tmp/gd-v3-gate1/…` (all shut down and deleted afterwards; no new output base under `/private/var/tmp/_bazel_$USER`).
 Quiet-machine rule (§1.4 rule 1): every Ref run below started at a 1-minute load average of 1.77–2.00. The only
 exceptions are R100k run 1 (3.29) and the R100k checklist, which are marked. Memory is the macOS physical footprint
 (`footprint`, sampled every 0.5 s on the daemon pid, plus `phys_footprint_peak`), with RSS reported next to it (§1.4
@@ -190,7 +190,7 @@ Reproduce: `/tmp/gd-v3-gate1/tools/` contains these scripts: `scale.sh` (an e2e 
 Verifier: one agent, alone on the reference machine (same hardware, Bazel 8.2.0, `openidea-server
 0.1.58-nightly.20261205`, host mode). Budgets: §1.4 as re-baselined in v3.2 (§17). Private `CARGO_TARGET_DIR=target/gate2`;
 Bazel only under `--output_user_root`s in `/tmp/gd-v3-gate2/…`. All servers were shut down and the roots and target dir
-deleted afterwards. No new output base appeared under `/private/var/tmp/_bazel_sirius`. Quiet-machine rule:
+deleted afterwards. No new output base appeared under `/private/var/tmp/_bazel_$USER`. Quiet-machine rule:
 every Ref run below started at a 1-minute load of 1.80–1.99 (`quiet.sh`). The only exception is the planned second
 R100k scale run: the machine did not get quiet within 15 min (macOS system processes, load 3.5), so that run was
 skipped. Memory is the physical footprint (`footprint`, sampled every 0.5 s), with RSS next to it. Evidence (logs,
@@ -380,7 +380,7 @@ Verifier: one agent, alone on the reference machine (same hardware, Bazel 8.2.0,
 0.1.58-nightly.20261205`, host mode). Budgets: §1.4 as re-baselined in v3.2 (§17). Private `CARGO_TARGET_DIR=target/gate3`;
 Bazel only under `--output_user_root`s in `/tmp/gd-v3-gate3/…`. All Bazel servers and daemons were shut down, and the
 output roots, daemon state directories, workspace copies and the target dir were deleted afterwards. No new output base
-appeared under `/private/var/tmp/_bazel_sirius` (listing compared before and after). Quiet-machine rule: every Ref run
+appeared under `/private/var/tmp/_bazel_$USER` (listing compared before and after). Quiet-machine rule: every Ref run
 started at a 1-minute load of 1.82–1.99 (`quiet.sh`). Memory is the physical footprint (`footprint`, sampled every
 0.5 s), with RSS next to it. Evidence (logs, TSVs, JSON, daemon logs, per-second `status.daemon.latency` readings) is in
 `/tmp/gd-v3-gate3/evidence/`; tools are in `/tmp/gd-v3-gate3/tools/`. The generated workspaces stay in
@@ -582,7 +582,7 @@ Verifier: one agent, alone on the reference machine (same hardware, Bazel 8.2.0,
 
 Afterwards I shut down every Bazel server and daemon. I deleted the output roots, daemon state and user HOMEs,
 workspaces, the repository-cache clone and the target dir. No new output base appeared under
-`/private/var/tmp/_bazel_sirius`: I compared the listing before and after.
+`/private/var/tmp/_bazel_$USER`: I compared the listing before and after.
 
 Quiet-machine rule: every Ref run and every checklist run started at a 1-minute load of 1.77–2.00. The tool was
 `quiet.sh`; `perf-daemon.sh` ran with `--quiet-wait`. One exception is listed under R100k.
@@ -810,7 +810,7 @@ Verifier: one agent, alone on the reference machine (same hardware, Bazel 8.2.0,
 
 Afterwards I shut down every Bazel server and daemon. I deleted the output roots, daemon state, user HOMEs,
 workspaces, the repository-cache clone and the target dir. No new output base appeared under
-`/private/var/tmp/_bazel_sirius` (listing compared before and after).
+`/private/var/tmp/_bazel_$USER` (listing compared before and after).
 
 Quiet-machine rule: every Ref run and every checklist run started at a 1-minute load of 1.73–2.00 (`quiet.sh`;
 `perf-daemon.sh --quiet-wait`). One exception: the R100k `unpinned` run read 2.14 at its start, and that item does
@@ -1006,7 +1006,7 @@ added by the round-5 fixes (T3 per lane, P0 blocker by journal order, item 9 att
 workspaces were generated fresh there.
 
 Afterwards I shut down every Bazel server and daemon. I deleted the output roots, daemon state, user HOMEs, workspaces,
-the repository-cache clone and the target dir. No new output base appeared under `/private/var/tmp/_bazel_sirius`
+the repository-cache clone and the target dir. No new output base appeared under `/private/var/tmp/_bazel_$USER`
 (listing compared before and after).
 
 Quiet-machine rule: every Ref run and every checklist run started at a 1-minute load of 1.70–2.00 (`run-ref.log`).

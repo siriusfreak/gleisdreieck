@@ -58,6 +58,7 @@ impl Drop for DaemonPlugin {
 pub fn daemon_plugin(peer: ScriptedPeer, targets: u64) -> DaemonPlugin {
     let host = MockHost::install().with_capabilities(ALL_CAPS);
     meter::reset();
+    crate::run::gutter::reset_memo();
     let client = crate::daemon::testkit::ready_client(peer.clone());
     let mut p = Gleisdreieck {
         caps: CapSet::from_capabilities(&ALL_CAPS.iter().map(|c| (*c).to_string()).collect::<Vec<_>>()),

@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to gleisdreieck. Versions follow [semver](https://semver.org/). Release tags: `v<version>` (the
+OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
+launcher, released once and never rebuilt).
+
+## 0.1.0 — 2026-12-08
+
+First release. Plugin `gleisdreieck.bazel` 0.1.0 (OpenIDEA 0.1.58 or later, plugin API `^1.21`) and
+gleisdreieck-daemon 0.1.0 with launcher-v1.
+
+### Plugin
+- **Project import**: quick sync (`bazel query`) followed by a full sync with the IntelliJ aspect: targets, libraries,
+  source roots, generated sources, Python paths, test data. Partial sync of selected or changed packages, sync on open
+  when needed, interrupted-sync recovery, Bazel 7 and 8 (Bzlmod and `WORKSPACE`).
+- **Project view** (`.bazelproject`): located like hirschgarten does, created on first sync, editing support
+  (completion, diagnostics, hover, links), commands to add or exclude directories.
+- **Language-server files**: Eclipse `.project`/`.classpath` for jdtls (Java/Kotlin) and `pyrightconfig.json`.
+- **Targets tool window** and **Search Everywhere › Bazel Targets**.
+- **Run/test/debug**: detected run configurations for test and binary targets, the **Bazel** run-configuration type,
+  a test tree from Bazel's output and `test.xml`, JVM debugging over JDWP, Run Anything (`bazel …`), gutters in BUILD
+  and source files, argument completion.
+- **Build**: build target / file / packages / project view; compiler errors as editor problems (BEP and Run output).
+- **Editing**: Starlark (completion, definition across `load()` and external repositories, hover docs for built-ins,
+  diagnostics, signature help, rename, links, highlights, selection ranges, buildifier formatting, injections),
+  `.bazelrc` (commands, configs, flags), `.bazelversion`.
+- **Daemon mode** (optional): with gleisdreieck-daemon reachable, indexing, syncs, builds, target search and the targets
+  view run in the daemon; large-repo mode with an explicit scope above `largeRepoTargets`, *Suggest Project View
+  Scope*, *Analyse Current File*, daemon status/restart/stop/log commands, onboarding for the `process:` grant
+  (`Unpinned`/`PinChanged` guidance). Falls back to the in-IDE engine when the daemon is not available.
+- Editor providers in daemon mode answer from caches; a BUILD-file gutter makes at most one bounded daemon round trip
+  per file and fetches the rest in the background (release-gate finding G4-1).
+
+### gleisdreieck-daemon 0.1.0
+- One daemon per Bazel workspace, shared by every IDE window and the command line; Unix-socket RPC only (no TCP).
+- On-disk target index (open in milliseconds after a restart), file-system walk, sharded `bazel query` indexing,
+  incremental updates on BUILD/`.bzl` changes, reconciliation after downtime, target search, owners and label lookups.
+- Sharded aspect syncs with priorities, cancellation and resume; builds with diagnostics; run configurations and
+  model files for the plugin.
+- `queryServer`: `main` (default, your Bazel server) or `separate` (a second Bazel server; no extra cost for your own
+  commands). See [`docs/user-guide.md`](docs/user-guide.md#query-server-qob-and-the-main-lane-cost) for the measured
+  trade-off.
+- Disk budget, idle exit, engine upgrade in place (same pid), crash-loop protection, optional login service
+  (`install.sh --service`).
+- Distribution: `install.sh`, Homebrew tap `siriusfreak/tap`, `cargo install`. Release binaries for macOS (arm64,
+  x86-64; not Apple-signed) and Linux (x86-64, ARM64, glibc 2.30+).
+
+### Known limitations
+See [`docs/user-guide.md` › Known limitations](docs/user-guide.md#known-limitations) and
+[`docs/UPSTREAM.md`](docs/UPSTREAM.md) (OpenIDEA issues #8400–#8416, #8438–#8446). The v3 release gate
+([`docs/reports/v3-release-gate.md`](docs/reports/v3-release-gate.md), round 6) left two open items at 1 M targets
+under heavy load: the daemon-side editor-request p99 during a sync on the `main` lane (1 of 4 runs 1.34 % over 3 ms)
+and one late editor result in 1 of 3 runs (addressed by the G4-1 gutter change above, not yet re-measured in the IDE).

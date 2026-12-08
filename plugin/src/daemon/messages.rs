@@ -7,7 +7,7 @@ use gd_engine::{Level, UiAction};
 /// Title used when the §7.4 table gives one sentence only.
 pub const DAEMON_TITLE: &str = "gleisdreieck-daemon";
 /// Docs of the daemon installation (WP28 `docs/daemon-install.md`).
-pub const INSTALL_URL: &str = "https://github.com/gleisdreieck/gleisdreieck/blob/main/docs/daemon-install.md";
+pub const INSTALL_URL: &str = "https://github.com/siriusfreak/gleisdreieck/blob/main/docs/daemon-install.md";
 
 /// Command ids of the actions (all declared in `plugin.toml`).
 pub mod cmd {

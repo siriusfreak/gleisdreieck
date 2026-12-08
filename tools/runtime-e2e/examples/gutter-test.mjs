@@ -13,7 +13,7 @@ const ws = realpathSync(wsArg);
 const PLUGIN_DIR = new URL("../../../plugin", import.meta.url).pathname;
 const m = readManifest(PLUGIN_DIR);
 const h = new StdioHost({
-  server: process.env.OPENIDEA_SERVER ?? "/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server",
+  server: process.env.OPENIDEA_SERVER ?? `${process.env.HOME}/Downloads/openidea-nightly-20261205/openidea-server`,
   home, logFile: join(home, "server.log"), trustedRoot: ws,
 }).start();
 try {

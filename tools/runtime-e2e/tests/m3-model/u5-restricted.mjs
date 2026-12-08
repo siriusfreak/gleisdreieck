@@ -11,7 +11,7 @@ import { sleep } from "./client.mjs";
 const [ws, home] = process.argv.slice(2);
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const pluginDir = join(root, "plugin");
-const server = process.env.OPENIDEA_SERVER ?? "/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server";
+const server = process.env.OPENIDEA_SERVER ?? `${process.env.HOME}/Downloads/openidea-nightly-20261205/openidea-server`;
 const caps = readManifest(pluginDir).capabilities ?? {};
 const granted = [...(caps.required ?? []), ...(caps.optional ?? [])];
 const h = new StdioHost({ server, home, logFile: join(home, "server.log") }).start(); // no trustedRoot

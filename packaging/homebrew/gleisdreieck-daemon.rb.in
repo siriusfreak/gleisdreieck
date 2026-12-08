@@ -2,16 +2,17 @@
 # scripts/release-daemon.sh into dist/daemon-v<ver>/homebrew/gleisdreieck-daemon.rb for the tap @TAP@.
 #
 # Installs only the engine `gleisdreieckd` (linked into $(brew --prefix)/bin for the CLI). The launcher (formula
-# gleisdreieck-launcher) finds it through its keg's libexec/gleisdreieck/gleisdreieckd -> opt/gleisdreieck-daemon link.
+# gleisdreieck-launcher) finds it through its keg's libexec/gleisdreieck/gleisdreieckd ->
+# opt/gleisdreieck-daemon link.
 # Upgrading this formula never touches the launcher.
 class GleisdreieckDaemon < Formula
   desc "Per-workspace Bazel indexing daemon for the gleisdreieck OpenIDEA plugin"
   homepage "https://github.com/@REPO@"
-  version "@VERSION@"
   license "Apache-2.0"
 
-@PLATFORMS@
   depends_on "@TAP@/gleisdreieck-launcher"
+
+@PLATFORMS@
 
   def install
     bin.install "bin/gleisdreieckd"

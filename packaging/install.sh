@@ -1,7 +1,7 @@
 #!/bin/sh
 # install.sh — installs gleisdreieck-daemon (docs/DESIGN-v3-daemon.md §9.1, §9.5; docs/daemon-install.md; WP28).
 #
-#   curl -fsSL https://github.com/gleisdreieck/gleisdreieck/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/siriusfreak/gleisdreieck/releases/latest/download/install.sh | sh
 #   sh install.sh [options]
 #
 # Installs the launcher `gleisdreieck-daemon` and the engine `gleisdreieckd` side by side into ~/.local/bin (the
@@ -13,7 +13,7 @@
 #   --from PATH          install from a local release: a directory with the tarballs and SHA256SUMS, or one
 #                        gleisdreieck-daemon-<ver>-<triple>.tar.gz (checked against a SHA256SUMS next to it)
 #   --bin-dir DIR        install directory (default: ~/.local/bin)
-#   --repo OWNER/NAME    GitHub repository of the releases (default: gleisdreieck/gleisdreieck)
+#   --repo OWNER/NAME    GitHub repository of the releases (default: siriusfreak/gleisdreieck)
 #   --base-url URL       download base (default: https://github.com/<repo>/releases/download)
 #   --target TRIPLE      platform (default: detected; aarch64/x86_64 apple-darwin or unknown-linux-gnu)
 #   --force-launcher     replace an existing, different launcher (you must then approve it again in the IDE)
@@ -32,7 +32,7 @@
 # Exit: 0 ok, 1 error, 2 usage.
 set -eu
 
-REPO="${GLEISDREIECK_REPO:-gleisdreieck/gleisdreieck}"
+REPO="${GLEISDREIECK_REPO:-siriusfreak/gleisdreieck}"
 VERSION="${GLEISDREIECK_VERSION:-}"
 BIN_DIR="${GLEISDREIECK_BIN_DIR:-$HOME/.local/bin}"
 BASE_URL="" FROM="" TARGET="" FORCE_LAUNCHER=0 SERVICE=0 WORKSPACE="" ALIASES="" TRUST=0 NO_START=0

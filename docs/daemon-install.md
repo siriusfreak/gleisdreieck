@@ -48,7 +48,7 @@ Use **one** of the three ways below.
 ### install.sh (recommended on macOS and Linux)
 
 ```sh
-curl -fsSL https://github.com/gleisdreieck/gleisdreieck/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/siriusfreak/gleisdreieck/releases/latest/download/install.sh | sh
 ```
 
 What it does:
@@ -62,7 +62,7 @@ Useful options (`sh install.sh --help` lists all of them):
 
 | Option | Effect |
 |---|---|
-| `--version 3.0.0` | install that release instead of the newest one |
+| `--version 0.1.0` | install that release instead of the newest one |
 | `--bin-dir DIR` | install somewhere else than `~/.local/bin` |
 | `--from DIR` or `--from FILE.tar.gz` | install from a downloaded release (offline). The `SHA256SUMS` file must be next to the tarball. |
 | `--service --workspace DIR` | also start the daemon as a login service for that workspace ([below](#run-it-as-a-service-no-processgleisdreieck-daemon-permission)) |
@@ -76,12 +76,12 @@ your shell profile. If OpenIDEA cannot find `gleisdreieck-daemon`, choose the fi
 ### Homebrew (macOS and Linux)
 
 ```sh
-brew install gleisdreieck/tap/gleisdreieck-launcher gleisdreieck/tap/gleisdreieck-daemon
+brew install siriusfreak/tap/gleisdreieck-launcher siriusfreak/tap/gleisdreieck-daemon
 ```
 
 Name both formulas. Homebrew's tap trust only trusts the formulas named on the command line, so
-`brew install gleisdreieck/tap/gleisdreieck-daemon` alone stops with "Refusing to load formula
-gleisdreieck/tap/gleisdreieck-launcher from untrusted tap". `brew trust gleisdreieck/tap` also works.
+`brew install siriusfreak/tap/gleisdreieck-daemon` alone stops with "Refusing to load formula
+siriusfreak/tap/gleisdreieck-launcher from untrusted tap". `brew trust siriusfreak/tap` also works.
 
 This installs two formulas:
 
@@ -101,9 +101,9 @@ fixed tags**:
 
 ```sh
 # once, ever: the launcher
-cargo install --locked --git https://github.com/gleisdreieck/gleisdreieck --tag launcher-v1 gd-launcher
+cargo install --locked --git https://github.com/siriusfreak/gleisdreieck --tag launcher-v1 gd-launcher
 # now and for every upgrade (use the newest daemon-v* tag)
-cargo install --locked --profile daemon --git https://github.com/gleisdreieck/gleisdreieck --tag daemon-v3.0.0 gd-daemon
+cargo install --locked --profile daemon --git https://github.com/siriusfreak/gleisdreieck --tag daemon-v0.1.0 gd-daemon
 ```
 
 Both programs land in `~/.cargo/bin`. A launcher built with cargo has its own hash, which is fine: OpenIDEA pins
@@ -293,7 +293,7 @@ The IDE cannot start the daemon ("not found on PATH when this permission was all
 ```sh
 sh install.sh --uninstall-service --workspace DIR    # for each service you installed
 sh install.sh --uninstall                            # install.sh installs
-brew uninstall gleisdreieck-daemon gleisdreieck-launcher && brew untap gleisdreieck/tap
+brew uninstall gleisdreieck-daemon gleisdreieck-launcher && brew untap siriusfreak/tap
 cargo uninstall gd-daemon gd-launcher
 rm -rf ~/.cache/gleisdreieck                         # indexes and logs (stop the daemons first)
 ```

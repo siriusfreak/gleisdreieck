@@ -1,8 +1,10 @@
 //! Wall time of plugin calls (gate G3-4: late editor results). The instance has one thread, and the host queues every
 //! call behind the running one, so a long tick, event or render delays the next provider call past the host's 50 ms
 //! soft deadline. Every SDK entry point opens an [`entry`]; long steps inside it open a [`span`]. A call that takes
-//! [`SLOW_CALL_MS`] or longer is logged once with its spans (`gleisdreieck: slow call …`), so the runtime harness can
-//! name the step that held the queue.
+//! [`LOG_CALL_MS`] or longer is logged once with its spans (`gleisdreieck: slow call …`), so the runtime harness can
+//! name the step that held the queue, and with its split (gate G4-1): `ipc=` the time spent in host IPC operations
+//! (`ipc.*` spans: reads, waits for the daemon, writes) and `other=` the rest of the call — the plugin's own work plus
+//! any time the host thread was descheduled inside the call (WASI has no thread CPU clock to tell those apart).
 //!
 //! Every [`SUMMARY_US`] a summary line lists each entry point's count, total and longest time and the busiest spans
 //! (`gleisdreieck: prof …`): the share of the queue the plugin itself held. Both lines are `debug` (the runtime
@@ -15,6 +17,8 @@ use std::cell::RefCell;
 /// Calls at least this long are logged (half the host's 50 ms soft deadline: a call this long already delays the
 /// next provider call by a visible share of its budget).
 pub const SLOW_CALL_MS: u64 = 25;
+/// Calls at least this long are logged with their spans and split (gate G4-1 asked for every call over 20 ms).
+pub const LOG_CALL_MS: u64 = 20;
 /// Spans kept per call (the longest ones are reported).
 const MAX_SPANS: usize = 24;
 
@@ -190,14 +194,22 @@ impl Drop for Entry {
                 None => b.longest.push((name, took)),
             }
             let summary = summary_line(&mut b, now);
-            if took < SLOW_CALL_MS * 1000 {
+            if took < LOG_CALL_MS * 1000 {
                 return [summary, None];
             }
             b.slow += 1;
             let mut spans = std::mem::take(&mut b.spans);
+            // `ipc.*` spans are leaves (never nested in each other): their sum is the call's IPC time.
+            let ipc: u64 = spans.iter().filter(|(n, _)| n.starts_with("ipc.")).map(|(_, us)| *us).sum();
             spans.sort_by_key(|x| std::cmp::Reverse(x.1));
             let parts: Vec<String> = spans.iter().take(8).map(|(n, us)| format!("{n}={}", ms(*us))).collect();
-            let line = format!("gleisdreieck: slow call {name} {} ms [{}]", ms(took), parts.join(" "));
+            let line = format!(
+                "gleisdreieck: slow call {name} {} ms [{}] split ipc={} other={}",
+                ms(took),
+                parts.join(" "),
+                ms(ipc),
+                ms(took.saturating_sub(ipc))
+            );
             #[cfg(test)]
             {
                 b.last_line = Some(line.clone());
@@ -336,5 +348,31 @@ mod tests {
         let line = last_line().unwrap();
         assert!(line.starts_with("gleisdreieck: slow call tick "), "{line}");
         assert!(line.contains("[wait="), "{line}");
+        assert!(line.contains("] split ipc=0.0 other="), "{line}");
+    }
+
+    /// Gate G4-1: a call of 20 ms or more is logged with its IPC wait apart from the rest.
+    #[test]
+    fn calls_over_twenty_ms_log_their_ipc_split() {
+        reset();
+        {
+            let _e = entry("gutter_actions");
+            {
+                let _s = span("ipc.read");
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            let _s = span("gutter.build");
+            std::thread::sleep(std::time::Duration::from_millis(LOG_CALL_MS));
+        }
+        assert_eq!(slow_calls(), 1);
+        let line = last_line().unwrap();
+        let num = |key: &str| -> f64 {
+            let rest = line.split(key).nth(1).unwrap();
+            rest.split([' ', ']']).next().unwrap().parse().unwrap()
+        };
+        let (ipc, other) = (num(" ipc="), num(" other="));
+        assert!(ipc >= 8.0, "{line}");
+        assert!(other >= LOG_CALL_MS as f64, "{line}");
+        assert!(line.starts_with("gleisdreieck: slow call gutter_actions "), "{line}");
     }
 }

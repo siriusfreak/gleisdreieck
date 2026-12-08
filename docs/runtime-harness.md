@@ -28,7 +28,7 @@ way Install Plugin from Disk does), and web mode has no code-plugin host at all.
 scripts/runtime/setup.sh
 ```
 
-1. Gunzips `/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server-macos-aarch64.gz` (checks
+1. Gunzips `~/Downloads/openidea-nightly-20261205/openidea-server-macos-aarch64.gz` (checks
    the `.sha256` next to it) to `…/openidea-server`, `chmod +x`, removes `com.apple.quarantine`.
    `openidea-server --version` → `openidea-server 0.1.58-nightly.20261205 (protocol 4)`.
 2. The web frontend of the same tag: `GIT_CONFIG_GLOBAL=/dev/null git -C _ref/openidea worktree add

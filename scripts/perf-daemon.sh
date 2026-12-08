@@ -25,7 +25,9 @@
 #     --shard-packages N packages per T1 shard for --bazel (default 3000, §5.4.2)
 #     --daemon           start gleisdreieckd (temp HOME) and run the RPC latency suite, memory (footprint + RSS), idle
 #                        CPU, ensure times and the daemon share of the first T1 (from its log); then restart it on
-#                        its index and measure index open and steady memory in the fresh process (`bench steady`)
+#                        its index and measure index open and steady memory in the fresh process (`bench steady`);
+#                        the daemon log is copied to <work>/daemon-<scale>.log (found by the workspace's state-dir
+#                        hash: one --work HOME can hold the state of several scales)
 #     --load-sync        with --daemon: also measure editor latency during a sync: daemon side from the
 #                        `status.daemon.latency` window (the §1.4 row) and the client round trip (INFO upper bound);
 #                        then, on the restarted daemon after `bench steady`, `bench jobs`: T3 one file, the P0 waits
@@ -314,6 +316,9 @@ if [ "$DO_DAEMON" = 1 ]; then
                 echo "perf-daemon: no fresh daemon for the steady step: $(head -c 300 "$WORK/ensure2.json")" >&2
             fi
             env HOME="$HOME_DIR" "$ENGINE" stop --workspace "$WS" --force >/dev/null 2>&1 || true
+            # This workspace's log only (`ws/<w16>/log/daemon.log`): the HOME is shared by every scale of this --work.
+            "${BENCH[@]}" daemon-log --home "$HOME_DIR" --workspace "$WS" --out "$WORK/daemon-$SCALE.log" >&2 \
+                || echo "perf-daemon: daemon log not copied" >&2
             if [ "$KEEP_BAZEL" = 0 ]; then
                 (cd "$WS" && "$BAZEL" --output_user_root="$OUR" shutdown >/dev/null 2>&1) || true
             fi

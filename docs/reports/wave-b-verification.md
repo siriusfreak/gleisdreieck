@@ -26,7 +26,7 @@ WP1 verdict: **PASS.** I found no defects that needed a fix, so I changed no fil
   - A UTF-8 BOM at the start of a file gives a "BAD_CHARACTER" error. Bazel likely rejects it too.
   - The value of `b"\xff"` is stored as the character U+00FF, because `StrLit.value` is a `String` and cannot hold raw bytes.
 
-My scratch crate and `/Users/sirius/repos/gleisdreieck/target/verify-wp1` are deleted; nothing was committed.
+My scratch crate and `<repo>/target/verify-wp1` are deleted; nothing was committed.
 
 ## wp2
 ### verifier
@@ -90,7 +90,7 @@ WP2/WP2b verdict: **PASS**, except `scripts/check.sh` itself, which fails at the
 The code matches HG in environment filtering, statement versus expression filtering, insert rules for function names and arguments, alias handling, provider order, synthetic `load`, and the exact file-name map (`*.MODULE.bazel` → Module, as the design and WP1 say). The data has no duplicate names, so HG's last-one-wins in `all()` makes no difference.
 
 **Bugs found and fixed (WP3-owned files only):**
-1. **Signature help highlights the wrong parameter.** The host matches a text parameter label to its *first* occurrence in the signature (`OI/crates/ide-host/src/plugins/language_features.rs:398`). This is wrong for about 15 builtins per version, 75 across the data (e.g. `licenses`, `tags=[]`, `local`, `values={}`). I added `complete::param_ranges(&SignatureInfo)`, which finds each label in order, with a unit test and a data test over all versions. It is logged in the WP3 section of `/Users/sirius/repos/gleisdreieck/docs/IFACE-CHANGES.md`, and the `signature()` doc comment now points to it.
+1. **Signature help highlights the wrong parameter.** The host matches a text parameter label to its *first* occurrence in the signature (`OI/crates/ide-host/src/plugins/language_features.rs:398`). This is wrong for about 15 builtins per version, 75 across the data (e.g. `licenses`, `tags=[]`, `local`, `values={}`). I added `complete::param_ranges(&SignatureInfo)`, which finds each label in order, with a unit test and a data test over all versions. It is logged in the WP3 section of `<repo>/docs/IFACE-CHANGES.md`, and the `signature()` doc comment now points to it.
 2. **Markdown underscores.** Underscores at word boundaries were not escaped, so `__init__.py` (in `py_binary`'s docs) rendered as bold "init". `docs.rs` `escape_md` now escapes `_` only at word boundaries; test added.
 3. **Known globals.** Added `CcSharedLibraryInfo`, `DebugPackageInfo`, `FeatureFlagInfo` and `TemplateVariableInfo` to `KNOWN_GLOBAL_VALUES`. They are Bazel global providers missing from the data and the list, so they could have been reported as unknown names.
 
@@ -167,9 +167,9 @@ WP12a passes on every criterion. I found one real defect in the recorder and two
 I deleted my target directory and scratch directories and expunged the output bases I created.
 
 Files changed:
-- /Users/sirius/repos/gleisdreieck/scripts/record-fixtures.sh
-- /Users/sirius/repos/gleisdreieck/fixtures/recorded/VERIFICATION.md
-- /Users/sirius/repos/gleisdreieck/fixtures/recorded/MANIFEST.md
+- <repo>/scripts/record-fixtures.sh
+- <repo>/fixtures/recorded/VERIFICATION.md
+- <repo>/fixtures/recorded/MANIFEST.md
 
 ## wp11a
 ### verifier
@@ -199,7 +199,7 @@ Files changed:
 - The design is inconsistent about the synced status: §4.1 says "Bazel: synced <age>", §4.6 says "Bazel: synced". The engine follows §4.6 and puts the age in the tooltip. The architect should pick one.
 - A tick can hold up to 64 MiB per stream of output text when a lossless run also echoes stdout to the channel. No current job does that, but it is a risk under the 256 MiB memory limit.
 
-Files: `/Users/sirius/repos/gleisdreieck/crates/gd-engine/src/{engine.rs,fake.rs,api.rs,hostio.rs,engine/tests.rs}`, `/Users/sirius/repos/gleisdreieck/docs/IFACE-CHANGES.md`
+Files: `<repo>/crates/gd-engine/src/{engine.rs,fake.rs,api.rs,hostio.rs,engine/tests.rs}`, `<repo>/docs/IFACE-CHANGES.md`
 
 ## wp5
 ### verifier
@@ -234,11 +234,11 @@ WP5: PASS (with my fixes). Every acceptance criterion passes. The literal `scrip
 - The open issues in the engineer's report stand: no file-path completion because `PvContext` has no directory listing, and absolute import paths count as outside the root.
 
 Files changed:
-- `/Users/sirius/repos/gleisdreieck/crates/gd-projectview/src/check.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-projectview/src/edit.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-projectview/src/tests.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-bazelrc/src/rc.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-bazelrc/src/rc/tests.rs`
+- `<repo>/crates/gd-projectview/src/check.rs`
+- `<repo>/crates/gd-projectview/src/edit.rs`
+- `<repo>/crates/gd-projectview/src/tests.rs`
+- `<repo>/crates/gd-bazelrc/src/rc.rs`
+- `<repo>/crates/gd-bazelrc/src/rc/tests.rs`
 
 ## wp6
 ### verifier
@@ -444,13 +444,13 @@ I also documented that `recommended_settings`' `workspace_name` must be the work
 - When the project root is below the workspace root, `rebase_model` drops a source root that lies above the project root.
 
 Changed files:
-- `/Users/sirius/repos/gleisdreieck/crates/gd-sync/src/model.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-sync/src/model/tests.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-model-writers/src/lib.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-model-writers/src/settings.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-model-writers/src/tests.rs`
-- `/Users/sirius/repos/gleisdreieck/crates/gd-model-writers/tests/data/eclipse/classpath.xml`
-- `/Users/sirius/repos/gleisdreieck/docs/IFACE-CHANGES.md`
+- `<repo>/crates/gd-sync/src/model.rs`
+- `<repo>/crates/gd-sync/src/model/tests.rs`
+- `<repo>/crates/gd-model-writers/src/lib.rs`
+- `<repo>/crates/gd-model-writers/src/settings.rs`
+- `<repo>/crates/gd-model-writers/src/tests.rs`
+- `<repo>/crates/gd-model-writers/tests/data/eclipse/classpath.xml`
+- `<repo>/docs/IFACE-CHANGES.md`
 
 ## wp11b
 ### verifier
@@ -620,7 +620,7 @@ WP13b verdict: **PASS after 3 fixes.** One of them was a critical bug the tests 
 - The gutter speed criterion needs re-running on an unloaded machine.
 - A run's BEP file is reused between runs. If Bazel fails before rewriting it, the previous run's results can be read again. Low impact.
 - The `run-output` diagnostic streams are dropped only on `run-exited`, so they have no cap if exit events are lost.
-- 13c's host I/O and `effects::apply` are still stubs. Run Anything `query`, the last launch fallback (a plugin job) and the run-configuration refresh after the recent-targets list changes will not work until 13c wires them. 13c also needs to call `show_status` and `poll_live` and the per-root forget calls (listed under WP13b in `/Users/sirius/repos/gleisdreieck/docs/IFACE-CHANGES.md`).
+- 13c's host I/O and `effects::apply` are still stubs. Run Anything `query`, the last launch fallback (a plugin job) and the run-configuration refresh after the recent-targets list changes will not work until 13c wires them. 13c also needs to call `show_status` and `poll_live` and the per-root forget calls (listed under WP13b in `<repo>/docs/IFACE-CHANGES.md`).
 - Still to check at runtime (WP14): the Run Anything timer path (U-2), whether a run event's id matches the id `start_run` returns, and whether the debugger attaches only once per run.
 
 The working tree also shows the engineer's uncommitted speed fix in `plugin/src/run/gutter.rs` and `plugin/src/run/gutter/tests.rs`. I reviewed it and it is correct, since scan entries come out sorted by line.
@@ -688,7 +688,7 @@ Verdict: WP12b passes. Every acceptance criterion and `scripts/check.sh gd-cli` 
 - Scratch data is still in `/tmp/gd-e2e` and `/tmp/gd-e2e-bazel`; `scripts/e2e.sh --clean` removes it. My target dir `target/verify-wp12b` is deleted.
 
 Files changed:
-- `/Users/sirius/repos/gleisdreieck/tools/gd-cli/src/hostio.rs`
-- `/Users/sirius/repos/gleisdreieck/tools/gd-cli/src/record.rs`
-- `/Users/sirius/repos/gleisdreieck/tools/gd-cli/src/session.rs`
-- `/Users/sirius/repos/gleisdreieck/tools/gd-cli/src/sync.rs`
+- `<repo>/tools/gd-cli/src/hostio.rs`
+- `<repo>/tools/gd-cli/src/record.rs`
+- `<repo>/tools/gd-cli/src/session.rs`
+- `<repo>/tools/gd-cli/src/sync.rs`

@@ -41,10 +41,10 @@ The harness works, with one big caveat: the web mode of this nightly (v0.1.58-ni
 Full details are in `docs/runtime-harness.md`: exact commands, how to read plugin logs, the result evidence and known flakiness.
 
 Files:
-- /Users/sirius/repos/gleisdreieck/docs/runtime-harness.md
-- /Users/sirius/repos/gleisdreieck/scripts/runtime/ (common, setup, copy-fixture, start, stop, host-start, host-call, mcp)
-- /Users/sirius/repos/gleisdreieck/tools/runtime-e2e/ (lib/{stdio-host,package,ide,mcp,web-client}.mjs, bin/{host-daemon,mcp,web-sync-languages}.mjs, smoke-host.mjs, smoke-web.mjs, examples/gutter-test.mjs)
-- /Users/sirius/repos/gleisdreieck/plugin/src/events.rs, /Users/sirius/repos/gleisdreieck/plugin/src/events/tests.rs
+- <repo>/docs/runtime-harness.md
+- <repo>/scripts/runtime/ (common, setup, copy-fixture, start, stop, host-start, host-call, mcp)
+- <repo>/tools/runtime-e2e/ (lib/{stdio-host,package,ide,mcp,web-client}.mjs, bin/{host-daemon,mcp,web-sync-languages}.mjs, smoke-host.mjs, smoke-web.mjs, examples/gutter-test.mjs)
+- <repo>/plugin/src/events.rs, <repo>/plugin/src/events/tests.rs
 
 ## Fixes
 
@@ -77,7 +77,7 @@ All three findings were real and are fixed, each with a regression test that fai
 
 The private target directory `target/fix-sema` is deleted.
 
-Files changed, all in `/Users/sirius/repos/gleisdreieck`:
+Files changed, all in `<repo>`:
 - `crates/gd-starlark-sema/src/{calls.rs,diag.rs,complete.rs,lib.rs}`
 - `crates/gd-starlark-sema/tests/{common/mod.rs,robustness.rs,inspection_matrix.rs,editing.rs}`
 - `fixtures/editor/starlark-sema/completion/srcs_and_deps.txt`
@@ -116,13 +116,13 @@ Cross-area requests:
 ## plugin-doccache
 Finding: plugin/src/doccache.rs:152, unbounded parse memory and up to 8 cached parses of one document's versions.
 
-**FIXED in my area, but part of it still needs the parser owner (see cross-area 1).** Before the fix I measured parse plus analysis with a counting allocator: 1 MiB of `,` held 347 MB (peak 429 MB), 1 MiB of `a\n` lines 156 MB, a 1 MiB `go_repository` BUILD 9 MB. All changes are in `/Users/sirius/repos/gleisdreieck/plugin/src/doccache.rs`:
+**FIXED in my area, but part of it still needs the parser owner (see cross-area 1).** Before the fix I measured parse plus analysis with a counting allocator: 1 MiB of `,` held 347 MB (peak 429 MB), 1 MiB of `a\n` lines 156 MB, a 1 MiB `go_repository` BUILD 9 MB. All changes are in `<repo>/plugin/src/doccache.rs`:
 - **Size limit:** texts over `MAX_PARSE_BYTES` (1 MiB, same as `world::MAX_READ_BYTES`) or over `MAX_PARSE_TOKENS` (256 Ki lexer tokens) are not parsed or analysed. The token count is only checked for texts over 256 KiB. Such a text is treated as an empty document: no outline, folding or diagnostics, nothing is cached, and the path's older version is dropped. `DocEntry::oversized` marks it. For such a document `latest()` returns `None`, so other files see it as unknown, the same as a file over 1 MiB on disk. A 1 MiB `go_repository` file (about 215k tokens) still parses.
 - **Byte budgets:** each entry gets an estimated size, `parse_weight` (calibrated with the allocator). The document cache is capped at 48 MiB and the syntax cache at 16 MiB of that estimate, on top of the entry counts. The newest entry is always kept.
 - **One parse per document:** when `get` replaces an old version of a path, it also drops the syntax entries that share that version's parse. Typing in a large file now keeps one parse instead of eight.
 - **Tests:**
   - Unit tests: `a_new_version_drops_the_syntax_entry_of_the_old_one`, `texts_too_large_or_too_dense_are_not_parsed_nor_cached`, `the_caches_are_bounded_by_their_estimated_size`, `a_single_entry_over_the_budget_is_still_kept`.
-  - New integration test with a counting allocator, `/Users/sirius/repos/gleisdreieck/plugin/tests/doccache_memory.rs` (`dense_texts_and_edits_of_large_documents_stay_within_budget`). It checks that the 1 MiB dense texts keep under 1 MB with a peak under 32 MB, and that 6 edits of a 1 MiB BUILD keep under 24 MB with one syntax entry.
+  - New integration test with a counting allocator, `<repo>/plugin/tests/doccache_memory.rs` (`dense_texts_and_edits_of_large_documents_stay_within_budget`). It checks that the 1 MiB dense texts keep under 1 MB with a peak under 32 MB, and that 6 edits of a 1 MiB BUILD keep under 24 MB with one syntax entry.
 
 **DEFERRED (other area), cross-area 1, `crates/gd-starlark-syntax/src/parser.rs`:** the parser still has no limit on errors or statements. Text just under my limits can still use a lot of memory: about 256k error tokens means roughly 87 MB kept and over 100 MB peak. Files read from disk by the world (up to 1 MiB) have no token check at all. The parser owner should stop after N errors, the way the nesting limit already does (rest of the text becomes one error).
 
@@ -194,11 +194,11 @@ The aspect-index memory finding is fixed. The 128 MiB budget is still not met: t
 - **gd-index (optional):** a public way to drop the maps would make the engine change cleaner.
 
 Files changed:
-- /Users/sirius/repos/gleisdreieck/crates/gd-sync/src/index_from_graph.rs
-- /Users/sirius/repos/gleisdreieck/crates/gd-sync/src/index_from_graph/tests.rs
-- /Users/sirius/repos/gleisdreieck/crates/gd-sync/tests/memory.rs
-- /Users/sirius/repos/gleisdreieck/crates/gd-sync/tests/perf.rs (label text only)
-- /Users/sirius/repos/gleisdreieck/docs/DESIGN.md
+- <repo>/crates/gd-sync/src/index_from_graph.rs
+- <repo>/crates/gd-sync/src/index_from_graph/tests.rs
+- <repo>/crates/gd-sync/tests/memory.rs
+- <repo>/crates/gd-sync/tests/perf.rs (label text only)
+- <repo>/docs/DESIGN.md
 
 ## gd-engine
 I fixed five of the six findings outright. The reclaim finding (#3) is only half fixed: the engine part is done, but it still needs a host-session token that the plugin has to pass in. gd-engine passes fmt, native and wasm32 clippy, and all 203 unit tests plus `sync_memory_small`. The full `scripts/check.sh gd-engine` stops at the workspace-wide fmt step, only because of unformatted files in `plugin/src/run/{launch,tests}.rs` and `plugin/src/world/tests.rs`.
@@ -240,7 +240,7 @@ Two fixes are in: Bazel errors are now cleared after the plugin is idle-reclaime
 - **DESIGN.md:** add the two keys to the §3.5 storage table and the Appendix A key list.
 - **events:** only if finding 2 should be addressed: the repaint hook described above.
 
-Files: `/Users/sirius/repos/gleisdreieck/plugin/src/effects.rs`, `/Users/sirius/repos/gleisdreieck/plugin/src/effects/tests.rs`. The private target dir is deleted.
+Files: `<repo>/plugin/src/effects.rs`, `<repo>/plugin/src/effects/tests.rs`. The private target dir is deleted.
 
 ## plugin-events
 I fixed the console link finding and confirmed the multi-window one, but that one needs a change in the engine, which I don't own. The `plugin` tests pass and the plugin wasm builds. `scripts/check.sh gleisdreieck` doesn't pass because of other areas' files (details at the end).
@@ -276,9 +276,9 @@ I fixed the console link finding and confirmed the multi-window one, but that on
 - My private target dir is deleted.
 
 Files changed:
-- /Users/sirius/repos/gleisdreieck/plugin/src/events.rs
-- /Users/sirius/repos/gleisdreieck/plugin/src/events/tests.rs
-- /Users/sirius/repos/gleisdreieck/docs/DESIGN.md
+- <repo>/plugin/src/events.rs
+- <repo>/plugin/src/events/tests.rs
+- <repo>/docs/DESIGN.md
 
 ## gd-runtest
 I fixed all four findings and two of the remaining issues listed for this crate. `scripts/check.sh gd-runtest` still exits 1, but only at its workspace-wide `cargo fmt --all --check` step, on `crates/gd-engine/src/sync/job.rs` (another area). I ran the other steps by hand and they pass: `fmt -p gd-runtest`, clippy (native, all targets, and wasm32-wasip2, `-D warnings`), and `cargo test -p gd-runtest`. The plugin's `run::` tests also pass. I did not touch `plugin/**`, so I did not run `build-plugin.sh`. My target dir is deleted.
@@ -342,12 +342,12 @@ I ran `cargo fmt -p gleisdreieck` once; it formats every file in `plugin/`, not 
 5. Upstream OpenIDEA: when a rerun keeps a stale `plugin.operation` parameter (`rerun.ts:252-262`), the host sends neither `run-started` nor `run-exited` (`ops/run.rs:340-381`).
 
 Changed files:
-- /Users/sirius/repos/gleisdreieck/plugin/src/run/launch.rs
-- /Users/sirius/repos/gleisdreieck/plugin/src/run/tests.rs
-- /Users/sirius/repos/gleisdreieck/plugin/src/run/configs.rs
-- /Users/sirius/repos/gleisdreieck/plugin/src/run/launch/tests.rs
-- /Users/sirius/repos/gleisdreieck/plugin/src/run/tests/unit.rs
-- /Users/sirius/repos/gleisdreieck/plugin/src/run/configs/tests.rs
+- <repo>/plugin/src/run/launch.rs
+- <repo>/plugin/src/run/tests.rs
+- <repo>/plugin/src/run/configs.rs
+- <repo>/plugin/src/run/launch/tests.rs
+- <repo>/plugin/src/run/tests/unit.rs
+- <repo>/plugin/src/run/configs/tests.rs
 
 ## plugin-package
 Finding 1 (`bazel_query` was marked `readOnly=true`, so it ran without a trust check): FIXED.
@@ -380,10 +380,10 @@ Cross-area requests:
 - gd-engine owner: run `cargo fmt -p gd-engine`.
 - Runtime e2e: the `mcp-bazel_query` check in `tools/runtime-e2e/tests/m2-sync/m2-sync.mjs` must run in a trusted project, because the tool is now hidden in Restricted Mode.
 
-Files changed: `/Users/sirius/repos/gleisdreieck/plugin/plugin.toml`, `/Users/sirius/repos/gleisdreieck/plugin/src/ui/mcp.rs`, `/Users/sirius/repos/gleisdreieck/plugin/src/ui/mcp/tests.rs`, `/Users/sirius/repos/gleisdreieck/plugin/src/hostio.rs`, `/Users/sirius/repos/gleisdreieck/plugin/src/manifest_lint.rs`
+Files changed: `<repo>/plugin/plugin.toml`, `<repo>/plugin/src/ui/mcp.rs`, `<repo>/plugin/src/ui/mcp/tests.rs`, `<repo>/plugin/src/hostio.rs`, `<repo>/plugin/src/manifest_lint.rs`
 
 ## gd-projectview
-Both findings are fixed in `/Users/sirius/repos/gleisdreieck/crates/gd-projectview/src/model.rs`, and each fix has a regression test. The two depth tests failed on the old code (34 entries instead of 33; 1100 instead of 308). I did not re-run the exponential case on the old code because it needs gigabytes; the reviewer's figures stand for that.
+Both findings are fixed in `<repo>/crates/gd-projectview/src/model.rs`, and each fix has a regression test. The two depth tests failed on the old code (34 entries instead of 33; 1100 instead of 308). I did not re-run the exponential case on the old code because it needs gigabytes; the reviewer's figures stand for that.
 
 How the fix works: the loader now keeps each file's merge steps once, in block order, instead of a merged copy per file. The merged view is built once at the end, under limits. Each limit, when hit, gives an `unresolved_import` problem and the rest is skipped. Normal views behave exactly as before: a file imported twice still merges twice, as in hirschgarten, and all existing import, cycle and testdata tests still pass. The limits are new relative to hirschgarten and are written in the `load` rustdoc in `crates/gd-projectview/src/lib.rs`.
 
@@ -472,12 +472,12 @@ I fixed the semantic-tokens finding in `plugin/src/convert.rs`: parameter uses n
 ## gd-index
 Finding 1 (merge_one drops `build_line` after the first sync): **FIXED**
 - **Confirmed:** `merge_one` had no arm for an Aspect entry merged over an Aspect entry, so it fell through to `_ => new`. `gd_sync::index_from_graph` never sets `build_line`, so from the second sync on the S9 merge and partial syncs wiped the line.
-- **Fix** in `/Users/sirius/repos/gleisdreieck/crates/gd-index/src/lib.rs`:
+- **Fix** in `<repo>/crates/gd-index/src/lib.rs`:
   - New arm `(Aspect, Aspect) => TargetSummary { build_file, build_line, ..new }`.
   - New helper `merge_location` decides file and line together for all merge cases. A missing `build_file` comes from the old entry. The old `build_line` is kept only while both name the same BUILD file, so after a rename like BUILD → BUILD.bazel the old line is dropped. The Aspect/Query arms previously filled the line even when the file changed.
   - The `TargetIndex::merge` doc now describes the aspect-over-aspect case and the location rule.
   - Side cleanup: `merge` no longer clones every newer summary (`n.clone()`); it swaps in an empty placeholder instead.
-- **Regression test:** `tests::merge_aspect_over_aspect_keeps_build_line` in `/Users/sirius/repos/gleisdreieck/crates/gd-index/src/tests.rs`. It covers the line being kept, no stale line after a rename, an external target with no BUILD file, and a later quick sync updating the line, which the next aspect merge then keeps. With the old `_ => new` behaviour put back temporarily, the test failed; with the fix it passes.
+- **Regression test:** `tests::merge_aspect_over_aspect_keeps_build_line` in `<repo>/crates/gd-index/src/tests.rs`. It covers the line being kept, no stale line after a rename, an external target with no BUILD file, and a later quick sync updating the line, which the next aspect merge then keeps. With the old `_ => new` behaviour put back temporarily, the test failed; with the fix it passes.
 
 Remaining issue: 128 MiB memory budget for 50k targets: **DEFERRED** (no change; already in DESIGN.md)
 - gd-index's share is the aspect index, about 50 MiB per 50k targets, and `index_from_graph` already returns it without lookup maps.
@@ -505,7 +505,7 @@ Finding 1 is fixed. The plugin's full test suite passes (290 passed, 0 failed, 6
 - **Fix:** when a label is not in the index, `open_label` now looks in the package's `BUILD`/`BUILD.bazel` for a rule with that name and opens it at that line. This runs before the source-file check, so a rule wins over a path with the same name, as in Bazel.
 - The source-file check now uses `project.stat` and only opens files and symlinks, never a directory. Anything else falls back to `definition()`, which opens the package's BUILD file.
 - I updated the module doc to match.
-- **Test:** `ui::commands::tests::open_label_of_an_unindexed_rule_named_like_a_directory_opens_the_rule` in `/Users/sirius/repos/gleisdreieck/plugin/src/ui/commands/tests.rs`.
+- **Test:** `ui::commands::tests::open_label_of_an_unindexed_rule_named_like_a_directory_opens_the_rule` in `<repo>/plugin/src/ui/commands/tests.rs`.
   - `//broken:java` opens `broken/BUILD` at line 2 and `//broken:cpp` at line 7.
   - A directory that is not a rule (`//broken:data`) opens the BUILD file at line 0.
   - `//broken:java/A.java` still opens the file.
@@ -617,9 +617,9 @@ DESIGN Appendix B now has verdicts for U-2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 18
 The private target directory is deleted and the IDE servers and the Bazel servers I started are stopped. The `/tmp/gd-rt-final` copies (717 MB) are kept for re-runs.
 
 Files:
-- /Users/sirius/repos/gleisdreieck/docs/runtime-verification.md
-- /Users/sirius/repos/gleisdreieck/docs/DESIGN.md
-- /Users/sirius/repos/gleisdreieck/docs/IFACE-CHANGES.md
-- /Users/sirius/repos/gleisdreieck/tools/runtime-e2e/tests/final/m3-final.mjs
-- /Users/sirius/repos/gleisdreieck/tools/runtime-e2e/tests/final/u3-web.mjs
-- /Users/sirius/repos/gleisdreieck/target/runtime-shots/final/ (evidence)
+- <repo>/docs/runtime-verification.md
+- <repo>/docs/DESIGN.md
+- <repo>/docs/IFACE-CHANGES.md
+- <repo>/tools/runtime-e2e/tests/final/m3-final.mjs
+- <repo>/tools/runtime-e2e/tests/final/u3-web.mjs
+- <repo>/target/runtime-shots/final/ (evidence)

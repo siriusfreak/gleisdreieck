@@ -29,8 +29,8 @@
 #   --launcher-sums F    the launcher pin (default: packaging/launcher-v1.sha256 of the source being built)
 #   --pin                launcher: write the pin file (packaging/launcher-v1.sha256 in this checkout) instead of
 #                        requiring equality with it
-#   --repo OWNER/NAME    GitHub repository of the releases (default: $GD_RELEASE_REPO or gleisdreieck/gleisdreieck)
-#   --tap OWNER/NAME     Homebrew tap of the rendered formulas (default: $GD_RELEASE_TAP or gleisdreieck/tap)
+#   --repo OWNER/NAME    GitHub repository of the releases (default: $GD_RELEASE_REPO or siriusfreak/gleisdreieck)
+#   --tap OWNER/NAME     Homebrew tap of the rendered formulas (default: $GD_RELEASE_TAP or siriusfreak/tap)
 #   --base-url URL       download base for the formulas (default: https://github.com/<repo>/releases/download);
 #                        file:// URLs are fine for local tap tests
 #   --offline            pass --offline to cargo (also: GD_RELEASE_OFFLINE=1)
@@ -75,7 +75,7 @@ sum_of() { awk -v n="$2" '{ f=$2; sub(/^\*/, "", f); if (f == n) { print $1; exi
 CMD="$1"; shift
 
 TAG="" REF="" GIT="$ROOT" VERSION="" TRIPLES="" OUT="$ROOT/dist" LAUNCHER_DIR="" LAUNCHER_SUMS="" PIN=0
-REPO="${GD_RELEASE_REPO:-gleisdreieck/gleisdreieck}" TAP="${GD_RELEASE_TAP:-gleisdreieck/tap}" BASE_URL=""
+REPO="${GD_RELEASE_REPO:-siriusfreak/gleisdreieck}" TAP="${GD_RELEASE_TAP:-siriusfreak/tap}" BASE_URL=""
 OFFLINE="${GD_RELEASE_OFFLINE:-0}" VERIFY_DIR="" BUILD_ID=""
 while [ $# -gt 0 ]; do
     case "$1" in

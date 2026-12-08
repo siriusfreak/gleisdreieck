@@ -1,0 +1,248 @@
+# gleisdreieck user guide
+
+gleisdreieck adds Bazel support to [OpenIDEA](https://github.com/l0ng-ai/openidea): project sync with the IntelliJ
+aspect, a Bazel targets tool window, run/test/debug with a test tree, run gutters in BUILD files, build problems in the
+editor, and editing support for Starlark (`BUILD`, `.bzl`, `MODULE.bazel`), `.bazelproject`, `.bazelrc` and
+`.bazelversion`. It is a port of JetBrains' [hirschgarten](https://github.com/JetBrains/hirschgarten) Bazel plugin.
+
+It has two parts:
+
+- **The plugin** `gleisdreieck.bazel` (WebAssembly, runs inside OpenIDEA). This is all you need for small and medium
+  repositories.
+- **gleisdreieck-daemon** (optional, a native program you install separately). It indexes very large repositories
+  outside the IDE. See [Large repositories](#large-repositories-gleisdreieck-daemon).
+
+Contents: [Requirements](#requirements) · [Install the plugin](#install-the-plugin) ·
+[Permissions](#permissions-to-approve) · [Project view](#the-project-view-bazelproject) · [Sync](#sync) ·
+[Run, test, debug](#run-test-and-debug) · [Editing](#editing-bazel-files) ·
+[Large repositories](#large-repositories-gleisdreieck-daemon) · [Query server](#query-server-qob-and-the-main-lane-cost) ·
+[Settings](#settings) · [Known limitations](#known-limitations) · [Troubleshooting](#troubleshooting)
+
+## Requirements
+
+| | |
+|---|---|
+| OpenIDEA | **0.1.58 or later** (stable channel; plugin API 1.21) |
+| Bazel | 7.x or 8.x (Bazel 8.2 is what we test with); `bazel` or `bazelisk` on the `PATH` the IDE sees |
+| Platforms | the plugin runs wherever OpenIDEA runs. The daemon: macOS 11+ (Apple silicon, Intel) and Linux x86-64/ARM64 with glibc 2.30+; other systems build it from source. Windows: in-IDE engine only |
+
+Open the **Bazel workspace directory** (the one with `MODULE.bazel` or `WORKSPACE`) as the project. A project opened
+below the workspace root works too; a project that contains the workspace in a subdirectory does not.
+
+## Install the plugin
+
+**If you want the daemon, install it first** ([below](#large-repositories-gleisdreieck-daemon)), then the plugin. The
+reason is that OpenIDEA pins a `process:` permission to the program's file at the moment you approve it.
+
+1. Settings › Plugins › Available: search for **Bazel (gleisdreieck)** and install it.
+2. Or download `gleisdreieck.bazel-<version>.oiplugin` from the
+   [GitHub releases](https://github.com/siriusfreak/gleisdreieck/releases) and use Settings › Plugins ›
+   *Install Plugin from Package File…*. The package is signed by the publisher `gleisdreieck`; the install page says so.
+3. Approve the permissions you want (next section). You can change them later in Settings › Plugins, or with the
+   command *Bazel: Grant Permissions…*.
+
+## Permissions to approve
+
+Required (low risk): `project.read`, `events`, `storage`. Everything else is optional; a feature whose permission is
+missing tells you which one it needs and offers [Grant access].
+
+| Permission | Why | Without it |
+|---|---|---|
+| `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
+| `project.write` | Writes the IntelliJ aspect into `.bazelbsp/`, the default project view, and the Java/Python language-server files (`.project`, `.classpath`, `pyrightconfig.json`) | Sync uses `bazel query` only: targets, but no libraries, source roots or test data |
+| `fs.read:/private/var/tmp` (macOS) / `fs.read:~/.cache/bazel` (Linux) | Reads sync results, test reports and compiler messages from Bazel's output directory | Slower sync through `query`; fewer test details |
+| `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
+| `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
+| `clipboard` | Copy Target Label | — |
+| `process:buildifier` | Formats Starlark files with buildifier (after selecting the plugin formatter) | No formatting |
+| `lsp:jdtls` | Reloads the Java language server after a sync | Reload it yourself |
+| `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
+| `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
+| `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
+
+The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
+
+## The project view (`.bazelproject`)
+
+The project view decides which part of the repository the IDE imports. The plugin looks for it in this order: the
+setting `projectViewFile`, `.bazelproject`, `projectview.bazelproject`, `.bazelbsp/.bazelproject`. If none exists and
+`project.write` is granted, the first sync creates `.bazelbsp/.bazelproject` (from `tools/intellij/.managed.bazelproject`
+when the repository has one). Commands: *Bazel: Open Project View File*, *Use This Project View*, *Add to Project View
+Directories*, *Exclude from Project View Directories*.
+
+```
+directories:
+  services/payments
+  libs/common
+  -libs/common/legacy        # excluded
+
+targets:
+  //services/payments/...
+
+derive_targets_from_directories: true
+build_flags:
+  --config=dev
+```
+
+The editor completes and checks the section names, directories and labels, and shows documentation on hover.
+
+## Sync
+
+- On open, the plugin runs a **quick sync** (`bazel query`: targets and packages, a few seconds), then a **full sync**
+  (a build with the IntelliJ aspect: libraries, source roots, generated sources, Python paths, test data) when
+  `project.write` is granted. `syncOnOpen = ifNeeded` (default) skips the full sync when nothing relevant changed.
+- *Bazel: Sync Project* runs a full sync; *Build and Sync Project* also builds the IDE output group; *Sync Selected
+  Packages* syncs only the packages you pick; *Refresh Target List (query)* only re-runs the query.
+- `autoSync` (default `notify`) tells you when BUILD files changed; `partial` syncs the changed packages by itself.
+- Progress and Bazel's output are in the **Bazel** output channel (*Bazel: Show Log*). *Cancel Running Bazel Command*
+  stops the current command.
+- After the first sync, a notification offers *Apply Recommended IDE Settings* and *Add Generated Files to
+  .gitignore* (`.bazelbsp/`, the language-server files).
+
+## Run, test and debug
+
+- **Targets tool window** (right side, *Bazel*): the targets of the project view by package, with build/test/run actions
+  and *Copy Label*. **Search Everywhere › Bazel Targets** finds any target.
+- **Gutters**: ▶ next to each target in BUILD files, and a Bazel marker in source files (Java, Kotlin, Scala, Python,
+  Go, C/C++) that belong to a synced target, with Build/Test/Run/Debug and *Save as Run Configuration*.
+- **Run configurations**: every test and binary target is listed as a detected configuration (`bz-t-…`, `bz-r-…`,
+  up to `maxRunConfigurations`). The **Bazel** configuration type lets you save your own: mode, targets, Bazel flags,
+  program arguments, test filter, environment, debug port.
+- **Test tree**: test runs show a tree of test cases from Bazel's output and `test.xml`, with links to failures.
+- **Debug**: Java/Kotlin targets debug with JDWP: select the configuration and press **Debug**; the IDE attaches when
+  Bazel prints the "Listening for transport" line (port `javaDebugPort`, default 5005). Gutters cannot start a debug
+  session; their *Debug…* entry opens the configuration so you can press Debug.
+- **Run Anything**: type `bazel build //foo:bar`, `bazel test …`, `bazel run …`, `bazel query …` or `bazel sync`.
+- **Build**: *Build Target…*, *Build Targets of Current File*, *Build Selected Packages*, *Build Project View Targets*.
+  Compiler errors appear in the Problems view and in the editor.
+
+## Editing Bazel files
+
+Starlark files get syntax highlighting, completion of rules, attributes, labels and `load()` symbols, go to definition
+(across `load()` and into external repositories after a sync), hover documentation for built-in rules and functions,
+diagnostics, signature help, rename of local symbols, links for labels, and formatting through buildifier.
+`.bazelrc` files get completion and documentation of commands, `--config` names and flags; `.bazelversion` gets
+version checks. *Bazel: Open Label…*, *Jump to BUILD File* and *New Bazel Package…* help with navigation.
+
+## Large repositories (gleisdreieck-daemon)
+
+For repositories with hundreds of thousands to millions of targets, install **gleisdreieck-daemon**. It keeps an
+on-disk index outside the IDE, runs syncs in shards, and answers target searches in milliseconds; one daemon serves
+every IDE window of a workspace. Install it **before** the plugin:
+
+```sh
+# macOS and Linux
+curl -fsSL https://github.com/siriusfreak/gleisdreieck/releases/latest/download/install.sh | sh
+# or Homebrew
+brew install siriusfreak/tap/gleisdreieck-launcher siriusfreak/tap/gleisdreieck-daemon
+```
+
+Full instructions, Cargo builds, running it as a login service (then the plugin needs no `process:` permission),
+remote projects and troubleshooting: [`daemon-install.md`](daemon-install.md).
+
+With the setting `engine = auto` (default) the plugin uses the daemon whenever it is reachable and its in-IDE engine
+otherwise; the status bar tooltip says which (`Engine: daemon 0.1.0 (pid …)`). Commands: *Show Daemon Status*,
+*Connect to Daemon*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *Rebuild Target Index*.
+
+**Large-repo mode.** When the estimated analysis closure of the project view is above `largeRepoTargets` (default
+100 000 targets), a full aspect sync needs an explicit scope in the project view (`directories:`/`targets:`), and the
+targets view shows the project scope by default. *Bazel: Suggest Project View Scope* proposes one (opened as an unsaved
+document for you to review). Target search and the index still cover the whole repository. For a file outside the
+synced scope, *Bazel: Analyse Current File* analyses just that file's targets (`analysisOnOpen`: `off`, `ask`
+(default), `auto`).
+
+## Query server (`qob`) and the main-lane cost
+
+The daemon indexes the repository with `bazel query`. Setting **`queryServer`**:
+
+- `main` (the default; `auto` means `main`): the daemon uses **your** Bazel server. No second Bazel process, no second
+  copy of external repositories. The cost: after a full index your Bazel server keeps every package loaded, and Bazel
+  re-checks all of them, and every file their globs match, before **each** later command in that workspace: your
+  terminal builds, IDE builds and tests, and the daemon's own updates. The cost lasts until the Bazel server restarts.
+- `separate` ("qob", query output base): a second Bazel server with its own output base under the daemon's state
+  directory. Your commands pay nothing; the price is a second JVM while indexing (heap `qob_heap_mib`, by default the
+  smaller of 25 % of RAM and 8 GiB; it exits 10 minutes after the last query), repository rules running a second time
+  (downloads are shared through the repository cache) and more disk.
+
+Measured on synthetic benchmark repositories (Apple M1 Max, Bazel 8.2.0; release-gate round 6):
+
+| | `main` (default) | `separate` (qob) |
+|---|---|---|
+| Extra time per Bazel command after a full index, 100 000 targets | about +0.12 s | none |
+| Same, 1 000 000 targets, 3.8 million source files | **+2.2 to +2.4 s** | none (−3 to +16 ms, noise) |
+| Full index, 1 000 000 targets | 62–84 s | 41–52 s |
+| Index updated after you save a BUILD file | about 2.6 s | about 0.25 s |
+| Analyse one file outside the scope | about 3.1 s | about 0.8 s |
+
+The cost grows with the number of source files, so real repositories can be slower. **Use `separate` in repositories
+above about 200 000 targets if your own Bazel commands feel slower after indexing.** Set it in the plugin settings or
+for the whole workspace in `~/.config/gleisdreieck/daemon.toml` (`[settings] query_server = "separate"`). If you stay on
+`main`, `common --watchfs` in your `.bazelrc` reduces the cost in our smaller tests (not yet measured at 1 M targets).
+
+## Settings
+
+Settings › Plugins › Bazel (gleisdreieck), or *Bazel: Settings*. The most useful ones:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `bazelProgram` | `auto` | `bazel`, `bazelisk`, or the first one granted |
+| `syncOnOpen` | `ifNeeded` | `ifNeeded`, `always`, `never` |
+| `infoSource` | `auto` | how aspect results are read: from the output base (needs the `fs.read:` grant) or through `bazel query` |
+| `autoSync` | `notify` | `off`, `notify`, `partial` |
+| `buildOnSync` | `false` | add the IDE build output group to every sync |
+| `extraBazelFlags` | `[]` | appended to your build/test/run commands |
+| `testOutput` | `all` | `--test_output` of test configurations |
+| `javaDebugPort` | `5005` | JDWP port for Debug |
+| `projectViewFile` | empty | project-relative path of the project view |
+| `engine` | `auto` | `auto`, `daemon`, `inIde` |
+| `largeRepoTargets` | `100000` | large-repo mode threshold (analysis closure) |
+| `analysisOnOpen` | `ask` | analyse files outside the scope: `off`, `ask`, `auto` |
+| `queryServer` | `auto` | `main` or `separate` ([above](#query-server-qob-and-the-main-lane-cost)) |
+| `allowBazelShutdown` | `ask` | may the daemon shut down your Bazel server when its heap is nearly full |
+| `daemonIdleExitMinutes` | `30` | the daemon exits after this long without IDE windows and jobs |
+
+## Known limitations
+
+Most limitations need changes in OpenIDEA's plugin API. They are filed upstream; the full list is in
+[`UPSTREAM.md`](UPSTREAM.md).
+
+- **Project structure**: OpenIDEA's Project Structure (source roots, libraries, module JDK) cannot be set by a plugin.
+  The plugin writes `.classpath`/`.project` and `pyrightconfig.json` for the language servers instead
+  ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)).
+- **Debug** works for JVM targets only, and not from gutters
+  ([#8403](https://github.com/l0ng-ai/openidea/issues/8403), [#8413](https://github.com/l0ng-ai/openidea/issues/8413)).
+- **Run configurations** may be stale until the IDE re-lists them, for example after a sync
+  ([#8404](https://github.com/l0ng-ai/openidea/issues/8404)); saved configurations of the Bazel type have no test tree or
+  Rerun Failed ([#8415](https://github.com/l0ng-ai/openidea/issues/8415)).
+- **The IDE's own ▶ gutter** on Java/Kotlin/Python/Go tests still runs the IDE's runner, not Bazel; the Bazel marker
+  appears next to it ([#8411](https://github.com/l0ng-ai/openidea/issues/8411)). After a sync, a corrected Bazel marker
+  appears on the next edit or focus of the file ([#8446](https://github.com/l0ng-ai/openidea/issues/8446)).
+- **Find Usages** for Starlark symbols, BUILD files in the document index, indentation rules for Starlark
+  ([#8408](https://github.com/l0ng-ai/openidea/issues/8408), [#8401](https://github.com/l0ng-ai/openidea/issues/8401),
+  [#8402](https://github.com/l0ng-ai/openidea/issues/8402)).
+- **Coverage** is not shown in the Coverage tool window ([#8412](https://github.com/l0ng-ai/openidea/issues/8412)).
+- **Output directory access** uses a broad `fs.read:` grant, because a plugin cannot ask for the path Bazel reports at
+  runtime ([#8406](https://github.com/l0ng-ai/openidea/issues/8406)).
+- **Long syncs and several windows**: progress cannot span calls, and processes belong to the window that started them
+  ([#8405](https://github.com/l0ng-ai/openidea/issues/8405), [#8416](https://github.com/l0ng-ai/openidea/issues/8416)).
+- **Daemon installation** is manual (no plugin-provided downloads, [#8407](https://github.com/l0ng-ai/openidea/issues/8407)).
+  If you install the daemon after the plugin, re-select `process:gleisdreieck-daemon` in Settings › Plugins
+  ([#8445](https://github.com/l0ng-ai/openidea/issues/8445)); a replaced launcher must be approved again
+  ([#8440](https://github.com/l0ng-ai/openidea/issues/8440)). Windows has no daemon yet
+  ([#8443](https://github.com/l0ng-ai/openidea/issues/8443)).
+- **Daemon responsiveness**: the plugin polls the daemon from timers because a plugin cannot wait for socket data
+  ([#8438](https://github.com/l0ng-ai/openidea/issues/8438), [#8439](https://github.com/l0ng-ai/openidea/issues/8439),
+  [#8444](https://github.com/l0ng-ai/openidea/issues/8444)). On 1 M-target repositories under heavy Bazel load, an
+  editor request can occasionally take longer than 50 ms during a sync.
+- The daemon binaries are **not signed by Apple**; use `install.sh` or Homebrew on macOS (see
+  [`daemon-install.md`](daemon-install.md)).
+
+## Troubleshooting
+
+- **Nothing happens on open**: check that the project root has `MODULE.bazel`/`WORKSPACE`, and that `process:bazel` or
+  `process:bazelisk` is granted (*Bazel: Grant Permissions…*). *Bazel: Status…* shows the state.
+- **"bazel not found"**: the IDE's `PATH` may differ from your shell's (an IDE started from the Dock on macOS). Choose
+  the program file for the permission in Settings › Plugins.
+- **Bazel's output and the plugin's log**: *Bazel: Show Log*; the daemon's log: *Bazel: Show Daemon Log*.
+- **Daemon problems**: [`daemon-install.md` › Troubleshooting](daemon-install.md#troubleshooting).
+- Bugs and feature requests: [GitHub issues](https://github.com/siriusfreak/gleisdreieck/issues).

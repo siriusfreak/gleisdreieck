@@ -26,6 +26,7 @@
 //! daemon-e2e bench ensure --engine <gleisdreieckd> --workspace <ws> --homes <dir> --scale <s> --out <results.tsv>
 //!                      [--runs 5] [--running 3]                                  (ensure cold/running, warm FS cache)
 //! daemon-e2e bench closure --ndjson <main.ndjson> --scope-packages <n> [--skip-packages <n>]   (S-2 closure)
+//! daemon-e2e bench daemon-log --home <HOME> --workspace <ws> --out <file>      (copy that workspace's daemon log)
 //! ```
 //!
 //! Results files are TSV, or the `{"id","value","unit","note"}` JSON lines of the WP23 harness (`GD_PERF_OUT`); its
@@ -181,6 +182,36 @@ pub fn t3_main_limit(base: f64, main_tax_ms: Option<f64>, tax_guard_ms: Option<f
             base + guard / 1000.0,
             format!("limit = {} s + the main_tax guard {} ms (main_tax not measured)", fmt_num(base), fmt_num(guard)),
         ),
+    }
+}
+
+/// The gate of `t3_one_file_main` over several runs (gate G6-1): each value against its base limit plus the main tax
+/// of its own results file ([`t3_main_limit`]; a file without one: the tax guard). Of several values, the one with the
+/// least margin gates. `(gating value, its limit, how)`; without values the limit of the largest tax seen (one run).
+pub fn t3_main_gate(
+    base: f64,
+    t3: &[Measurement],
+    tax_of: &BTreeMap<u32, f64>,
+    tax_guard_ms: Option<f64>,
+) -> (Option<Measurement>, f64, String) {
+    let mut best: Option<(Measurement, f64, String)> = None;
+    for m in t3 {
+        let (l, how) = t3_main_limit(base, tax_of.get(&m.source).copied(), tax_guard_ms);
+        let worse = best.as_ref().is_none_or(|(b, bl, _)| {
+            let (margin, old) = (m.value - l, b.value - bl);
+            margin > old || (old.is_nan() && !margin.is_nan())
+        });
+        if worse {
+            best = Some((m.clone(), l, how));
+        }
+    }
+    match best {
+        Some((m, l, how)) => (Some(m), l, how),
+        None => {
+            let any = tax_of.values().copied().fold(None, |a: Option<f64>, v| Some(a.map_or(v, |a| a.max(v))));
+            let (l, how) = t3_main_limit(base, any, tax_guard_ms);
+            (None, l, how)
+        }
     }
 }
 
@@ -796,12 +827,22 @@ pub struct Measurement {
     pub unit: String,
     /// Free text.
     pub note: String,
+    /// The results file the value came from (`bench report`: 1-based position of the file; 0 = not known, e.g. one
+    /// run). Values measured together share it: `t3_one_file_main` is gated with the `main_tax` of its own run
+    /// (gate G6-1). Not written to results files.
+    pub source: u32,
 }
 
 impl Measurement {
     /// A measurement.
     pub fn new(id: &str, scale: &str, value: f64, unit: &str, note: &str) -> Self {
-        Measurement { id: id.into(), scale: scale.into(), value, unit: unit.into(), note: note.into() }
+        Measurement { id: id.into(), scale: scale.into(), value, unit: unit.into(), note: note.into(), source: 0 }
+    }
+
+    /// The same measurement, from results file `source`.
+    pub fn in_source(mut self, source: u32) -> Self {
+        self.source = source;
+        self
     }
 
     fn tsv(&self) -> String {
@@ -827,7 +868,7 @@ pub fn parse_results(text: &str) -> Result<Vec<Measurement>, String> {
                 return Err(format!("line {}: JSON result without a numeric value", n + 1));
             };
             let (id, note) = harness_id(&s("id"), &s("note"));
-            out.push(Measurement { id, scale: s("scale"), value, unit: s("unit"), note });
+            out.push(Measurement { id, scale: s("scale"), value, unit: s("unit"), note, source: 0 });
             continue;
         }
         if line.starts_with("PERF ") {
@@ -844,6 +885,7 @@ pub fn parse_results(text: &str) -> Result<Vec<Measurement>, String> {
             value,
             unit: f.get(3).copied().unwrap_or("").into(),
             note: f.get(4).copied().unwrap_or("").into(),
+            source: 0,
         });
     }
     Ok(out)
@@ -970,12 +1012,23 @@ pub fn quiet_state(results: &[Measurement]) -> Quiet {
 pub fn evaluate(results: &[Measurement], scale: Scale, mode: Mode) -> (Vec<Row>, Vec<Measurement>) {
     // id -> (the measurement that gates, every value of the id in input order)
     let mut by_id: BTreeMap<String, (Measurement, Vec<f64>)> = BTreeMap::new();
+    // Gate G6-1: `t3_one_file_main` pairs with the `main_tax` of its own results file (§1.4: "measured in the same
+    // run"), not with whichever tax a merged report keeps. source → largest main tax of that file; every T3 value.
+    let mut tax_of: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut t3_main: Vec<Measurement> = Vec::new();
     for m in results {
         let id = canonical_id(&m.id, &m.note);
         let mut m = m.clone();
         if id != m.id {
             m.note = format!("{} (as `{}`)", m.note, m.id);
             m.id = id.clone();
+        }
+        if id == "main_tax" && m.value.is_finite() {
+            let t = tax_of.entry(m.source).or_insert(m.value);
+            *t = t.max(m.value);
+        }
+        if id == "t3_one_file_main" {
+            t3_main.push(m.clone());
         }
         let value = m.value;
         match by_id.get_mut(&id) {
@@ -1012,21 +1065,32 @@ pub fn evaluate(results: &[Measurement], scale: Scale, mode: Mode) -> (Vec<Row>,
     let mut rows = Vec::new();
     let mut used = BTreeSet::new();
     let tax_guard = BUDGETS.iter().find(|b| b.id == "main_tax").and_then(|b| b.limit(scale, mode));
-    let main_tax = by_id.get("main_tax").map(|m| m.value);
     for bud in BUDGETS {
         let mut limit = bud.limit(scale, mode);
         let mut limit_note = None;
+        let mut gating = None;
         if bud.id == "t3_one_file_main"
-            && let Some(l) = limit
+            && let Some(base) = limit
         {
-            let (l, how) = t3_main_limit(l, main_tax, tax_guard);
+            let (m, l, how) = t3_main_gate(base, &t3_main, &tax_of, tax_guard);
             limit = Some(l);
             limit_note = Some(how);
+            gating = m;
         }
         let bound_id = format!("{}:bound", bud.id);
         let upper_id = format!("{}:upper", bud.id);
         let get = |k: &str| by_id.get(k).cloned();
-        let (exact, bound, upper) = (get(bud.id), get(&bound_id), get(&upper_id));
+        let exact = match (gating, get(bud.id)) {
+            // The value with the least margin against its own run's limit gates; the note keeps every value.
+            (Some(mut g), Some(all)) => {
+                if let Some(i) = all.note.find(" [worst of ") {
+                    g.note = format!("{}{}", g.note, all.note.get(i..).unwrap_or(""));
+                }
+                Some(g)
+            }
+            (_, all) => all,
+        };
+        let (bound, upper) = (get(&bound_id), get(&upper_id));
         for (k, m) in [(bud.id.to_string(), &exact), (bound_id, &bound), (upper_id, &upper)] {
             if m.is_some() {
                 used.insert(k);
@@ -3234,8 +3298,26 @@ impl Args {
     }
 }
 
-const USAGE: &str = "usage: daemon-e2e bench budgets|report|measure|rss|quiet|share|tax|rpc|steady|jobs|ensure|closure … \
-(see tools/daemon-e2e/src/bench.rs, jobs.rs)";
+const USAGE: &str = "usage: daemon-e2e bench budgets|report|measure|rss|quiet|share|tax|rpc|steady|jobs|ensure|closure|\
+daemon-log … (see tools/daemon-e2e/src/bench.rs, jobs.rs)";
+
+/// The daemon log of workspace `ws` under `home` (`<state>/log/daemon.log`, the state directory as the daemon derives
+/// it from the canonical workspace root: `${XDG_CACHE_HOME:-<home>/.cache}/gleisdreieck/ws/<w16>`, or
+/// `$GLEISDREIECK_STATE_DIR`). One HOME can hold the state of several workspaces (gate G6-2: `perf-daemon.sh` with the
+/// R100k and R1M workspaces in one `--work`), so the log is found by the workspace's hash, never by a glob.
+pub fn daemon_log_path(
+    home: &str,
+    ws: &Path,
+    xdg_cache_home: Option<&str>,
+    state_override: Option<&str>,
+) -> Result<PathBuf, String> {
+    let canon = fs::canonicalize(ws).map_err(|e| format!("{}: {e}", ws.display()))?;
+    let state = gd_proto::paths::state_dir(
+        &gd_proto::paths::StateDirEnv { override_dir: state_override, xdg_cache_home, home, non_local_uid: None },
+        &canon.to_string_lossy(),
+    );
+    Ok(PathBuf::from(state).join("log").join("daemon.log"))
+}
 
 /// Entry point of `daemon-e2e bench <args>`; returns the process exit code.
 pub fn cli(args: &[String]) -> i32 {
@@ -3305,9 +3387,10 @@ fn run(args: &[String]) -> Result<i32, String> {
                 None => Mode::Ref,
             };
             let mut all = Vec::new();
-            for p in &a.positional {
+            for (i, p) in a.positional.iter().enumerate() {
                 let text = fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
-                all.extend(parse_results(&text)?);
+                let source = u32::try_from(i + 1).unwrap_or(u32::MAX);
+                all.extend(parse_results(&text)?.into_iter().map(|m| m.in_source(source)));
             }
             let quiet = quiet_state(&all);
             let (rows, extra) = evaluate(&all, scale, mode);
@@ -3393,6 +3476,16 @@ fn run(args: &[String]) -> Result<i32, String> {
             };
             println!("{}", quiet_line(&quiet_state(&ms)));
             append_results(&out, &ms)?;
+            Ok(0)
+        }
+        "daemon-log" => {
+            let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+            let (xdg, over) = (env("XDG_CACHE_HOME"), env("GLEISDREIECK_STATE_DIR"));
+            let log =
+                daemon_log_path(a.req("--home")?, Path::new(a.req("--workspace")?), xdg.as_deref(), over.as_deref())?;
+            let out = a.req("--out")?;
+            fs::copy(&log, out).map_err(|e| format!("{}: {e}", log.display()))?;
+            eprintln!("bench: daemon log {} -> {out}", log.display());
             Ok(0)
         }
         "share" => {
@@ -3790,6 +3883,100 @@ mod tests {
         let get = |id: &str| BUDGETS.iter().find(|b| b.id == id).copied().unwrap();
         assert_eq!(get("t3_one_file_main").limit(Scale::R5m, Mode::Ref), None);
         assert_eq!(get("t3_one_file").limit(Scale::R1m, Mode::Ref), Some(T3_GUARD_S));
+    }
+
+    /// Gate G6-1: in a merged report, `t3_one_file_main` is gated with the main tax of the run (results file) that
+    /// measured it. Round 6 R1M: the perf run measured T3 3.10 s with main_tax 2 159 ms (limit 3.66 s); the harness's
+    /// 2 372 ms (limit 3.87 s) must not stand in for it.
+    #[test]
+    fn merged_t3_main_uses_the_tax_of_its_own_run() {
+        let row = |ms: &[Measurement]| {
+            let (rows, _) = evaluate(ms, Scale::R1m, Mode::Ref);
+            rows.into_iter().find(|r| r.budget.id == "t3_one_file_main").unwrap()
+        };
+        let t3 = |v: f64, src: u32| Measurement::new("t3_one_file_main", "R1M", v, "s", "lane=main").in_source(src);
+        let tax = |v: f64, src: u32| Measurement::new("main_tax", "R1M", v, "ms", "").in_source(src);
+        let r = row(&[t3(3.10, 1), tax(2159.0, 1), tax(2372.0, 2)]);
+        assert!((r.limit.unwrap() - 3.659).abs() < 1e-9, "{:?}", r.limit);
+        assert_eq!(r.status, Status::Pass);
+        assert!(r.measured.unwrap().note.contains("main_tax 2159 ms"));
+        // Order of the files does not matter.
+        let r = row(&[tax(2372.0, 1), t3(3.10, 2), tax(2159.0, 2)]);
+        assert!((r.limit.unwrap() - 3.659).abs() < 1e-9, "{:?}", r.limit);
+        // A value that passes with the other run's tax but not with its own is a miss.
+        let r = row(&[t3(3.80, 1), tax(2159.0, 1), tax(2372.0, 2)]);
+        assert_eq!((r.status, r.limit.map(|l| (l * 1000.0).round())), (Status::Miss, Some(3659.0)));
+        // Two runs: the one with the least margin gates (3.40 against 1.5 + 1.8 = 3.30 s), not the largest value.
+        let r = row(&[t3(3.50, 1), tax(2300.0, 1), t3(3.40, 2), tax(1800.0, 2)]);
+        assert_eq!(r.status, Status::Miss);
+        let m = r.measured.unwrap();
+        assert_eq!((m.value, m.source), (3.40, 2));
+        assert!(m.note.contains("[worst of 2 values: 3.50, 3.40]"), "{}", m.note);
+        assert!((r.limit.unwrap() - 3.3).abs() < 1e-9);
+        // A run without a main tax: the tax guard stands in, never another run's tax.
+        let r = row(&[t3(3.70, 1), tax(1000.0, 2)]);
+        assert_eq!((r.status, r.limit), (Status::Pass, Some(4.5)));
+        assert!(r.measured.unwrap().note.contains("main_tax not measured"));
+        // `bench report` numbers the files it merges.
+        let dir = tmp("g6-1");
+        let (a, b) = (dir.join("perf.tsv"), dir.join("harness.tsv"));
+        append_results(&a, &[t3(3.10, 0), tax(2159.0, 0)]).unwrap();
+        append_results(&b, &[tax(2372.0, 0)]).unwrap();
+        let md = dir.join("r.md");
+        let v: Vec<String> = ["report", "--scale", "R1M", "--markdown-out"]
+            .iter()
+            .map(|s| s.to_string())
+            .chain([md.display().to_string(), a.display().to_string(), b.display().to_string()])
+            .collect();
+        cli(&v);
+        let text = fs::read_to_string(&md).unwrap();
+        let line = text.lines().find(|l| l.contains("t3_one_file_main")).unwrap();
+        assert!(line.contains("main_tax 2159 ms") && !line.contains("2372"), "{line}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Gate G6-2: one HOME with the state of two workspaces (R100k and R1M in one `perf-daemon.sh --work`); the log
+    /// of each is found by its workspace's hash (a `ws/*/log/daemon.log` glob matched both and the copy failed).
+    #[test]
+    fn daemon_log_is_found_by_the_workspace_hash() {
+        let dir = tmp("g6-2");
+        let home = dir.join("home");
+        let mut logs = Vec::new();
+        for name in ["gen-R100k", "gen-R1M"] {
+            let ws = dir.join(name).join("workspace");
+            fs::create_dir_all(&ws).unwrap();
+            fs::write(ws.join("MODULE.bazel"), "").unwrap();
+            let canon = fs::canonicalize(&ws).unwrap();
+            let w16 = gd_proto::paths::hash16(&canon.to_string_lossy());
+            let state = home.join(".cache/gleisdreieck/ws").join(&w16);
+            fs::create_dir_all(state.join("log")).unwrap();
+            fs::write(state.join("log/daemon.log"), format!("log of {name}\n")).unwrap();
+            let got = daemon_log_path(&home.to_string_lossy(), &ws, None, None).unwrap();
+            assert_eq!(got, state.join("log/daemon.log"));
+            logs.push((ws, name));
+        }
+        for (ws, name) in &logs {
+            let out = dir.join(format!("{name}-daemon.log"));
+            let v: Vec<String> = ["daemon-log", "--home"]
+                .iter()
+                .map(|s| s.to_string())
+                .chain([home.display().to_string(), "--workspace".into(), ws.display().to_string()])
+                .chain(["--out".into(), out.display().to_string()])
+                .collect();
+            assert_eq!(cli(&v), 0);
+            assert_eq!(fs::read_to_string(&out).unwrap(), format!("log of {name}\n"));
+        }
+        let xdg = daemon_log_path("/h", &logs[0].0, Some("/x/"), None).unwrap();
+        assert!(xdg.starts_with("/x/gleisdreieck/ws/"), "{}", xdg.display());
+        assert_eq!(daemon_log_path("/h", &logs[0].0, None, Some("/s")).unwrap(), PathBuf::from("/s/log/daemon.log"));
+        // A workspace without a daemon state: an error, not someone else's log.
+        let v: Vec<String> = ["daemon-log", "--home", "/nonexistent-home", "--workspace"]
+            .iter()
+            .map(|s| s.to_string())
+            .chain([logs[0].0.display().to_string(), "--out".into(), dir.join("x.log").display().to_string()])
+            .collect();
+        assert_eq!(cli(&v), 2);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

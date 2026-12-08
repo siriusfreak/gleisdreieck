@@ -18,7 +18,7 @@ const ws = execFileSync("realpath", [join(work, "ws")]).toString().trim();
 if (existsSync(sock)) unlinkSync(sock);
 const srv = spawn("python3", ["-I", join(here, "spike_server.py"), "--sock", sock], { stdio: "ignore", detached: true });
 for (let i = 0; i < 100 && !existsSync(sock); i++) await sleep(20);
-const h = new StdioHost({ server: "/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server", home: join(work, "home"), logFile: join(work, "server.log"), trustedRoot: ws }).start();
+const h = new StdioHost({ server: `${process.env.HOME}/Downloads/openidea-nightly-20261205/openidea-server`, home: join(work, "home"), logFile: join(work, "server.log"), trustedRoot: ws }).start();
 await h.initialize();
 await h.openProject(ws);
 await h.syncPackage(join(here, "plugin"), { granted: ["events", "storage", "ipc:~/.cache/gleisdreieck/run/*", "process:gd-spike-launcher"] });

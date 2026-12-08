@@ -60,7 +60,7 @@ In the first round I also had to fix two problems in my own tests. Both re-ran g
 
 ## Findings that changed the packaging
 
-1. **Homebrew's `bin/` is group-writable** (`drwxrwxr-x sirius admin /opt/homebrew/bin`, the Homebrew default). The
+1. **Homebrew's `bin/` is group-writable** (`drwxrwxr-x <user> admin /opt/homebrew/bin`, the Homebrew default). The
    launcher rightly refuses engines in group-writable directories (§3.1), so lookup rule 1 never matches under
    Homebrew, and the first run gave `engine_missing`.
    - Fix, in packaging only (the launcher is frozen): the launcher formula creates

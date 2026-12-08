@@ -111,7 +111,7 @@
    "command_us": 624,
    "connect_us": 56,
    "op": "echo",
-   "path": "/Users/sirius/.cache/gleisdreieck/run/spike-echo.sock",
+   "path": "~/.cache/gleisdreieck/run/spike-echo.sock",
    "reads_per_round": 1,
    "rounds": 20,
    "rtt_us_max": 124,
@@ -245,7 +245,7 @@
    }
   }
  },
- "daemon_ps_after_launch": "75970     1 75970      0 /opt/homebrew/Caskroom/miniconda/base/bin/python3 -I /Users/sirius/repos/gleisdreieck/docs/research/artifacts/v3-spike/spike_server.py --sock /Users/sirius/.cache/gleisdreieck/run/spike-daemon.sock",
+ "daemon_ps_after_launch": "75970     1 75970      0 /opt/homebrew/Caskroom/miniconda/base/bin/python3 -I <repo>/docs/research/artifacts/v3-spike/spike_server.py --sock ~/.cache/gleisdreieck/run/spike-daemon.sock",
  "daemon_alive_after_launcher_group_kill": true,
  "echo_daemon_1": {
   "ms": 1,

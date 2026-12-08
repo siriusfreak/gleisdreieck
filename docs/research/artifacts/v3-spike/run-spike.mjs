@@ -15,7 +15,7 @@ import { StdioHost } from "../../../../tools/runtime-e2e/lib/stdio-host.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const work = process.argv[2] ?? "/tmp/gd-v3-wp19/rt";
 const idleMs = Number(process.argv.includes("--idle-ms") ? process.argv[process.argv.indexOf("--idle-ms") + 1] : 330000);
-const server = process.env.OPENIDEA_SERVER ?? "/Users/sirius/Downloads/openidea-nightly-20261205/openidea-server";
+const server = process.env.OPENIDEA_SERVER ?? `${process.env.HOME}/Downloads/openidea-nightly-20261205/openidea-server`;
 const run = join(homedir(), ".cache/gleisdreieck/run");
 const echoSock = join(run, "spike-echo.sock");
 const aliasSock = join(run, "spike-alias.sock");

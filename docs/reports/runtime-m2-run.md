@@ -5,7 +5,7 @@
   of 22:23, newer than every source file, so not rebuilt), grants `all`.
 - **Workspace**: copy of `fixtures/ws-multilang` at `/private/tmp/gd-rt-m2-run/ws` (plus a `.e2e.bazelrc` with
   `common --repository_cache=/private/tmp/gd-e2e-bazel/cache/repos/v1`, so the BCR, Maven, PyPI and toolchain downloads came from the
-  recording cache). Bazel 8.2.0, own output base `/private/var/tmp/_bazel_sirius/c0170312…`. Port 9103, home
+  recording cache). Bazel 8.2.0, own output base `/private/var/tmp/_bazel_$USER/c0170312…`. Port 9103, home
   `/tmp/gd-rt-m2-run/home`. Server and Bazel are stopped (`scripts/runtime/stop.sh`).
 - **Sync first**: "Bazel: Sync Project" → notification "Bazel sync finished: 25 targets", status "Bazel: synced"
   (`evidence/sync-events.json`).
