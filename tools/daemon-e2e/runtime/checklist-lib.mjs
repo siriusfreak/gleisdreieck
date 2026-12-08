@@ -140,3 +140,118 @@ export function scopeProjectView(dirs) {
   if (!list.length) throw new Error("--scope: no directories");
   return `directories:\n${list.map((d) => `  ${d}\n`).join("")}derive_targets_from_directories: true\n`;
 }
+
+// ------------------------------------------------------------------------------------------------ item 9 attribution
+// §13.3 item 9 (gate G4-1): a late provider result (round trip ≥ the host's soft deadline) counts against the plugin
+// and the daemon only when their own time could have made it late: the plugin's call time (the host's `prof` lines)
+// plus the daemon's editor-class handler time (its `latency` windows) reaches the deadline. The rest of a late round
+// trip is spent in the host (queueing, its own `doc_edit`/LSP work) and is reported as a host-side stall.
+
+/** Host request → plugin calls it can run (the `prof` call names); a request not listed may run any call. */
+export const PROVIDER_CALLS = {
+  lsp_completion: ["completion"],
+  lsp_hover: ["hover"],
+  plugin_language_visuals: ["gutter_actions", "injections", "diagnostics"],
+  doc_edit: ["diagnostics"],
+};
+
+const ANSI = /\x1b\[[0-9;]*m/g;
+
+/**
+ * The host's per-window plugin profile lines (`<plugin>: prof 10.2s calls [name:n=N,sum=S,max=M …] spans […]`,
+ * `ide_plugin::wit_host` at debug): `{ start, end, calls: { name: { n, sum, max } } }`, times in ms since the epoch
+ * (the line's UTC stamp is the window's end). `plugin` filters by the plugin's log name when given.
+ */
+export function parseProfLines(lines, plugin) {
+  const out = [];
+  for (const raw of lines) {
+    const l = raw.replace(ANSI, "");
+    const m = l.match(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s.*?(\S+): prof ([\d.]+)s calls \[([^\]]*)\]/);
+    if (!m || (plugin && m[2] !== plugin)) continue;
+    const end = Date.parse(m[1]);
+    const calls = {};
+    for (const c of m[4].trim().split(/\s+/).filter(Boolean)) {
+      const k = c.match(/^([\w.]+):n=(\d+),sum=([\d.]+),max=([\d.]+)$/);
+      if (k) calls[k[1]] = { n: +k[2], sum: +k[3], max: +k[4] };
+    }
+    out.push({ start: end - Math.round(+m[3] * 1000), end, calls });
+  }
+  return out;
+}
+
+/**
+ * The daemon's latency windows (`YYYY-MM-DD HH:MM:SS.mmm [n] latency (60 s): … editor n=… p99≤X >3ms=A >5ms=B; …`
+ * followed by `  slow <method> <total> ms: …` lines; the stamp is UTC and ends the window): `{ start, end,
+ * editorMaxMs }`, the editor-class handler time bound of the window: the slowest listed request, else 3 ms when no
+ * editor request passed 3 ms (5 ms when none passed 5 ms), else the window's p99 bound; 0 without editor requests.
+ */
+export function parseDaemonLatency(text) {
+  const out = [];
+  let cur = null;
+  for (const l of text.split("\n")) {
+    const m = l.match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3}) \[\d+\] latency \((\d+) s\): (.*)$/);
+    if (m) {
+      const end = Date.parse(`${m[1]}T${m[2]}Z`);
+      const ed = m[4].match(/(?:^|; )editor n=(\d+) p50≤[\d.inf]+(?:ms)? p99≤([\d.]+|inf)(?:ms)? >3ms=(\d+) >5ms=(\d+)/);
+      let bound = 0;
+      if (ed) bound = +ed[3] === 0 ? 3 : +ed[4] === 0 ? 5 : ed[2] === "inf" ? Infinity : +ed[2];
+      cur = { start: end - +m[3] * 1000, end, editorMaxMs: bound, slow: [] };
+      out.push(cur);
+      continue;
+    }
+    const s = cur && l.match(/^\s+slow (\S+) ([\d.]+) ms:/);
+    if (s) {
+      cur.slow.push({ method: s[1], ms: +s[2] });
+      cur.editorMaxMs = Math.max(...cur.slow.map((x) => x.ms));
+    } else if (!/^\s/.test(l)) {
+      cur = null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Attribution of late provider round trips (`rtts`: `{ name, ms, at }`, `at` = end of the call, ms since the epoch).
+ * Per late call: `pluginMs` = the sum, over the plugin calls the request can run plus a tick (`handle_events`) it may
+ * have queued behind, of the largest such call in the profile windows overlapping the round trip; `daemonMs` = the
+ * largest editor-class handler time bound of the overlapping daemon windows. Attributable when `pluginMs + daemonMs ≥
+ * softMs`, or when no profile or daemon window covers the call (unknown counts against us). `exclude` names calls that are not
+ * provider results (`doc_edit`): they are reported, never counted.
+ */
+export function attributeLate(rtts, prof, lat, { softMs = 50, exclude = ["doc_edit"] } = {}) {
+  const overl = (w, a, b) => w.start <= b && w.end >= a;
+  const late = [];
+  for (const r of rtts) {
+    if (r.ms < softMs) continue;
+    const a = (r.at ?? 0) - r.ms;
+    const b = r.at ?? 0;
+    const ws = prof.filter((w) => overl(w, a, b));
+    const kinds = PROVIDER_CALLS[r.name];
+    let pluginMs = 0;
+    if (ws.length) {
+      const names = new Set(kinds ? [...kinds, "handle_events"] : ws.flatMap((w) => Object.keys(w.calls)));
+      for (const n of names) pluginMs += Math.max(0, ...ws.map((w) => w.calls[n]?.max ?? 0));
+    }
+    const dws = lat.filter((w) => overl(w, a, b));
+    const daemonMs = Math.max(0, ...dws.map((w) => w.editorMaxMs));
+    const provider = !exclude.includes(r.name);
+    const unknown = ws.length === 0 ? "no plugin profile window" : dws.length === 0 ? "no daemon latency window" : "";
+    const attributable = provider && (unknown !== "" || pluginMs + daemonMs >= softMs);
+    late.push({
+      name: r.name,
+      ms: +r.ms.toFixed(1),
+      at: new Date(b).toISOString(),
+      pluginMs: +pluginMs.toFixed(1),
+      daemonMs: +daemonMs.toFixed(2),
+      provider,
+      attributable,
+      why: !provider ? "not a provider result" : unknown ? `${unknown} (unknown: counted)` : attributable ? "plugin + daemon ≥ deadline" : "host-side stall",
+    });
+  }
+  return {
+    late: late.filter((x) => x.provider).length,
+    attributable: late.filter((x) => x.attributable).length,
+    hostStalls: late.filter((x) => x.provider && !x.attributable).length,
+    calls: late,
+  };
+}

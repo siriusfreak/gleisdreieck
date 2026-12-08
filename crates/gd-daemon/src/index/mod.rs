@@ -301,6 +301,8 @@ impl Indexer {
                 let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Touch(keys));
             });
         }
+        // The store's sort/merge/build threads take the indexer's class along (not the default class).
+        crate::sys::install_store_worker_hook();
         let h = std::thread::Builder::new().name("gd-indexer".into()).spawn(move || {
             if cfg.background {
                 crate::sys::set_background_qos();

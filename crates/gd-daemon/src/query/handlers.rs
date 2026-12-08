@@ -38,11 +38,14 @@ impl QueryContext {
         QueryContext { snapshot: RwLock::new(None), state, touch: RwLock::new(None) }
     }
 
-    /// Installs the newest snapshot (and the generations in the reply headers).
+    /// Installs the newest snapshot (and the generations in the reply headers). The previous snapshot is dropped after
+    /// the slot's lock is released: the indexer runs at background priority, and a request thread waiting for the
+    /// slot must not wait for it to free a snapshot (its maps, overlay and memo) while Bazel holds the cores (G4-2).
     pub fn install(&self, snap: Arc<Snapshot>) {
         self.state.set_generation(snap.generation());
         self.state.set_aspect_generation(snap.aspect_generation());
-        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+        let old = self.snapshot.write().unwrap_or_else(|e| e.into_inner()).replace(snap);
+        drop(old);
     }
 
     /// The current snapshot, or `not_ready{phase}` (§4.8).
@@ -417,7 +420,9 @@ pub fn register(table: &mut HandlerTable, q: Arc<QueryContext>) {
                     executables.push(brief_wire(&snap, id)?);
                 }
             }
-            let analysed = direct.iter().any(|b| snap.aspect(&b.label).ok().flatten().is_some());
+            // The aspect index only: reading and decoding each owner's summary (a `pread` of the segment T2 appends
+            // to, plus its JSON) was the larger part of a call's work during T2 (G4-2).
+            let analysed = direct.iter().any(|b| snap.has_aspect(&b.label));
             if direct.is_empty() || direct.iter().any(is_hint) {
                 let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
                 if let Some(pk) = package_containing(&snap, dir) {

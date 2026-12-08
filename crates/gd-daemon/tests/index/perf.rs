@@ -102,20 +102,16 @@ fn probe(bazel: &Path, ws: &Path, pkg: &str, runs: usize) -> f64 {
     median(&mut v)
 }
 
-/// The macOS physical footprint of this process (`footprint -p`), else RSS.
+/// The physical footprint of this process: `proc_pid_rusage` `ri_phys_footprint` on macOS (the daemon's own
+/// reader, `gd_daemon::sys::footprint_bytes`), the RSS elsewhere. Not the `footprint` tool: it hung system-wide on the
+/// reference machine and blocked the sampler (gate G4-4).
 fn footprint() -> u64 {
-    let pid = std::process::id().to_string();
-    Command::new("footprint")
-        .args(["-p", &pid, "-f", "bytes"])
-        .output()
-        .ok()
-        .and_then(|o| {
-            let s = String::from_utf8_lossy(&o.stdout).into_owned();
-            let i = s.find("Footprint: ")? + 11;
-            s.get(i..)?.split_whitespace().next()?.parse::<u64>().ok()
-        })
-        .unwrap_or_else(gd_daemon::sys::rss_bytes)
+    gd_daemon::sys::footprint_bytes()
 }
+
+/// What [`footprint`] measures here, for the notes.
+const FOOTPRINT_WHAT: &str =
+    if cfg!(target_os = "macos") { "physical footprint (proc_pid_rusage)" } else { "RSS (no footprint on this OS)" };
 
 struct Timed {
     sink: Arc<RecSink>,
@@ -409,7 +405,7 @@ fn perf_r1m_real_bazel() {
             rss_peak.load(Ordering::SeqCst) as f64 / (1 << 20) as f64,
             "MiB",
             &format!(
-                "test process RSS (daemon side, Bazel excluded), incl. the T0 walk and the T0 base; physical footprint peak {:.0} MiB",
+                "test process RSS (daemon side, Bazel excluded), incl. the T0 walk and the T0 base; {FOOTPRINT_WHAT} peak {:.0} MiB",
                 fp_peak.load(Ordering::SeqCst) as f64 / (1 << 20) as f64
             ),
         );
@@ -440,11 +436,16 @@ fn perf_r1m_real_bazel() {
             gd_daemon::sys::rss_bytes() as f64 / (1 << 20) as f64,
             "MiB",
             &format!(
-                "index open after a restart (T0 walk + reconciliation done in {opened:.1} s), block cache warmed; physical footprint {:.0} MiB",
+                "index open after a restart (T0 walk + reconciliation done in {opened:.1} s), block cache warmed; {FOOTPRINT_WHAT} {:.0} MiB",
                 footprint() as f64 / (1 << 20) as f64
             ),
         );
-        emit("footprint_steady", footprint() as f64 / (1 << 20) as f64, "MiB", "macOS physical footprint, same moment");
+        emit(
+            "footprint_steady",
+            footprint() as f64 / (1 << 20) as f64,
+            "MiB",
+            &format!("{FOOTPRINT_WHAT}, same moment"),
+        );
     }
     if steps.contains("warm") {
         rss_peak.store(0, Ordering::SeqCst);
@@ -466,7 +467,7 @@ fn perf_r1m_real_bazel() {
             rss_peak.load(Ordering::SeqCst) as f64 / (1 << 20) as f64,
             "MiB",
             &format!(
-                "test process RSS with the old snapshot served; physical footprint peak {:.0} MiB (before: {:.0} MiB)",
+                "test process RSS with the old snapshot served; {FOOTPRINT_WHAT} peak {:.0} MiB (before: {:.0} MiB)",
                 fp_peak.load(Ordering::SeqCst) as f64 / (1 << 20) as f64,
                 fp_before as f64 / (1 << 20) as f64
             ),
@@ -475,7 +476,7 @@ fn perf_r1m_real_bazel() {
             "t1_footprint_peak_warm",
             fp_peak.load(Ordering::SeqCst) as f64 / (1 << 20) as f64,
             "MiB",
-            "macOS physical footprint (what the OS charges)",
+            &format!("{FOOTPRINT_WHAT}: what the OS charges"),
         );
     }
     let disk = gd_daemon::index::dir_bytes(&state.join("index"), 3);

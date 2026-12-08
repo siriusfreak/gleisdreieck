@@ -15,8 +15,11 @@
 //! earlier editor reply is queued — queued low-priority frames (events, other replies) are overtaken, as the writer
 //! would; whatever the socket does not take goes to the writer thread. The `Ack` of a fast-path request is not handed
 //! to the writer thread: it goes out with the reply (a woken writer writing it alone made the reply wait for the
-//! writer — gate round 2, R1M T2: `write` stages of 1–3 ms). The writer threads run at the readers' QoS too: an editor
-//! reply the socket did not take, and the queue lock the fast path needs, wait for them.
+//! writer — gate round 2, R1M T2: `write` stages of 1–3 ms). While the request runs the writer does not take that
+//! `Ack` even when woken for another frame, and an inline write wakes the writer only when it left work for it (a
+//! partial frame, queued frames, an unheld `Ack`, a pending close): waking it after every inline write let it take the
+//! next fast-path request's `Ack` and write it alone (gate round 5, G5-3). The writer threads run at the readers' QoS
+//! too: an editor reply the socket did not take, and the queue lock the fast path needs, wait for them.
 
 use super::Shared;
 use super::dispatch::{Msg, ordered_builtin};
@@ -64,6 +67,8 @@ struct TxQueue {
     partial: Option<Partial>,
     /// A thread is writing to the socket (the writer, or a fast-path sender).
     writing: bool,
+    /// A fast-path request is running on the reader: its reply takes `ack` along, so the writer leaves it alone.
+    hold_ack: bool,
 }
 
 impl TxQueue {
@@ -75,13 +80,15 @@ impl TxQueue {
         editor && !self.writing && self.partial.is_none() && self.hi.is_empty()
     }
 
-    /// The writer's next frame: a partial frame's rest, then an `Ack`, then editor replies, then the rest (`counted`:
-    /// bytes charged to the tx bound; `true` = an `Ack`).
+    /// The writer's next frame: a partial frame's rest, then an `Ack` (unless a fast-path reply will take it along),
+    /// then editor replies, then the rest (`counted`: bytes charged to the tx bound; `true` = an `Ack`).
     fn next_for_writer(&mut self) -> Option<(Vec<u8>, usize, Option<Stamp>, bool)> {
         if let Some(p) = self.partial.take() {
             return Some((p.bytes, p.counted, p.stamp, false));
         }
-        if let Some(a) = self.ack.take() {
+        if !self.hold_ack
+            && let Some(a) = self.ack.take()
+        {
             let mut b = Vec::with_capacity(gd_proto::HEADER_LEN);
             frame::encode_ack(a, &mut b);
             return Some((b, 0, None, true));
@@ -89,6 +96,11 @@ impl TxQueue {
         let (b, s) = self.hi.pop_front().or_else(|| self.lo.pop_front())?;
         let n = b.len();
         Some((b, n, s, false))
+    }
+
+    /// Whether the writer thread has something to write ([`TxQueue::next_for_writer`] would return a frame).
+    fn has_work_for_writer(&self) -> bool {
+        self.partial.is_some() || (self.ack.is_some() && !self.hold_ack) || !self.hi.is_empty() || !self.lo.is_empty()
     }
 }
 
@@ -168,6 +180,7 @@ impl Conn {
             let d = dispatch.clone();
             std::thread::Builder::new().name(format!("gd-conn-r{id}")).spawn(move || {
                 crate::sys::set_editor_qos();
+                note_priority_cap();
                 c.read_loop(reader, d)
             })?;
             Ok::<(), std::io::Error>(())
@@ -220,6 +233,7 @@ impl Conn {
             q.hi.clear();
             q.lo.clear();
             q.ack = None;
+            q.hold_ack = false;
             q.partial = None;
         }
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -333,15 +347,20 @@ impl Conn {
         let sent = done.saturating_sub(head);
         self.written.fetch_add(done as u64, Ordering::Relaxed);
         self.release_tx(sent);
-        {
+        let wake = {
             let mut q = self.q.lock().unwrap_or_else(|p| p.into_inner());
             q.writing = false;
             if done < buf.len() {
                 let bytes = buf.get(done..).map(<[u8]>::to_vec).unwrap_or_default();
                 q.partial = Some(Partial { bytes, counted: n - sent, stamp });
             }
+            // Only for work this write left behind (G5-3): an unconditional wake-up let the writer take the `Ack`
+            // the reader stages for its next fast-path request and write it alone.
+            q.has_work_for_writer() || self.closing.load(Ordering::Acquire)
+        };
+        if wake {
+            self.cv.notify_one();
         }
-        self.cv.notify_one();
         self.shared.latency.editor_written(done == buf.len());
         if done == buf.len()
             && let Some(s) = stamp
@@ -355,20 +374,29 @@ impl Conn {
         true
     }
 
-    /// Queues (or updates) the cumulative `Ack`.
+    /// Queues (or updates) the cumulative `Ack` for the writer.
     fn send_ack(&self, consumed: u64) {
-        self.stage_ack(consumed);
+        self.q.lock().unwrap_or_else(|e| e.into_inner()).ack = Some(consumed);
         self.cv.notify_one();
     }
 
-    /// Records the cumulative `Ack` without waking the writer: the fast-path reply that follows takes it along.
+    /// Records the cumulative `Ack` without waking the writer and holds it for the fast-path reply that follows (the
+    /// writer does not take it until [`Conn::flush_ack`]).
     fn stage_ack(&self, consumed: u64) {
-        self.q.lock().unwrap_or_else(|e| e.into_inner()).ack = Some(consumed);
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
+        q.ack = Some(consumed);
+        q.hold_ack = true;
     }
 
-    /// Wakes the writer for an `Ack` no reply took along (a request answered without a reply frame).
+    /// Releases the held `Ack` after a fast-path request and wakes the writer for it if no reply took it along (a
+    /// request answered without a reply frame, or a reply handed to the writer).
     fn flush_ack(&self) {
-        if self.q.lock().unwrap_or_else(|e| e.into_inner()).ack.is_some() {
+        let pending = {
+            let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
+            q.hold_ack = false;
+            q.ack.is_some()
+        };
+        if pending {
             self.cv.notify_one();
         }
     }
@@ -578,6 +606,27 @@ impl Conn {
     }
 }
 
+/// Logs once per process when the kernel caps the request threads below their QoS class (macOS: the process runs under
+/// a QoS clamp inherited from a background-role ancestor, e.g. an agent harness). Then every thread — the editor fast
+/// path, the indexer, Bazel's server started by this daemon — competes at the cap, and the QoS classes of S-18 order
+/// nothing: latency measured in such a process says nothing about the classes (release gate round 5, G4-2).
+fn note_priority_cap() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Some((cur, base, max)) = crate::sys::thread_priority()
+            && max < EDITOR_PRIORITY
+        {
+            crate::lifecycle::log::line(&format!(
+                "sched: request threads capped at priority {max} (cur {cur}, base {base}; USER_INTERACTIVE is \
+                 {EDITOR_PRIORITY}): the process runs under a QoS clamp, every thread competes at that priority"
+            ));
+        }
+    });
+}
+
+/// Mach priority of `QOS_CLASS_USER_INTERACTIVE` (the request threads' class, [`crate::sys::set_editor_qos`]).
+const EDITOR_PRIORITY: i32 = 47;
+
 /// Default write stall timeout (§4.6).
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -608,6 +657,25 @@ mod tests {
         q.partial = None;
         q.hi.push_back(frame(2));
         assert!(!q.may_write_inline(true), "editor replies stay in order");
+    }
+
+    /// G5-3: while a fast-path request runs, the writer leaves its `Ack` to the reply even when woken for other frames,
+    /// and has nothing to do (no wake-up) when only that `Ack` is pending.
+    #[test]
+    fn a_held_ack_is_left_to_the_fast_path_reply() {
+        let mut q = TxQueue { ack: Some(9), hold_ack: true, ..Default::default() };
+        assert!(!q.has_work_for_writer());
+        assert!(q.next_for_writer().is_none());
+        q.lo.push_back(frame(1));
+        assert!(q.has_work_for_writer());
+        let (b, _, _, ack) = q.next_for_writer().unwrap();
+        assert_eq!((b, ack), (vec![1], false));
+        assert_eq!(q.ack, Some(9), "the held Ack stays for the reply");
+        assert!(q.may_write_inline(true));
+        q.hold_ack = false;
+        assert!(q.has_work_for_writer());
+        assert!(q.next_for_writer().unwrap().3);
+        assert!(!q.has_work_for_writer());
     }
 
     /// The writer's order: a partial frame's rest, the `Ack`, editor replies, the rest.

@@ -237,9 +237,13 @@ fn sort_chunks(buf: &[u8], idx: &mut [(u32, u32)]) -> Vec<usize> {
         return vec![n];
     }
     let size = n.div_ceil(k);
+    let class = crate::search::worker_class();
     std::thread::scope(|s| {
         for c in idx.chunks_mut(size) {
-            s.spawn(move || c.sort_unstable_by(|&a, &b| at(a).cmp(at(b))));
+            s.spawn(move || {
+                crate::search::inherit_class(class);
+                c.sort_unstable_by(|&a, &b| at(a).cmp(at(b)))
+            });
         }
     });
     (1..=n.div_ceil(size)).map(|i| (i * size).min(n)).collect()
@@ -306,11 +310,13 @@ fn fc_record(out: &mut Vec<u8>, shared: usize, rec: &[u8]) {
 fn encode_parallel(buf: &[u8], order: &[(u32, u32)], k: usize) -> Result<Vec<Vec<u8>>, StoreError> {
     let at = |(o, l): (u32, u32)| buf.get(o as usize..o as usize + l as usize).unwrap_or(&[]);
     let size = order.len().div_ceil(k.max(1)).max(1);
+    let class = crate::search::worker_class();
     std::thread::scope(|s| {
         let hs: Vec<_> = order
             .chunks(size)
             .map(|range| {
                 s.spawn(move || {
+                    crate::search::inherit_class(class);
                     let bytes: usize = range.iter().map(|&(_, l)| l as usize).sum();
                     let mut out = Vec::with_capacity(bytes / 2 + range.len() * 2);
                     let mut prev: &[u8] = &[];
@@ -565,7 +571,9 @@ impl Merge {
     pub(crate) fn prefetch(mut self) -> Result<Prefetch, StoreError> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Batch, StoreError>>(BATCH_QUEUE);
         let (back_tx, back_rx) = std::sync::mpsc::channel::<Batch>();
+        let class = crate::search::worker_class();
         let spawned = std::thread::Builder::new().name("gd-store-merge".into()).spawn(move || {
+            crate::search::inherit_class(class);
             let mut rec = Vec::new();
             loop {
                 let mut b = back_rx.try_recv().unwrap_or_default();

@@ -363,10 +363,12 @@ impl Builder {
             let (next_tx, next_rx) = std::sync::mpsc::sync_channel::<Next>(workers * 2);
             let (job_tx, job_rx) = std::sync::mpsc::sync_channel::<Chunk>(workers);
             let job_rx = Arc::new(std::sync::Mutex::new(job_rx));
+            let class = crate::search::worker_class();
             for _ in 0..workers {
                 let job_rx = job_rx.clone();
                 let repo = repo.as_str();
                 s.spawn(move || {
+                    crate::search::inherit_class(class);
                     loop {
                         let job = match job_rx.lock() {
                             Ok(rx) => rx.recv(),
@@ -379,6 +381,7 @@ impl Builder {
                 });
             }
             s.spawn(move || {
+                crate::search::inherit_class(class);
                 if let Err(e) = read_packages(src, &next_tx, &job_tx) {
                     let _ = next_tx.send(Next::Fail(e));
                 }
@@ -926,7 +929,9 @@ impl Sink {
         let mut sorter = std::mem::replace(self, Sink::Closed).local()?;
         let (tx, rx) = std::sync::mpsc::sync_channel::<SortBlob>(4);
         *self = Sink::Thread(tx);
+        let class = crate::search::worker_class();
         Ok(scope.spawn(move || {
+            crate::search::inherit_class(class);
             for (bytes, ends) in rx {
                 push_blob(&mut sorter, &bytes, &ends)?;
             }

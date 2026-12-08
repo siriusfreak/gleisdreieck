@@ -5,25 +5,36 @@
 //!
 //! ```text
 //! daemon-e2e bench jobs --socket <sock> --workspace <ws> --ndjson <main.ndjson> --scale <s> --out <results.tsv>
-//!                       [--steps t3,p0,peak] [--t3-files 5] [--timeout-s 1800]
+//!                       [--steps t3,p0,peak] [--t3-files 5] [--t1-lane main|qob] [--timeout-s 1800]
 //! ```
 //! Runs against a daemon whose index is complete and whose scope was analysed by a T2 sync (`bench rpc
 //! --load-sync`; `perf-daemon.sh --daemon --load-sync` runs it last, on the restarted daemon of `bench steady`).
 //!
 //! Methods:
-//! - `t3_one_file` (s): files whose owners carry aspect data (`file.owners.analysed`, so the closure was analysed;
-//!   no T2 shard runs: the daemon is idle before each): `analysis.enable{files: [f]}` → the first `AnalysisReady`
-//!   naming `f` (client side, so it includes the 400 ms T3 coalescer). Median of `--t3-files` files; all values in
-//!   the note.
+//! - `t3_one_file_main` / `t3_one_file` (s): files whose owners carry aspect data (`file.owners.analysed`, so the
+//!   closure was analysed; no T2 shard runs: the daemon is idle before each): `analysis.enable{files: [f]}` → the
+//!   first `AnalysisReady` naming `f` (client side, so it includes the 400 ms T3 coalescer). Median of `--t3-files`
+//!   files; all values in the note. The row is per lane of the workspace's T1 (§1.4, gate G5-1): T3 always runs on
+//!   the main lane, and after a full T1 on `main` (`--t1-lane main`, the default `queryServer`) every main-lane
+//!   command pays the main tax, so `t3_one_file_main` is gated at the guard plus the measured `main_tax`; with T1 on
+//!   `qob` (`--t1-lane qob`, a daemon with `queryServer = separate`) the main server has no T1 graph and
+//!   `t3_one_file` keeps the plain guard. The row assumes the root's S1–S6 preparation is cached, as after a sync in
+//!   the same daemon process: a T3 that ran more than one Bazel command (job journal; one file is one aspect batch)
+//!   also ran S1–S6 (the first T3 after a daemon restart: `bazel info`, the options probe, `mod` commands), is
+//!   reported as `t3_one_file_prep` (INFO) and replaced by another file.
 //! - `p0_wait_t1` (ms), `p0_wait_t2` (s): background work is started (`sync.start{Reindex All}` for T1,
 //!   `sync.start{Full}` for T2); once one of its Bazel commands has run for [`SUBMIT_AFTER_MS`] (a shard, not the
 //!   package list or the `info` probe; or at the third command), a P0 job (`bazel.command info release`, a user
 //!   command, P0 on the main lane) is submitted. Its wait ends at the spawn of its Bazel client. Both times
 //!   come from the daemon's job journal (`<state>/jobs/journal.jsonl`, `started_ms` of every spawn, written before
-//!   the client is waited on). The end of a background command is taken when its `done` record appears in the
-//!   journal (polled every 5 ms). The §1.4 row is "≤ 500 ms + one T1 shard" and "≤ 5 s + interrupt" behind a T2 shard,
-//!   so [`p0_value`] subtracts the rest of the main-lane command the P0 job waited for (T1) or the interrupt time
-//!   after the 5 s preemption point (T2). With T1 on `qob`, the P0 job has no T1 command ahead of it on `main`.
+//!   the client is waited on). A `done` record carries no time: the end of a background command is bracketed by
+//!   the journal reads (polled every 5 ms) that did not and did see its record, and the earlier bound is used. The
+//!   daemon journals `done` before it frees the lane, so the main-lane command the P0 job waited for is the one whose
+//!   `done` record comes before the P0 spawn record in journal order (gate G5-2: comparing the reader's stamp with
+//!   the daemon's `started_ms` dropped it). The §1.4 row is "≤ 500 ms + one T1 shard" and "≤ 5 s + interrupt"
+//!   behind a T2 shard, so [`p0_value`] subtracts the rest of the main-lane command the P0 job waited for (T1) or the
+//!   interrupt time after the 5 s preemption point (T2). With T1 on `qob`, the P0 job has no T1 command ahead of it
+//!   on `main`.
 //! - `footprint_peak` / `rss_peak` (MiB): the scenario of the row: a full T1 re-index (`Reindex All`, the old
 //!   generation served) and a T2 sync started at the re-index's first Bazel command. Footprint and RSS are sampled
 //!   ([`bench::Sampler`]: RSS every 100 ms, footprint every 500 ms plus the kernel's lifetime peak). The rows are
@@ -68,17 +79,20 @@ pub enum JournalEvent {
         /// Spawn time (ms since the epoch, the daemon's clock).
         started_ms: u64,
     },
-    /// The client of `job` was reaped; `seen_ms` = when this reader saw the record.
+    /// The client of `job` was reaped, at a time in `after_ms..=seen_ms` (the record has no time of its own).
     Done {
         /// Lanes job id.
         job: u64,
+        /// Start of the previous read of the journal, which did not see the record (ms since the epoch).
+        after_ms: u64,
         /// When the record was read (ms since the epoch).
         seen_ms: u64,
     },
 }
 
-/// Parses one journal line (`{"t":"spawn",…}` / `{"t":"done","job":N}`); `seen_ms` stamps a `done` record.
-pub fn parse_journal_line(line: &str, seen_ms: u64) -> Option<JournalEvent> {
+/// Parses one journal line (`{"t":"spawn",…}` / `{"t":"done","job":N}`); a `done` record ended in
+/// `after_ms..=seen_ms`.
+pub fn parse_journal_line(line: &str, after_ms: u64, seen_ms: u64) -> Option<JournalEvent> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
     let job = v.get("job")?.as_u64()?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
@@ -89,7 +103,7 @@ pub fn parse_journal_line(line: &str, seen_ms: u64) -> Option<JournalEvent> {
             argv0: s("argv0"),
             started_ms: v.get("started_ms").and_then(|x| x.as_u64()).unwrap_or(0),
         }),
-        "done" => Some(JournalEvent::Done { job, seen_ms }),
+        "done" => Some(JournalEvent::Done { job, after_ms, seen_ms }),
         _ => None,
     }
 }
@@ -99,17 +113,22 @@ pub struct JournalTail {
     path: PathBuf,
     off: u64,
     partial: String,
+    /// Start of the last read: records first seen by the next read were written after it.
+    last_read_ms: u64,
 }
 
 impl JournalTail {
     /// A tail at the current end of `path` (which may not exist yet).
     pub fn new(path: &Path) -> JournalTail {
+        let last_read_ms = now_ms();
         let off = fs::metadata(path).map_or(0, |m| m.len());
-        JournalTail { path: path.to_path_buf(), off, partial: String::new() }
+        JournalTail { path: path.to_path_buf(), off, partial: String::new(), last_read_ms }
     }
 
-    /// The complete records appended since the last call (a truncated file restarts at 0).
+    /// The complete records appended since the last call, in journal order (a truncated file restarts at 0).
     pub fn poll(&mut self) -> Vec<JournalEvent> {
+        let read_ms = now_ms();
+        let after = std::mem::replace(&mut self.last_read_ms, read_ms);
         let Ok(mut f) = fs::File::open(&self.path) else { return Vec::new() };
         let len = f.metadata().map_or(0, |m| m.len());
         if len < self.off {
@@ -127,11 +146,14 @@ impl JournalTail {
         let mut out = Vec::new();
         while let Some(i) = self.partial.find('\n') {
             let line: String = self.partial.drain(..=i).collect();
-            out.extend(parse_journal_line(line.trim_end(), seen));
+            out.extend(parse_journal_line(line.trim_end(), after, seen));
         }
         out
     }
 }
+
+/// The read window `(after, seen)` of a `done` record, ms since the epoch ([`JournalEvent::Done`]).
+pub type DoneWindow = (u64, u64);
 
 /// What a P0 probe saw (all times ms since the epoch).
 #[derive(Debug, Clone, PartialEq)]
@@ -140,18 +162,21 @@ pub struct P0Probe {
     pub submitted_ms: u64,
     /// The P0 job's Bazel client spawned.
     pub spawned_ms: u64,
-    /// Background commands running on the main lane at submission: `(lanes job, started_ms, done seen)`.
-    pub blockers: Vec<(u64, u64, Option<u64>)>,
+    /// Background commands running on the main lane at submission: `(lanes job, started_ms, done)`. `done` =
+    /// `(after, seen)`, the read window of its `done` record, set only when that record came before the P0 job's
+    /// spawn record in the journal (the command ended before the P0 client was spawned).
+    pub blockers: Vec<(u64, u64, Option<DoneWindow>)>,
     /// Background commands running on `qob` at submission.
     pub qob_running: usize,
 }
 
 /// The §1.4 P0 value of a probe, ms: for T1 the wait beyond the main-lane command it waited for ("≤ 500 ms + one T1
 /// shard"); for T2 the wait without the interrupt time after the 5 s preemption point ("≤ 5 s + interrupt"). With
-/// nothing ahead of it on `main`, the whole wait.
+/// nothing ahead of it on `main`, the whole wait. A blocker's end is the earlier bound of its read window (clamped to
+/// the spawn), so the value errs high by at most one journal poll.
 pub fn p0_value(t2: bool, p: &P0Probe) -> f64 {
     let wait = p.spawned_ms.saturating_sub(p.submitted_ms);
-    let ahead_done = p.blockers.iter().filter_map(|b| b.2).filter(|d| *d <= p.spawned_ms).max();
+    let ahead_done = p.blockers.iter().filter_map(|b| b.2).map(|(after, _)| after.min(p.spawned_ms)).max();
     let v = match ahead_done {
         None => wait,
         Some(done) if !t2 => p.spawned_ms.saturating_sub(done.max(p.submitted_ms)),
@@ -166,12 +191,14 @@ fn p0_note(t2: bool, p: &P0Probe, what: &str) -> String {
         .blockers
         .iter()
         .map(|(job, start, done)| match done {
-            Some(d) => format!(
-                "lanes job {job} running {} ms at submission, done {} ms after it",
+            Some((after, seen)) => format!(
+                "lanes job {job} running {} ms at submission, done {}..{} ms after it (before the P0 spawn in the \
+                 journal)",
                 p.submitted_ms.saturating_sub(*start),
-                d.saturating_sub(p.submitted_ms)
+                after.saturating_sub(p.submitted_ms),
+                seen.saturating_sub(p.submitted_ms)
             ),
-            None => format!("lanes job {job} (no done record seen)"),
+            None => format!("lanes job {job} (no done record before the P0 spawn)"),
         })
         .collect();
     format!(
@@ -241,7 +268,15 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     for step in &steps {
         bench::wait_idle(&mut Raw(&mut s), &root, timeout)?;
         let r = match step.as_str() {
-            "t3" => t3_step(&mut s, &root, &corpus, a.num("t3-files", 5usize)?, &scale),
+            "t3" => t3_step(
+                &mut s,
+                &root,
+                &corpus,
+                &state_dir.join("jobs").join("journal.jsonl"),
+                a.num("t3-files", 5usize)?,
+                a.vals.get("t1-lane").map_or("main", String::as_str),
+                &scale,
+            ),
             "p0" => p0_step(&mut s, &root, &state_dir, &scale, timeout),
             "peak" => peak_step(&mut s, &root, pid, &state_dir, &scale, timeout),
             other => Err(format!("unknown step {other:?} (t3, p0, peak)")),
@@ -309,14 +344,103 @@ pub fn t3_end(events: &[gd_proto::EventFrame], file: &str, job: u64) -> Option<T
     })
 }
 
+/// Files tried beyond `--t3-files` when T3 requests ran the S1–S6 preparation.
+const T3_SPARE_FILES: usize = 2;
+
+/// One T3 request as the job journal saw it: Bazel clients spawned between the request and its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct T3Run {
+    /// Workspace-relative file.
+    pub file: String,
+    /// Request → end (s, client side).
+    pub secs: f64,
+    /// Ended by `JobFinished` before an `AnalysisReady` named the file.
+    pub finished: bool,
+    /// Bazel commands spawned for it (`gd-engine` admissions excluded), with their offset from the request (ms).
+    pub spawns: Vec<u64>,
+}
+
+impl T3Run {
+    /// More than one Bazel command: the request also ran S1–S6 (one file = one aspect batch of ≤ 50 targets).
+    pub fn prepared(&self) -> bool {
+        self.spawns.len() > 1
+    }
+
+    fn describe(&self) -> String {
+        let at: Vec<String> = self.spawns.iter().map(|ms| format!("+{ms}")).collect();
+        format!(
+            "{} {} s{}, {} Bazel cmd{} at [{}] ms",
+            self.file,
+            bench::fmt_num(self.secs),
+            if self.finished { " (JobFinished)" } else { "" },
+            self.spawns.len(),
+            if self.spawns.len() == 1 { "" } else { "s" },
+            at.join(", ")
+        )
+    }
+}
+
+/// The `t3_one_file{,_main}` row (warm runs, median) and `t3_one_file_prep` (INFO: runs that also ran S1–S6).
+pub fn t3_measurements(runs: &[T3Run], lane: &str, scale: &str) -> Vec<Measurement> {
+    let (prep, warm): (Vec<&T3Run>, Vec<&T3Run>) = runs.iter().partition(|r| r.prepared());
+    let id = if lane == "qob" { "t3_one_file" } else { "t3_one_file_main" };
+    let lane_note = if lane == "qob" {
+        "T1 on qob (queryServer = separate): the main server holds no T1 graph"
+    } else {
+        "T1 on main (default queryServer): every main-lane command pays the main tax (guard + measured main_tax)"
+    };
+    let mut v = Vec::new();
+    if !warm.is_empty() {
+        let mut secs: Vec<f64> = warm.iter().map(|r| r.secs).collect();
+        let worst = secs.iter().copied().fold(0.0, f64::max);
+        let med = bench::median(&mut secs);
+        let all: Vec<String> = warm.iter().map(|r| r.describe()).collect();
+        v.push(Measurement::new(
+            id,
+            scale,
+            med,
+            "s",
+            &format!(
+                "median of {} files whose closure is analysed, no T2 shard running, S1-S6 cached (one Bazel command \
+                 each): analysis.enable -> AnalysisReady (client side, incl. the 400 ms coalescer); lane={lane}: \
+                 {lane_note}; worst {} s; [{}]",
+                warm.len(),
+                bench::fmt_num(worst),
+                all.join(", ")
+            ),
+        ));
+    }
+    if let Some(first) = prep.first() {
+        let all: Vec<String> = prep.iter().map(|r| r.describe()).collect();
+        v.push(Measurement::new(
+            "t3_one_file_prep",
+            scale,
+            first.secs,
+            "s",
+            &format!(
+                "T3 that also ran the root's S1-S6 preparation (not cached in this daemon process: the first T3 after \
+                 a restart, or after the 1 h TTL), lane={lane}; each extra Bazel command pays the main tax on main; \
+                 not part of the {id} row; [{}]",
+                all.join(", ")
+            ),
+        ));
+    }
+    v
+}
+
 fn t3_step(
     s: &mut Session,
     root: &str,
     corpus: &bench::Corpus,
+    journal: &Path,
     n: usize,
+    lane: &str,
     scale: &str,
 ) -> Result<Vec<Measurement>, String> {
-    let (files, asked, owned, in_scope) = analysed_files(s, corpus, n)?;
+    if lane != "main" && lane != "qob" {
+        return Err(format!("--t1-lane {lane:?}: main or qob"));
+    }
+    let (files, asked, owned, in_scope) = analysed_files(s, corpus, n + T3_SPARE_FILES)?;
     if files.is_empty() {
         let st = s.call::<m::Status>(&m::RootRef { root: root.into() })?;
         return Err(format!(
@@ -325,11 +449,15 @@ fn t3_step(
             st.index.analysed_targets
         ));
     }
-    let mut secs = Vec::new();
-    let mut ends = Vec::new();
+    let mut runs: Vec<T3Run> = Vec::new();
     for f in &files {
+        if runs.iter().filter(|r| !r.prepared()).count() >= n {
+            break;
+        }
         bench::wait_idle(&mut Raw(&mut *s), root, Duration::from_secs(600))?;
         s.drain()?;
+        let mut tail = JournalTail::new(journal);
+        let sent_ms = now_ms();
         let t = Instant::now();
         let job = s.call::<m::AnalysisEnable>(&m::AnalysisEnableParams {
             root: root.into(),
@@ -351,28 +479,26 @@ fn t3_step(
         if let T3End::Failed(o) = &end {
             return Err(format!("T3 of {f} failed: {o}"));
         }
-        secs.push(dt);
-        ends.push(format!(
-            "{f} {} s{}",
-            bench::fmt_num(dt),
-            if end == T3End::Finished { " (JobFinished)" } else { "" }
+        let spawns = tail
+            .poll()
+            .into_iter()
+            .filter_map(|e| match e {
+                JournalEvent::Spawn { argv0, started_ms, .. } if argv0 != "gd-engine" => {
+                    Some(started_ms.saturating_sub(sent_ms))
+                }
+                _ => None,
+            })
+            .collect();
+        runs.push(T3Run { file: f.clone(), secs: dt, finished: end == T3End::Finished, spawns });
+    }
+    let v = t3_measurements(&runs, lane, scale);
+    if !v.iter().any(|m| m.id.starts_with("t3_one_file") && m.id != "t3_one_file_prep") {
+        return Err(format!(
+            "every one of {} T3 requests also ran S1-S6 (more than one Bazel command); the row stays PENDING",
+            runs.len()
         ));
     }
-    let worst = secs.iter().copied().fold(0.0, f64::max);
-    let med = bench::median(&mut secs.clone());
-    Ok(vec![Measurement::new(
-        "t3_one_file",
-        scale,
-        med,
-        "s",
-        &format!(
-            "median of {} files whose closure is analysed, no T2 shard running: analysis.enable -> AnalysisReady \
-             (client side, incl. the 400 ms coalescer); worst {} s; [{}]",
-            secs.len(),
-            bench::fmt_num(worst),
-            ends.join(", ")
-        ),
-    )])
+    Ok(v)
 }
 
 /// Starts `mode`, waits for its first Bazel command, submits the P0 job and follows the journal until the P0 job's
@@ -423,17 +549,18 @@ fn p0_probe(
         title: "bench: P0 probe".into(),
         ..Default::default()
     })?;
-    let mut blockers: Vec<(u64, u64, Option<u64>)> =
+    let mut blockers: Vec<(u64, u64, Option<DoneWindow>)> =
         running.iter().filter(|(_, (lane, _))| lane == "main").map(|(job, (_, start))| (*job, *start, None)).collect();
     let qob_running = running.values().filter(|(lane, _)| lane == "qob").count();
     let t = Instant::now();
+    // Journal order: a `done` record read before the P0 spawn record ended before that spawn, whatever the stamps.
     let spawned_ms = 'wait: loop {
         for e in tail.poll() {
             match e {
                 JournalEvent::Spawn { argv0, started_ms, .. } if argv0 == "gd-engine" => break 'wait started_ms,
-                JournalEvent::Done { job, seen_ms } => {
+                JournalEvent::Done { job, after_ms, seen_ms } => {
                     for b in blockers.iter_mut().filter(|b| b.0 == job) {
-                        b.2 = Some(seen_ms);
+                        b.2 = Some((after_ms, seen_ms));
                     }
                 }
                 JournalEvent::Spawn { .. } => {}
@@ -558,15 +685,15 @@ mod tests {
     fn journal_lines_and_tail() {
         let spawn = r#"{"t":"spawn","job":7,"pid":10,"pgid":10,"start_time":1,"argv0":"/b/bazel","lane":"main","started_ms":1000}"#;
         assert_eq!(
-            parse_journal_line(spawn, 5),
+            parse_journal_line(spawn, 4, 5),
             Some(JournalEvent::Spawn { job: 7, lane: "main".into(), argv0: "/b/bazel".into(), started_ms: 1000 })
         );
         assert_eq!(
-            parse_journal_line(r#"{"t":"done","job":7}"#, 1234),
-            Some(JournalEvent::Done { job: 7, seen_ms: 1234 })
+            parse_journal_line(r#"{"t":"done","job":7}"#, 1230, 1234),
+            Some(JournalEvent::Done { job: 7, after_ms: 1230, seen_ms: 1234 })
         );
-        assert_eq!(parse_journal_line(r#"{"t":"other","job":7}"#, 0), None);
-        assert_eq!(parse_journal_line("{torn", 0), None);
+        assert_eq!(parse_journal_line(r#"{"t":"other","job":7}"#, 0, 0), None);
+        assert_eq!(parse_journal_line("{torn", 0, 0), None);
         let dir = std::env::temp_dir().join(format!("gd-jobs-journal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -578,6 +705,9 @@ mod tests {
         std::io::Write::write_all(&mut f, b"{\"t\":\"done\",\"job\":7}\n{\"t\":\"done\",").unwrap();
         let got = tail.poll();
         assert!(matches!(got.as_slice(), [JournalEvent::Done { job: 7, .. }]), "{got:?}");
+        if let [JournalEvent::Done { after_ms, seen_ms, .. }] = got.as_slice() {
+            assert!(after_ms <= seen_ms, "read window {after_ms}..{seen_ms}");
+        }
         std::io::Write::write_all(&mut f, b"\"job\":8}\n").unwrap();
         assert!(matches!(tail.poll().as_slice(), [JournalEvent::Done { job: 8, .. }]), "a torn line is completed");
         fs::write(&p, format!("{spawn}\n")).unwrap();
@@ -595,7 +725,7 @@ mod tests {
         let p = P0Probe {
             submitted_ms: 10_000,
             spawned_ms: 11_920,
-            blockers: vec![(3, 9_000, Some(11_800))],
+            blockers: vec![(3, 9_000, Some((11_800, 11_805)))],
             qob_running: 0,
         };
         assert_eq!(p0_value(false, &p), 120.0);
@@ -603,7 +733,7 @@ mod tests {
         let p = P0Probe {
             submitted_ms: 10_000,
             spawned_ms: 13_100,
-            blockers: vec![(4, 9_000, Some(13_000))],
+            blockers: vec![(4, 9_000, Some((13_000, 13_004)))],
             qob_running: 0,
         };
         assert_eq!(p0_value(true, &p), 3_100.0);
@@ -611,7 +741,7 @@ mod tests {
         let p = P0Probe {
             submitted_ms: 10_000,
             spawned_ms: 15_450,
-            blockers: vec![(4, 9_000, Some(15_400))],
+            blockers: vec![(4, 9_000, Some((15_400, 15_403)))],
             qob_running: 0,
         };
         assert_eq!(p0_value(true, &p), 5_050.0);
@@ -619,6 +749,65 @@ mod tests {
         // A blocker whose done record was not seen counts nothing off.
         let p = P0Probe { submitted_ms: 0, spawned_ms: 700, blockers: vec![(4, 0, None)], qob_running: 0 };
         assert_eq!(p0_value(false, &p), 700.0);
+    }
+
+    /// Gate G5-2 (R1M, round 5): the shard's `done` record and the P0 spawn record were read in one poll, the done
+    /// record first. The reader's stamp (2 063 ms) is later than the daemon's `started_ms` of the spawn (2 059 ms),
+    /// which used to drop the blocker and report the whole 2 059 ms wait. The value is the wait beyond the shard: at
+    /// most the poll interval.
+    #[test]
+    fn p0_blocker_read_with_the_spawn_counts() {
+        let p = P0Probe {
+            submitted_ms: 100_000,
+            spawned_ms: 102_059,
+            blockers: vec![(10, 99_498, Some((102_057, 102_063)))],
+            qob_running: 0,
+        };
+        assert_eq!(p0_value(false, &p), 2.0);
+        assert!(p0_note(false, &p, "x").contains("done 2057..2063 ms after it"));
+        // The same at T2 before the preemption point: the whole wait (no interrupt to subtract).
+        assert_eq!(p0_value(true, &p), 2_059.0);
+        // T2 preempted: the shard ended 5.3 s after submission, its record read with the spawn; the interrupt time is
+        // subtracted even though the reader's stamp is past the spawn.
+        let p = P0Probe {
+            submitted_ms: 0,
+            spawned_ms: 5_340,
+            blockers: vec![(31, 0, Some((5_300, 5_345)))],
+            qob_running: 0,
+        };
+        assert_eq!(p0_value(true, &p), 5_040.0);
+        // A window whose earlier bound is past the spawn (clock skew) counts as ending at the spawn: 0 beyond it.
+        let p = P0Probe {
+            submitted_ms: 0,
+            spawned_ms: 2_059,
+            blockers: vec![(10, 0, Some((2_061, 2_063)))],
+            qob_running: 0,
+        };
+        assert_eq!(p0_value(false, &p), 0.0);
+    }
+
+    /// Gate G5-1 (R1M, round 5): the first T3 after the daemon restart took 13.77 s with S1-S6 (no cached
+    /// preparation in the new process); it is reported on its own, and the row is the median of the warm files.
+    #[test]
+    fn t3_rows_per_lane_and_preparation_apart() {
+        let run = |file: &str, secs: f64, spawns: Vec<u64>| T3Run { file: file.into(), secs, finished: false, spawns };
+        let runs = vec![
+            run("a/x.go", 13.77, vec![402, 2_610, 4_850, 7_020, 9_200, 11_300]),
+            run("b/y.java", 3.05, vec![401]),
+            run("c/z.go", 3.13, vec![405]),
+            run("d/w.py", 3.18, vec![400]),
+        ];
+        let v = t3_measurements(&runs, "main", "R1M");
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].id.as_str(), v[0].value), ("t3_one_file_main", 3.13));
+        assert!(v[0].note.contains("lane=main") && v[0].note.contains("median of 3 files"), "{}", v[0].note);
+        assert!(!v[0].note.contains("a/x.go"), "the preparation run is not in the row");
+        assert_eq!((v[1].id.as_str(), v[1].value), ("t3_one_file_prep", 13.77));
+        assert!(v[1].note.contains("a/x.go 13.77 s, 6 Bazel cmds at [+402, +2610"), "{}", v[1].note);
+        let v = t3_measurements(&runs[1..], "qob", "R1M");
+        assert_eq!(v.len(), 1, "nothing prepared: no INFO row");
+        assert_eq!((v[0].id.as_str(), v[0].note.contains("lane=qob")), ("t3_one_file", true));
+        assert!(t3_measurements(&runs[..1], "main", "R1M").iter().all(|m| m.id == "t3_one_file_prep"));
     }
 
     #[test]

@@ -366,7 +366,11 @@ pub fn process_cpu_ns(pid: i32) -> Option<u64> {
     }
 }
 
-/// Runs the calling thread at background priority (`QOS_CLASS_UTILITY` on macOS, nice 10 on Linux; S-18).
+/// Runs the calling thread at background priority (S-18): `QOS_CLASS_UTILITY` on macOS (not `BACKGROUND`: that class
+/// throttles disk I/O and keeps the thread on the efficiency cores, which the T1 commit and the T2 shard budgets do
+/// not allow), nice 10 and `SCHED_BATCH` on Linux (the scheduler treats the thread as CPU-bound and does not let it
+/// preempt the request threads). Threads the store spawns for the caller take its class along
+/// ([`install_store_worker_hook`]).
 pub fn set_background_qos() {
     #[cfg(target_os = "macos")]
     // SAFETY: affects only the calling thread; failure is harmless and ignored.
@@ -374,10 +378,88 @@ pub fn set_background_qos() {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
     }
     #[cfg(target_os = "linux")]
-    // SAFETY: gettid/setpriority on the calling thread; failure is ignored.
+    // SAFETY: gettid/setpriority/sched_setscheduler on the calling thread (pid 0 = the calling thread for
+    // sched_setscheduler); `p` is a valid sched_param; failures are ignored.
     unsafe {
         let tid = libc::gettid();
         libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, 10);
+        let p = libc::sched_param { sched_priority: 0 };
+        libc::sched_setscheduler(0, libc::SCHED_BATCH, &p);
+    }
+}
+
+/// The calling thread's QoS class as a number (macOS; 0 elsewhere): [`apply_thread_class`] gives it to another thread.
+pub fn thread_class() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        let mut q = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+        let mut rel = 0;
+        // SAFETY: out-pointers are valid; `pthread_self` is the live calling thread.
+        unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut q, &mut rel) };
+        q as u64
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
+    }
+}
+
+/// Runs the calling thread at a class read by [`thread_class`] on another thread (macOS: a new thread starts at
+/// `QOS_CLASS_DEFAULT` whatever its creator's class; Linux threads inherit nice and policy, nothing to do).
+pub fn apply_thread_class(class: u64) {
+    #[cfg(target_os = "macos")]
+    {
+        use libc::qos_class_t as Q;
+        let q = match u32::try_from(class).unwrap_or(0) {
+            c if c == Q::QOS_CLASS_USER_INTERACTIVE as u32 => Q::QOS_CLASS_USER_INTERACTIVE,
+            c if c == Q::QOS_CLASS_USER_INITIATED as u32 => Q::QOS_CLASS_USER_INITIATED,
+            c if c == Q::QOS_CLASS_DEFAULT as u32 => Q::QOS_CLASS_DEFAULT,
+            c if c == Q::QOS_CLASS_UTILITY as u32 => Q::QOS_CLASS_UTILITY,
+            c if c == Q::QOS_CLASS_BACKGROUND as u32 => Q::QOS_CLASS_BACKGROUND,
+            _ => return,
+        };
+        // SAFETY: affects only the calling thread; failure is harmless and ignored.
+        unsafe {
+            libc::pthread_set_qos_class_self_np(q, 0);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = class;
+}
+
+/// Installs the store's [`gd_store::WorkerHook`] (once per process): the threads the store spawns — search scan
+/// workers, external sort, merge and base-build threads — run at the class of the thread that spawned them, i.e. the
+/// query pool's for a search and the indexer's background class for a commit, not at the default class (which is
+/// above the indexer's and next to the request threads').
+pub fn install_store_worker_hook() {
+    let _ = gd_store::set_worker_hook(gd_store::WorkerHook { capture: thread_class, apply: apply_thread_class });
+}
+
+/// The calling thread's scheduling priority as the kernel applies it: `(current, base, max)` (macOS Mach priorities:
+/// `USER_INTERACTIVE` 47, `USER_INITIATED` 37, `DEFAULT` 31, `UTILITY` 20, `BACKGROUND` 4). A `max` below the requested
+/// class's priority means the process runs under a QoS clamp (e.g. started from a background-role process): then every
+/// thread competes at that priority, the request threads with Bazel's included. `None` where not available.
+pub fn thread_priority() -> Option<(i32, i32, i32)> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: an all-zero thread_extended_info is a valid value of this plain C struct.
+        let mut info: libc::thread_extended_info = unsafe { std::mem::zeroed() };
+        let mut count = libc::THREAD_EXTENDED_INFO_COUNT;
+        // SAFETY: `pthread_mach_thread_np` of the live calling thread (no port reference is taken); `info` is valid
+        // for writes of `count` words.
+        let r = unsafe {
+            libc::thread_info(
+                libc::pthread_mach_thread_np(libc::pthread_self()),
+                libc::THREAD_EXTENDED_INFO as libc::thread_flavor_t,
+                (&raw mut info).cast(),
+                &mut count,
+            )
+        };
+        (r == libc::KERN_SUCCESS).then_some((info.pth_curpri, info.pth_priority, info.pth_maxpriority))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
     }
 }
 
@@ -613,6 +695,30 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(qos, libc::qos_class_t::QOS_CLASS_USER_INITIATED as u32);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn thread_class_carries_over_and_the_effective_priority_is_readable() {
+        let (class, prio) = std::thread::spawn(|| {
+            set_background_qos();
+            let class = thread_class();
+            let prio = std::thread::spawn(move || {
+                apply_thread_class(class);
+                (thread_class(), thread_priority())
+            })
+            .join()
+            .unwrap();
+            (class, prio)
+        })
+        .join()
+        .unwrap();
+        assert_eq!(class, libc::qos_class_t::QOS_CLASS_UTILITY as u64);
+        assert_eq!(prio.0, class, "a spawned thread takes the class along");
+        let (cur, base, max) = prio.1.expect("thread_info");
+        // Under a process QoS clamp the base is the clamp's priority, never above UTILITY's 20 here.
+        assert!(base <= 20 && cur <= max && base > 0, "{prio:?}");
+        apply_thread_class(0); // unknown → unchanged
     }
 
     #[test]

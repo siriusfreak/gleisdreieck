@@ -439,6 +439,8 @@ impl Server {
             panics: AtomicU64::new(0),
             limits: opts.limits,
         });
+        // Search workers run at the pool's class, the store writer's sort/build threads at the indexer's.
+        crate::sys::install_store_worker_hook();
         let pool = pool::Pool::start(shared.limits.pool_threads, shared.limits.pool_queue, shared.clone())?;
         let dispatch = dispatch::Dispatcher::start(shared.clone(), pool.clone())?;
         let listener = listener::ListenerHandle::start(listener, shared.clone(), dispatch.clone())?;

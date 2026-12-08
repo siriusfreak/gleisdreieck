@@ -996,3 +996,198 @@ cl100k hmain`, then `run-ref2.sh main4 clunpinned`. Each step runs after `quiet.
 `PATH` while `footprint` hangs. Merged report: `daemon-e2e bench report --scale R1M perf-results-R1M.tsv
 r1m-main{1,2,3,4}.tsv r1m-qob.tsv h-qob.jsonl h-main.jsonl`. Flake rate: run the `server` test binary with the
 filter `fast_path_acks` 60 times.
+
+## Round 6 (2026-12-08, after the round-5 fixes): **NOT GREEN**
+
+Verifier: one agent, alone on the reference machine (same hardware, Bazel 8.2.0, `openidea-server
+0.1.58-nightly.20261205`, host mode). Budgets: §1.4 and §13.3 in the working tree, including the §17.7 definitions
+added by the round-5 fixes (T3 per lane, P0 blocker by journal order, item 9 attribution). I used a private
+`CARGO_TARGET_DIR=target/g6` and ran Bazel only under output roots in `/tmp/gd-fin-g6/…`. The R1M (seed 1) and R100k
+workspaces were generated fresh there.
+
+Afterwards I shut down every Bazel server and daemon. I deleted the output roots, daemon state, user HOMEs, workspaces,
+the repository-cache clone and the target dir. No new output base appeared under `/private/var/tmp/_bazel_sirius`
+(listing compared before and after).
+
+Quiet-machine rule: every Ref run and every checklist run started at a 1-minute load of 1.70–2.00 (`run-ref.log`).
+The qob T3 bench ran right after its scale run, at load 5.2; it passes, so the value counts (rule 1). Every daemon of
+this round logged `sched: request threads capped at priority 20 (cur 20, base 20; USER_INTERACTIVE is 47)`: the agent
+harness clamps every process it starts. So all latency rows below were measured with the QoS classes of S-18
+ineffective (see G4-2). Evidence: `/tmp/gd-fin-g6/ev/`. Tools: `/tmp/gd-fin-g6/tools/` (round-5 tools with paths
+changed; `run-ref.sh` also has `main4`, `clunpinned` and `qobt3`; `scale.sh` runs `bench jobs --steps t3 --t1-lane qob`
+against the kept daemon when `T3LANE` is set; `harness.sh` now runs **without** the `footprint` shim on `PATH`). The
+system `footprint` tool still hangs (`timeout 15 footprint <pid>` → 124).
+
+### Verdict by gate step
+
+| Step | Result |
+|---|---|
+| 1. `check.sh --all` ×2, `build-plugin.sh` | **PASS twice**: run 1 6 min 0 s, run 2 4 min 39 s; policy greps, fmt, clippy native + wasm32-wasip2, 2 079 tests passed / 0 failed / 91 ignored, check-third-party 0 errors. `plugin.wasm` 7 008 063 bytes (6.68 of 12 MiB) |
+| 1a. G5-3 flake | **Fixed**: `fast_path_acks_ride_with_the_reply_not_the_writer_thread` passed **300 of 300** runs (load 4–6 at the time, from the e2e run and the builds; round 5: 13 of 60 failed at load 2–3.5) |
+| 2. `e2e-daemon.sh all` | **PASS**: 4/4 scenarios, 31 PASS + 1 SKIP (ws-minimal owns no model files), 3 min 13 s |
+| 3. §13.3 checklist, real nightly | **FAIL** on R1M: item 9 fails in **1 of 3** runs **even with the new attribution** (run a: one 99.9 ms `plugin_language_visuals` round trip with a 63.5 ms `gutter_actions` plugin call). R100k passes every item that can run here. Items 1 and 8 cannot be verified here |
+| 4. Ref R100k + R1M | **FAIL** on one **ours** row: the editor-class daemon-side p99 during T2 on `main` at R1M misses in **1 of 4** scale runs (G4-2, 1.34 % over 3 ms). Every other measured row passes, including both T3 rows with the per-lane definition and `p0_wait_t1` (9 ms) |
+
+### 1. Checks
+`CARGO_FLAGS="--offline --locked" scripts/check.sh --all` passed twice (`check-all-{1,2}.log`). The formerly flaky test
+was then run alone 300 times from the built test binary (`flake-300.log`): 0 failures. `scripts/build-plugin.sh`: OK.
+
+### 2. Daemon e2e against the v2.1 goldens
+`scripts/e2e-daemon.sh --work /tmp/gd-fin-g6/e2e --output-user-root … --repository-cache <APFS clone of the warm cache>
+all`: e2e 11/11 and reopen 5/5 on ws-multilang; e2e 11/11 and reopen 5/5 (1 SKIP) on ws-minimal (`e2e.log`).
+
+### 3. §13.3 runtime checklist (real nightly, host mode)
+Same setup as round 5 (shipped `checklist.mjs` with the new item-9 attribution, fresh `plugin/`, fresh launcher +
+engine copy and user HOME per run). R1M scope `ads/{api,backend,client,common}` (17 909 targets, closure ≈ 19 121):
+run a all phases, b and c `install,ensure,editor,sync` from a cold Bazel server. R100k (scope `analytics`) all phases,
+plus `unpinned`.
+
+| # | Item | R100k | R1M |
+|---|---|---|---|
+| 1 | approval page | SKIP (host mode). Package accepted; `process:` pinned | same (3 runs) |
+| 2 | `ensure` from the tick, detach, survive the group kill, no call blocked | connected after 1.08 s; 20 calls, max 23.0 ms: PASS | **PASS in 3 of 3**: a 20 calls, max 23.9 ms, 1.14 s; b 20, max 23.2 ms, 1.76 s; c 28, max 12.5 ms, 2.19 s. No crash line |
+| 3 | close → daemon runs; reopen → reconnect, no re-index | PASS | PASS (run a) |
+| 4 | idle > 5 min → reconnect + resume | PASS (0.40 s, same pid) | PASS (0.66 s, same pid, 24 items) |
+| 5 | engine upgraded during a sync → re-exec at idle, same pid | PASS (8.6 s) | PASS (59.5 s) |
+| 6 | launcher replaced → `PinChanged` text | PASS | PASS |
+| 7 | plugin first, daemon later → `Unpinned` text; re-selection fixes it | PASS (exact text; daemon after re-selection) | not run (not scale-dependent) |
+| 8 | remote project over SSH | SKIP: no SSH host | — |
+| 9 | zero late editor results **attributable to the plugin or the daemon**, also during T2 | idle 0/160; during sync 0 late of 324 (p99 17.9, max 26.8 ms): PASS | idle 0 late in 3 of 3. **During sync: FAIL in 1 of 3**. a: **2 late of 980**, 1 attributable (below); b: 2 late of 976 (`lsp_completion` 79.6 ms, plugin 7.6 + daemon ≤ 3 ms; `plugin_language_visuals` 62.5 ms, plugin 14.1 + daemon ≤ 3 ms), both host-side stalls: PASS; c: 0 late of 960 (two host-only `doc_edit` 53/83 ms): PASS |
+| 10 | `kill -STOP` 30 s while typing; `CONT` | PASS | PASS (752 calls, p99 10.8 ms, no trap) |
+
+**The attributable late call (run a).** `plugin_language_visuals` took 99.9 ms at 07:57:26 Z. The host's profile window
+ending 07:57:28 shows `gutter_actions max=63.5 ms` (71 calls, sum 160.7 ms); the daemon's editor-class bound for that
+window is ≤ 5 ms. So the tool counts it, correctly by its definition: plugin 81.6 + daemon 5 ≥ 50 ms. The other late
+call of run a (71.6 ms, plugin 13.9 ms) is a host-side stall. A 63.5 ms `gutter_actions` call is far above anything seen
+in rounds 4–5 (≤ 21.9 ms). The plugin's IPC read budget is 8 ms, and the daemon answered within 5 ms, so most of that
+call is probably the host thread descheduled inside the plugin call under Bazel load, with every process at the same
+clamped priority. That is my reading, not a measurement: the `prof` line has no per-call span split.
+
+Largest plugin call per run (host `prof` lines): a `gutter_actions` 63.5, `handle_events` 25.9 ms; b `injections`
+19.8, `handle_events` 15.6 ms; c `gutter_actions` 28.5, `handle_events` 11.5 ms. Run a's 25.9 ms tick is the first
+tick ≥ 25 ms since G4-5 was fixed. Without the round-5 attribution, item 9 would fail in 2 of 3 runs (a and b).
+
+### 4. Ref numbers against §1.4
+Sources:
+- `perf-daemon.sh --bazel --daemon --load-sync` at R100k and R1M (`bench jobs --t1-lane main`);
+- `e2e-daemon.sh --gen` scale runs on R1M with the 17 909-target scope: `main` ×4 (run 4 without the status poller),
+  `separate` (qob) ×1 followed by `bench jobs --steps t3 --t1-lane qob` on the same daemon, plus one R100k scale run;
+- the WP23 harness: `qob` with `t0,t1,warm,cmp,tax,incr,bzl,huge,lock,reconcile,steady`, and `main` with
+  `t1,warm,tax,incr`, both without the `footprint` shim.
+
+`bench report` over all R1M results (`report-R1M-merged.txt`): 33 pass, **1 miss** (`editor_under_load_p99`, 4 ms from
+scale run 2), 3 bound-ok, 17 pending (plugin CI rows, `t2_*` ids, the NDJSON-only generator; the T2 values are in the
+table). `perf-R1M.md` alone: 23 pass, 0 miss. `perf-R100k.md`: 6 pass, 0 miss (CI rows).
+
+#### R100k (quick regression)
+| Metric | Measured | Budget | Status |
+|---|---|---|---|
+| first full T1 (`main`) | 8.5 s (scale), 10.9 s (perf); daemon share 0.65 s | — | — |
+| T2 full scope, 98 489 targets, closure ≈ 101 840 | 31.7 s; daemon peak 55 / 163 MiB (footprint / RSS) | ≤ 60 s; ≤ 512 MiB | PASS |
+| `target.search` p50 / p99; lookups; complete+tree; rdeps | 0.44 / 1.57 ms; ≤ 0.032 ms; 0.072 ms; 0.086 ms | — | PASS |
+| editor-class during T2, daemon side | scale: 1 126 calls, p99 ≤ 0.5 ms, 0 > 3 ms; perf: 1 184 500 calls, p99 ≤ 0.2 ms | p99 ≤ 3 ms | PASS |
+| steady footprint / RSS; idle CPU | 23 / 47 MiB; ≤ 0.099 % | — | PASS |
+| index open; T3 one file (`main`); P0 behind T1 / T2 | 0.002 s; 1.09 s median; 7 ms / 0.16 s | CI 3 s; 1.5 s + tax; CI 1 500 ms / 15 s | PASS |
+| first T3 after the restart (`t3_one_file_prep`, INFO) | 3.27 s, 5 Bazel commands | — | INFO |
+| `ensure` running / cold | 13.6 / 56.9 ms (medians) | CI 900 / 1 500 ms | PASS |
+
+#### R1M: final status of every §1.4 row
+| §1.4 row (bound) | Measured | Budget | Status |
+|---|---|---|---|
+| Memory steady (ours) | footprint: perf 113, scale 95, 95, 94, 95 (`main`), 89 (`qob`) MiB. RSS: perf 148, scale 144, 149, 143, 147, 141 MiB | ≤ 256 MiB; RSS ≤ 320 | PASS |
+| Memory peak (ours) | shipped daemon footprint 202–203 MiB (RSS 375–394) in every run; perf ≥ 200 (≥ 383). Lower bounds: the T2 shard did not overlap the old generation. Harness test process (INFO): footprint 302–377, RSS 505–653 MiB | ≤ 512 MiB; RSS ≤ 640 | PASS (lower bound) |
+| Index on disk (ours) | 375 MB (`index.stats`), 315 MB (harness) | ≤ 400 MB | PASS |
+| On-disk peak during a full T1 (ours) | ≥ 913 MB (re-index with the old generation kept, 1 s samples) | ≤ 1.2 GB | PASS (lower bound) |
+| Index open after restart (ours) | 0.004 s | ≤ 1 s | PASS |
+| T0 walk (FS) | harness median of 3: 2.36 s (first 2.86 s); shipped daemon 2.38–2.42 s | ≤ 3 s | PASS |
+| Reconciliation (ours) | 0.171 s (3 affected packages) | ≤ 1 s | PASS |
+| T1 full `qob`, warm (Bazel) | 41.2 s (harness) | ≤ 55 s | PASS |
+| T1 full `qob`, cold (Bazel) | 48.4 s (harness); shipped daemon 51.7 s including T0 and the `qob` start | ≤ 70 s | PASS |
+| T1 full, `main` lane (Bazel) | harness cold 72.6 s, warm 61.9 s; shipped daemon 84.1, 80.8, 80.6, 79.5 s; perf 79.0 s | ≤ 100 s | PASS |
+| T1 daemon share (ours) | `main` 7.57, 7.81, 7.62, 7.79 s (scale), 8.03 s (perf); `qob` 3.96 s | ≤ 10 s | PASS |
+| T1 decoding CPU (ours) | 1.80 s (worst of 4) | ≤ 2 s | PASS |
+| Main tax `qob` (ours) | −2.99 ms (bench), −1.37 ms (harness) | ≤ 50 ms | PASS |
+| Main tax `main` (Bazel) | +2 159 ms (bench), +2 372 ms (harness) | ≤ 3.0 s | PASS |
+| One BUILD edit → `IndexChanged` | `qob` 0.243 s median (worst 0.27); `main` 2.56 s (worst 2.59) | `qob` ≤ 1 s; `main` ≤ 3.5 s | PASS |
+| `.bzl` loaded by 100 packages (`qob`) | 0.33 s | ≤ 3 s | PASS |
+| Save of the 100 000-target package (`qob`) | 1.84 s, overlay growth 0.0 MB, no compaction | ≤ 5 s, ≤ 2 MB | PASS |
+| `target.search` p50 / p99 (client round trip) | perf 1.20 / 4.14 ms; worst over all runs 1.28 / 6.00 ms | 5 / 10 ms | PASS |
+| `file.owners`, `label.resolve`, `package.lookup` | cold ≤ 0.073 ms, cached ≤ 0.045 ms (p99) | 5 / 1 ms | PASS |
+| `label.complete`, `tree.children` | ≤ 0.099 ms (p99) | ≤ 5 ms | PASS |
+| `graph.edges` rdeps depth 1 | ≤ 0.090 ms (p99) | ≤ 10 ms | PASS |
+| **Editor-class request during T2, daemon side (ours)** | Scale `main`: run 1 1 436 calls, 13 > 3 ms (0.91 %), p99 ≤ 3 ms; **run 2 1 194 calls, 16 > 3 ms (1.34 %), p99 ≤ 4 ms**; run 3 1 224, 12 (0.98 %), ≤ 3 ms; run 4 (no poller) 1 153, 11 (0.95 %), ≤ 3 ms. Perf: 463 800 calls, p99 ≤ 0.5 ms (412 > 3 ms, 144 > 5 ms). `qob`: 372 calls, 0 > 3 ms | p99 ≤ 3 ms | **FAIL** in 1 of 4 scale runs (G4-2). All runs at the QoS clamp |
+| T3 one file, T1 on `qob` (Bazel) | **0.81 s** median of 5 (0.72–1.36 s), no preparation run | ≤ 1.5 s | **PASS** (first measured) |
+| T3 one file, T1 on `main` (Bazel) | **3.10 s** median of 5 (2.99–3.12 s), one Bazel command each; limit 1.5 s + this run's 2 159 ms tax = 3.66 s | ≤ 1.5 s + main tax (≤ 3.0 s) | **PASS** |
+| First T3 after a daemon restart (`t3_one_file_prep`, INFO) | 13.55 s: 5 Bazel commands at +0.4, +3.4, +5.9, +8.5, +11.0 s. This reproduces round 5's 13.77 s and the §17.7 explanation (§17.6 follow-up 7) | — | INFO |
+| T2 20k scope (closure ≈ 19 121): wall time per closure target; daemon peak | `main` 39.1 s → 2.04 ms, 32.8 → 1.72, 32.3 → 1.69, 32.3 → 1.69 ms; `qob` 11.0 s → 0.58 ms. Peak 96–100 / 359–371 MiB | ≤ 3 ms; ≤ 512 / 640 MiB | PASS |
+| T2 full-scope R100k | 31.7 s, 55 / 163 MiB | ≤ 60 s; ≤ 512 MiB | PASS |
+| P0 job behind T1 / behind a T2 shard (CI, ours) | T1: **9 ms** (waited 2 142 ms; the main-lane job ahead of it was done 2 133–2 138 ms after submission, before the P0 spawn in the journal). T2: 1.95 s | ≤ 500 ms + one T1 shard; ≤ 5 s + interrupt | PASS (G5-2 fixed) |
+| Idle CPU (ours) | 0–0.0995 % (perf and scale) | ≤ 0.1 % | PASS (at the `ps` resolution) |
+| R5M column | not run (R5M is INFO or stretch for the store; no R5M workspace generated) | — | NOT-VERIFIABLE |
+
+Two tool notes, neither of which changes a status:
+- In the merged report, `t3_one_file_main` takes the harness's `main_tax` (2 372 ms; limit 3.87 s), not the tax of the
+  perf run that measured the T3 (2 159 ms; limit 3.66 s). §1.4 says "measured in the same run", so the perf report's
+  3.66 s is the right limit. 3.10 s passes either limit.
+- `perf-daemon.sh` copies `ws/*/log/daemon.log` to one file. With the R100k and R1M state in one `--work` HOME, the
+  glob matches two files and the copy fails. I copied both logs by hand (`perf-r1m-daemon.log`, `perf-r100k-daemon.log`).
+
+#### Plugin table (§1.4, WASM plugin in daemon mode)
+| Row | Evidence this round | Status |
+|---|---|---|
+| Linear memory ≤ 64 MiB | `plugin/tests/daemon_memory.rs` `full_caches_stay_within_the_plugin_memory_budget` passes in `check.sh` (CI) | PASS |
+| Editor provider cache hit ≤ 3 ms; miss ≤ 10 ms p99 (8 ms read); ≤ 1 blocking RPC | not measured by any gate tool (`bench report`: PENDING, owner WP25) | NOT-VERIFIABLE |
+| Non-command plugin call, total IPC wait ≤ 10 ms | not measured (the host's `prof` call times include more than IPC waits; largest call 63.5 ms in R1M run a) | NOT-VERIFIABLE |
+| Run Anything ≤ 150 ms; search ≤ 300 ms; export ≤ 500 ms; user command ≤ 1 s | not measured (PENDING, owners WP25/26) | NOT-VERIFIABLE |
+| Late editor results during T2 on R100k, attributable | 0 late of 324 (R100k checklist) | PASS |
+| Reconnect; `ensure` running ≤ 300 ms; cold ≤ 500 ms | item 4 PASS; `ensure` 8.1 ms median (worst 12.9); cold 65.3 ms (worst 97.5) | PASS |
+
+#### §13.3 final status
+| # | Item | Status |
+|---|---|---|
+| 1 | approval page | NOT-VERIFIABLE (host mode has no approval page; package acceptance and `process:` pin PASS) |
+| 2 | `ensure` from the tick, detach, no call blocked | PASS (R1M 3/3, R100k) |
+| 3 | close/reopen, no re-index | PASS |
+| 4 | idle > 5 min → reconnect | PASS |
+| 5 | engine upgrade during sync → re-exec, same pid | PASS |
+| 6 | launcher replaced → `PinChanged` | PASS |
+| 7 | plugin first → `Unpinned`; re-selection fixes it | PASS (R100k) |
+| 8 | remote over SSH | NOT-VERIFIABLE (no SSH host) |
+| 9 | zero attributable late editor results, also during T2 | **FAIL** on R1M (1 of 3 runs, 1 attributable call of 980); PASS on R100k |
+| 10 | `kill -STOP`/`CONT` while typing | PASS |
+
+### 5. Status of the round-5 findings
+| Round 5 | Round 6 |
+|---|---|
+| G4-1 late editor results on R1M (item 9) | **Open**. With the new attribution, 1 of 3 runs still fails: its late call has a 63.5 ms plugin call (`gutter_actions`) in it. Raw late provider results: 2, 2, 0 per run. The attribution moved run b from FAIL to PASS |
+| G4-2 editor daemon-side p99 on `main` (R1M) | **Open**. 1 of 4 scale runs over (1.34 %); the other three at 0.91–0.98 %, right under the 1 % edge (round 5: 2 of 4). The `file.owners` and priority changes did not clearly move it. Every daemon logged the priority-20 clamp, so this round cannot show whether the QoS classes help. An unclamped run is still needed |
+| G4-3 steady RSS | Fixed, still holds (141–149 MiB) |
+| G4-4 harness `footprint` | **Fixed**: the harness ran without the shim, did not hang, and labels its values "physical footprint (proc_pid_rusage)" |
+| G4-5 ticks | Holds with one edge case: one 25.9 ms `handle_events` in R1M run a (round 5: ≤ 21.9 ms) |
+| G4-7 items 1 and 8 | Unchanged: cannot be verified here |
+| G5-1 T3 one file | **Fixed by definition and measured**: `qob` 0.81 s ≤ 1.5 s; `main` 3.10 s ≤ 3.66 s. The 13.77 s outlier reproduced as `t3_one_file_prep` 13.55 s (5 Bazel commands); fixing it is §17.6 follow-up 7 (WP24b), INFO for the gate |
+| G5-2 `p0_wait_t1` | **Fixed**: 9 ms (R1M), 7 ms (R100k) |
+| G5-3 flaky server test | **Fixed**: 0 of 300 failures; `check.sh --all` green twice |
+
+### 6. Findings (round 6)
+Major:
+- **G4-2 (daemon-core / store): open.** Same edge as round 5: 0.91–1.34 % of editor calls over 3 ms during T2 on `main`
+  at R1M, 1 of 4 runs over the 1 % that p99 ≤ 3 ms allows. Every measurement ran under the agent harness's priority-20
+  clamp (logged by the new `sched:` line), so the gate cannot judge the QoS classes. To close it: either a Ref run with
+  the daemon started outside the clamp (from a terminal or the IDE), or a further cut in per-call CPU.
+- **G4-1 (plugin / host): open.** With the round-5 attribution, item 9 still fails in 1 of 3 R1M runs because one
+  provider round trip had a 63.5 ms `gutter_actions` plugin call inside it. To decide: the attribution counts the
+  plugin's whole call time, and the host's `prof` time includes descheduling. The plugin should log its own split
+  (IPC wait vs CPU) for calls over 20 ms, so the next round can tell plugin work from scheduling.
+
+Minor:
+- **G6-1 (other / e2e-tools, `bench report`):** in a merged report, `t3_one_file_main` uses whichever `main_tax` the
+  merge keeps, not the one from the run that measured the T3. Pair them by source file, or gate the row only in the
+  per-run report.
+- **G6-2 (other / scripts, `perf-daemon.sh`):** the daemon-log copy fails when one `--work` holds both scales; copy
+  each workspace's log by its state-dir hash.
+
+Reproduce: `/tmp/gd-fin-g6/tools/run-ref.sh perf100k gen1m perf1m main1 main2 main3 main4 qobt3 cla clb clc hqob hmain
+s100k cl100k clunpinned`, after `scripts/e2e-daemon.sh --work /tmp/gd-fin-g6/e2e …` (it provides `e2e/bin`). Put
+`tools/shim` first on `PATH` for `fpsample.sh`; the harness no longer needs it. Merged report: `daemon-e2e bench report
+--scale R1M perf-results-R1M.tsv r1m-main{1,2,3,4}.tsv r1m-qob.tsv r1m-qob-t3.tsv h-qob.jsonl h-main.jsonl`.

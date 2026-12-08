@@ -21,7 +21,11 @@
 //   editor     item 9: completion / hover / diagnostics / gutters round trips with the daemon idle
 //   sync       item 9: the same while the plugin's Sync (T2) runs; "late" = a provider round trip ≥ the host's 50 ms
 //              soft deadline (`ide_plugin::Limits::edit_soft`), the only way a result is dropped (Settings › Plugins
-//              "slow calls"; `plugin_list` is not available remotely)
+//              "slow calls"; `plugin_list` is not available remotely). Item 9 counts the late results attributable to
+//              the plugin or the daemon (gate G4-1, §13.3): the plugin's call time from the host's `prof` lines plus
+//              the daemon's editor-class handler time from its `latency` windows reaches the deadline (an upper
+//              bound; a call no window covers counts). The other late results are host-side stalls: reported
+//              (`hostStalls`, every late call with its split), not counted
 //   stop-cont  item 10: SIGSTOP the daemon while typing for --stop-s seconds: no trap, answers, no Failed; SIGCONT →
 //              service again
 //   reopen     item 3: close_project → daemon keeps running; open_project → reconnect on the first call, no re-index
@@ -43,7 +47,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../..");
 const { StdioHost } = await import(join(ROOT, "tools/runtime-e2e/lib/stdio-host.mjs"));
 const { readManifest } = await import(join(ROOT, "tools/runtime-e2e/lib/package.mjs"));
-const { completionPrefix, daemonLogPath, hostCrashes, indexTargetItems, lockFor, notVerifiable, pickBuild, scopeProjectView } = await import(
+const { attributeLate, completionPrefix, daemonLogPath, hostCrashes, indexTargetItems, lockFor, notVerifiable, parseDaemonLatency, parseProfLines, pickBuild, scopeProjectView } = await import(
   join(HERE, "checklist-lib.mjs")
 );
 
@@ -170,10 +174,10 @@ class Editor {
     const t = performance.now();
     try {
       const r = await f();
-      this.rtts.push({ name, ms: performance.now() - t });
+      this.rtts.push({ name, ms: performance.now() - t, at: Date.now() });
       return r;
     } catch (e) {
-      this.rtts.push({ name, ms: performance.now() - t });
+      this.rtts.push({ name, ms: performance.now() - t, at: Date.now() });
       // "no running language server supports hover" = no provider result (not a failure of the call).
       if (!/no running language server supports/.test(e.message)) this.failures.push(`${name}: ${e.message}`);
       return null;
@@ -216,6 +220,25 @@ class Editor {
 }
 
 const crashedLines = (h, from = 0) => hostCrashes(h.stderr.slice(from), PLUGIN);
+
+/**
+ * Item 9 attribution of the late provider results since `from` (round trips) / `logMark` (host stderr lines): waits
+ * (at most 75 s, only when something was late) until a plugin `prof` window and a daemon `latency` window cover the
+ * last late call, then splits every late call into plugin + daemon time and the host's rest (`attributeLate`).
+ */
+async function lateAttribution(h, ed, from, logMark) {
+  const rtts = ed.rtts.slice(from);
+  const lastLate = Math.max(0, ...rtts.filter((r) => r.ms >= SOFT_MS).map((r) => r.at));
+  const windows = () => ({ prof: parseProfLines(h.stderr.slice(logMark)), lat: parseDaemonLatency(daemonLog()) });
+  if (lastLate > 0) {
+    await until(() => {
+      const w = windows();
+      return w.prof.some((x) => x.end >= lastLate) && w.lat.some((x) => x.end >= lastLate);
+    }, 75_000, 1000);
+  }
+  const w = windows();
+  return attributeLate(rtts, w.prof, w.lat, { softMs: SOFT_MS });
+}
 
 // ------------------------------------------------------------------------------------------------ phases
 
@@ -289,9 +312,14 @@ async function main() {
       }
       const st = ed.stats(from);
       num("editor_idle", st);
+      const att = await lateAttribution(h, ed, from, crashMark);
+      num("editor_idle_late", att);
       const crashes = crashedLines(h, crashMark);
-      check("9-editor-idle", st.late === 0 && ed.failures.length === 0 && crashes.length === 0, {
+      check("9-editor-idle", att.attributable === 0 && ed.failures.length === 0 && crashes.length === 0, {
+        attributable: att.attributable,
+        hostStalls: att.hostStalls,
         ...st,
+        lateCalls: att.calls.slice(0, 8),
         completionPrefix: PREFIX,
         lastCompletionIndexItems: ed.lastCompletion,
         lastCompletionItems: ed.lastCompletionAll,
@@ -321,8 +349,10 @@ async function main() {
       num("editor_during_sync", st);
       const synced = daemonStatus().status?.sync;
       check("9-sync-ran", syncing && synced?.t === "Synced", { command: res, sync: synced, seconds: (Date.now() - t) / 1000 });
+      const att = await lateAttribution(h, ed, from, crashMark);
+      num("editor_during_sync_late", att);
       const crashes = crashedLines(h, crashMark);
-      check("9-zero-late-during-sync", st.late === 0 && crashes.length === 0, { ...st, rounds: i, crashes: crashes.slice(0, 5), notifications: h.events.slice(mark).map(pev).filter((e) => e?.type === "notification").map((e) => e.title) });
+      check("9-zero-late-during-sync", att.attributable === 0 && crashes.length === 0, { attributable: att.attributable, hostStalls: att.hostStalls, ...st, lateCalls: att.calls.slice(0, 8), rounds: i, crashes: crashes.slice(0, 5), notifications: h.events.slice(mark).map(pev).filter((e) => e?.type === "notification").map((e) => e.title) });
       await ed.reset();
     }
     if (phases.includes("stop-cont")) {

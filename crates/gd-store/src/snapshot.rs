@@ -472,6 +472,12 @@ impl Snapshot {
         self.aspect.get(&gd_index::display_label(label))
     }
 
+    /// Whether a label has an aspect record (T2/T3 analysed it), from the in-memory index alone: no record is read or
+    /// decoded (the editor path, `file.owners`; [`Snapshot::aspect`] reads and parses the whole summary).
+    pub fn has_aspect(&self, label: &str) -> bool {
+        self.aspect.contains(&gd_index::display_label(label))
+    }
+
     // -------------------------------------------------------------------------------------------- packages
 
     /// Package id (`""` = main repository; `pkg` without `//`).

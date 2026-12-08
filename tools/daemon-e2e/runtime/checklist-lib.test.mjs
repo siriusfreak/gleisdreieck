@@ -108,3 +108,55 @@ test("G2-8: --scope writes a directories-only project view", () => {
   );
   assert.throws(() => scopeProjectView([""]), /no directories/);
 });
+
+test("G4-1: item 9 counts only late results the plugin + daemon time can explain", async () => {
+  const { attributeLate, parseDaemonLatency, parseProfLines } = await import("./checklist-lib.mjs");
+  // Host lines as the nightly writes them (ANSI colours included), gate round 5 R1M run a during the sync.
+  const prof = parseProfLines([
+    "\x1b[2m2026-12-08T03:40:10.000000Z\x1b[0m \x1b[34mDEBUG\x1b[0m \x1b[2mide_plugin::wit_host\x1b[0m\x1b[2m:\x1b[0m gleisdreieck: prof 10.0s calls [handle_events:n=20,sum=60.1,max=9.8 completion:n=30,sum=120.0,max=21.2 hover:n=30,sum=20.0,max=1.5 gutter_actions:n=30,sum=30.0,max=2.0 injections:n=40,sum=8.0,max=0.9] spans [ev.tick:n=20,sum=40.0]",
+    "2026-12-08T03:40:20.000000Z DEBUG ide_plugin::wit_host: gleisdreieck: prof 10.0s calls [handle_events:n=20,sum=30.0,max=24.0 completion:n=30,sum=90.0,max=30.0] spans []",
+    "2026-12-08T03:40:20.000000Z DEBUG ide_plugin::wit_host: other: prof 10.0s calls [completion:n=1,sum=99,max=99] spans []",
+    "2026-12-08T03:40:21.000000Z  INFO ide_dap: unrelated",
+  ], "gleisdreieck");
+  assert.equal(prof.length, 2);
+  assert.deepEqual(prof[0].calls.completion, { n: 30, sum: 120, max: 21.2 });
+  assert.equal(prof[0].end - prof[0].start, 10_000);
+  const lat = parseDaemonLatency(
+    [
+      "2026-12-08 03:40:15.000 [30] latency (60 s): session n=4 p50≤0.20ms p99≤0.40ms >3ms=0 >5ms=0; editor n=900 p50≤0.05ms p99≤2.00ms >3ms=0 >5ms=0; command n=10 p50≤0.03ms p99≤6.00ms >3ms=2 >5ms=1",
+      "2026-12-08 03:41:15.000 [31] latency (60 s): editor n=900 p50≤0.05ms p99≤2.00ms >3ms=2 >5ms=1",
+      "  slow file.owners 27.81 ms: inbox 0.00 queue 0.00 run 24.00 write 3.81",
+      "  slow label.resolve 4.10 ms: inbox 0.00 queue 0.00 run 4.00 write 0.10",
+      "2026-12-08 03:41:16.000 [32] index: something else",
+    ].join("\n"),
+  );
+  assert.equal(lat.length, 2);
+  assert.equal(lat[0].editorMaxMs, 3, "no editor request over 3 ms");
+  assert.equal(lat[1].editorMaxMs, 27.81, "the slowest listed request");
+  const at = (iso) => Date.parse(iso);
+  const rtts = [
+    // Round 5's late completion: 63 ms, plugin ≤ 21.2 + 9.8 (a tick ahead of it), daemon ≤ 3 ms → host stall.
+    { name: "lsp_completion", ms: 62.9, at: at("2026-12-08T03:40:05.000Z") },
+    // Host-only document command: reported, never counted.
+    { name: "doc_edit", ms: 56.0, at: at("2026-12-08T03:40:06.000Z") },
+    // Second window: completion 30 + tick 24 ≥ 50 → attributable.
+    { name: "lsp_completion", ms: 70.0, at: at("2026-12-08T03:40:18.000Z") },
+    // After the last profile window: unknown, counted.
+    { name: "lsp_hover", ms: 55.0, at: at("2026-12-08T03:40:40.000Z") },
+    { name: "lsp_hover", ms: 12.0, at: at("2026-12-08T03:40:07.000Z") },
+  ];
+  const r = attributeLate(rtts, prof, lat, { softMs: 50 });
+  assert.equal(r.late, 3, "provider round trips ≥ 50 ms");
+  assert.equal(r.attributable, 2);
+  assert.equal(r.hostStalls, 1);
+  const [stall, edit, ours, unknown] = r.calls;
+  assert.deepEqual([stall.pluginMs, stall.daemonMs, stall.attributable, stall.why], [31, 3, false, "host-side stall"]);
+  assert.deepEqual([edit.provider, edit.attributable], [false, false]);
+  assert.equal(ours.attributable, true);
+  assert.ok(ours.pluginMs >= 54 && ours.daemonMs === 27.81, JSON.stringify(ours));
+  assert.match(unknown.why, /no plugin profile window/);
+  // No daemon window: unknown, counted.
+  const r2 = attributeLate([rtts[0]], prof, [], { softMs: 50 });
+  assert.equal(r2.attributable, 1);
+  assert.match(r2.calls[0].why, /no daemon latency window/);
+});

@@ -630,9 +630,11 @@ fn chunks(b: &Base, parts: usize) -> Vec<(u32, u32)> {
     out
 }
 
-/// Carries the caller's scheduling class to the search workers (§17.3 S-18). A worker thread does not inherit the
-/// QoS class of the thread that spawns it (macOS gives it `QOS_CLASS_DEFAULT`), so the scan of an interactive request
-/// competed with Bazel's default-QoS threads and its p99 grew while Bazel ran (release gate round 2: 14.2 ms at R1M).
+/// Carries the caller's scheduling class to the store's worker threads (§17.3 S-18): the search workers, and the
+/// external sort, merge and base-build threads of the store writer. A worker thread does not inherit the QoS class of
+/// the thread that spawns it (macOS gives it `QOS_CLASS_DEFAULT`), so the scan of an interactive request competed with
+/// Bazel's default-QoS threads and its p99 grew while Bazel ran (release gate round 2: 14.2 ms at R1M), and the sort
+/// threads of the background-QoS indexer ran above it, next to the editor's request threads (gate round 5, G4-2).
 /// The store has no `unsafe`; the daemon installs this hook with [`set_worker_hook`].
 #[derive(Debug, Clone, Copy)]
 pub struct WorkerHook {
@@ -647,6 +649,21 @@ static WORKER_HOOK: std::sync::OnceLock<WorkerHook> = std::sync::OnceLock::new()
 /// Installs the process-wide [`WorkerHook`] (once; later calls return `false` and change nothing).
 pub fn set_worker_hook(h: WorkerHook) -> bool {
     WORKER_HOOK.set(h).is_ok()
+}
+
+/// The calling thread's class for the threads it spawns ([`WorkerHook::capture`]; `None` without a hook).
+pub(crate) type WorkerClass = Option<(fn(u64), u64)>;
+
+/// Captures the calling thread's class for [`inherit_class`] on its worker threads.
+pub(crate) fn worker_class() -> WorkerClass {
+    WORKER_HOOK.get().map(|h| (h.apply, (h.capture)()))
+}
+
+/// Applies a class captured with [`worker_class`] to the calling (worker) thread.
+pub(crate) fn inherit_class(c: WorkerClass) {
+    if let Some((apply, state)) = c {
+        apply(state);
+    }
 }
 
 pub(crate) fn threads() -> usize {
@@ -804,15 +821,13 @@ impl Snapshot {
                 } else {
                     // `workers − 1` helpers plus the calling thread: the caller keeps its own priority and pulls work
                     // items until none are left, so a helper the scheduler holds back delays at most its current item.
-                    let hook = WORKER_HOOK.get().map(|h| (h.apply, (h.capture)()));
+                    let class = worker_class();
                     std::thread::scope(|s| {
                         let hs: Vec<_> = (1..workers)
                             .map(|_| {
                                 let (scan, work) = (&scan, &work);
                                 s.spawn(move || {
-                                    if let Some((apply, state)) = hook {
-                                        apply(state);
-                                    }
+                                    inherit_class(class);
                                     work(scan)
                                 })
                             })

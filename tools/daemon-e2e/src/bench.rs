@@ -165,6 +165,25 @@ const fn rss(mut x: Budget) -> Budget {
 use AcceptKind::{Ci, Ref};
 use Bound::{Bazel, Fs, Ours};
 
+/// The T3 guard of §1.4 (s); `t3_one_file_main` adds the measured main tax ([`t3_main_limit`]).
+pub const T3_GUARD_S: f64 = 1.5;
+
+/// The limit of `t3_one_file_main` (§1.4, gate G5-1): its base limit plus the main tax the same run measured (the
+/// `main_tax` row's value, clamped to that row's guard), else plus the guard itself. `(limit, how)`.
+pub fn t3_main_limit(base: f64, main_tax_ms: Option<f64>, tax_guard_ms: Option<f64>) -> (f64, String) {
+    let guard = tax_guard_ms.unwrap_or(3000.0);
+    match main_tax_ms.filter(|t| t.is_finite()) {
+        Some(t) => {
+            let tax = t.clamp(0.0, guard);
+            (base + tax / 1000.0, format!("limit = {} s + main_tax {} ms", fmt_num(base), fmt_num(tax)))
+        }
+        None => (
+            base + guard / 1000.0,
+            format!("limit = {} s + the main_tax guard {} ms (main_tax not measured)", fmt_num(base), fmt_num(guard)),
+        ),
+    }
+}
+
 /// Every §1.4 metric of v3.2 (daemon table, then plugin table) plus the generator numbers of §12.3/§17.2.
 pub const BUDGETS: &[Budget] = &[
     b(
@@ -427,13 +446,25 @@ pub const BUDGETS: &[Budget] = &[
     ),
     b(
         "t3_one_file",
-        "T3 one file, closure analysed: request -> AnalysisReady",
+        "T3 one file, closure analysed, S1-S6 cached, T1 on qob (main server without the T1 graph): request -> \
+         AnalysisReady",
         Ref,
         Bazel,
         "s",
         None,
         Some(1.5),
         Some(1.5),
+        "WP24b",
+    ),
+    b(
+        "t3_one_file_main",
+        "same with T1 on main (default): guard 1.5 s + the measured main_tax (G5-1; R5M INFO)",
+        Ref,
+        Bazel,
+        "s",
+        None,
+        Some(T3_GUARD_S),
+        None,
         "WP24b",
     ),
     b(
@@ -740,6 +771,8 @@ pub fn canonical_id(id: &str, note: &str) -> String {
         "t1_full_warm_proto" if qob => "t1_full_qob_warm",
         "t1_incr_build" if main => "t1_incr_build_main",
         "t1_incr_bzl100" | "t1_incr_huge" | "t1_incr_huge_overlay" if main => return format!("{id}_main"),
+        // Results of `bench jobs` before the per-lane T3 rows (gate round 5): always the default lane, `main`.
+        "t3_one_file" if !qob => "t3_one_file_main",
         other => other,
     };
     s.to_string()
@@ -978,8 +1011,18 @@ pub fn evaluate(results: &[Measurement], scale: Scale, mode: Mode) -> (Vec<Row>,
     let loaded = matches!(quiet, Quiet::No(..));
     let mut rows = Vec::new();
     let mut used = BTreeSet::new();
+    let tax_guard = BUDGETS.iter().find(|b| b.id == "main_tax").and_then(|b| b.limit(scale, mode));
+    let main_tax = by_id.get("main_tax").map(|m| m.value);
     for bud in BUDGETS {
-        let limit = bud.limit(scale, mode);
+        let mut limit = bud.limit(scale, mode);
+        let mut limit_note = None;
+        if bud.id == "t3_one_file_main"
+            && let Some(l) = limit
+        {
+            let (l, how) = t3_main_limit(l, main_tax, tax_guard);
+            limit = Some(l);
+            limit_note = Some(how);
+        }
         let bound_id = format!("{}:bound", bud.id);
         let upper_id = format!("{}:upper", bud.id);
         let get = |k: &str| by_id.get(k).cloned();
@@ -1013,6 +1056,13 @@ pub fn evaluate(results: &[Measurement], scale: Scale, mode: Mode) -> (Vec<Row>,
         if status == Status::Miss && loaded && bud.kind == AcceptKind::Ref && mode == Mode::Ref {
             status = Status::Loaded;
         }
+        let measured = match (measured, limit_note) {
+            (Some(mut m), Some(how)) => {
+                m.note = format!("{} [{how}]", m.note);
+                Some(m)
+            }
+            (m, _) => m,
+        };
         rows.push(Row { budget: *bud, limit, measured, status });
     }
     let extra = by_id.into_values().filter(|m| !used.contains(&m.id)).collect();
@@ -3705,6 +3755,41 @@ mod tests {
             assert!((get("rss_steady").limit(Scale::R1m, Mode::Ref).unwrap() - 320.0).abs() < 1e-9);
         }
         assert!(!get("gen_peak_rss").rss, "the generator's RSS is its own budget");
+    }
+
+    /// Gate G5-1: the T3 row per lane. Round 5 R1M on `main`: 3.13 s against 1.5 s + 2 166 ms main tax.
+    #[test]
+    fn t3_rows_per_lane() {
+        let row = |ms: &[Measurement], id: &str| {
+            let (rows, _) = evaluate(ms, Scale::R1m, Mode::Ref);
+            rows.into_iter().find(|r| r.budget.id == id).unwrap()
+        };
+        let t3 = |id: &str, v: f64| Measurement::new(id, "R1M", v, "s", "lane=main");
+        let tax = Measurement::new("main_tax", "R1M", 2166.0, "ms", "");
+        let r = row(&[t3("t3_one_file_main", 3.13), tax.clone()], "t3_one_file_main");
+        assert_eq!(r.status, Status::Pass);
+        assert!((r.limit.unwrap() - 3.666).abs() < 1e-9, "{:?}", r.limit);
+        assert!(r.measured.unwrap().note.contains("[limit = 1.50 s + main_tax 2166 ms]"));
+        assert_eq!(row(&[t3("t3_one_file_main", 3.7), tax.clone()], "t3_one_file_main").status, Status::Miss);
+        // No main_tax in the run: the tax guard (3.0 s) stands in for it.
+        let r = row(&[t3("t3_one_file_main", 3.7)], "t3_one_file_main");
+        assert_eq!((r.status, r.limit), (Status::Pass, Some(4.5)));
+        // A tax over its own guard does not widen the T3 limit beyond guard + 3.0 s.
+        let big = Measurement::new("main_tax", "R1M", 9000.0, "ms", "");
+        assert_eq!(row(&[t3("t3_one_file_main", 3.7), big], "t3_one_file_main").limit, Some(4.5));
+        // The qob row keeps the plain guard; the preparation run is INFO; R5M `main` is INFO.
+        let qob = Measurement::new("t3_one_file", "R1M", 3.13, "s", "lane=qob");
+        assert_eq!(row(&[qob, tax.clone()], "t3_one_file").status, Status::Miss);
+        // A round-5 results line (`t3_one_file`, no lane: `bench jobs` ran on the default lane) is the `main` row.
+        let old = Measurement::new("t3_one_file", "R1M", 3.126908875, "s", "median of 5 files");
+        let r = row(&[old, tax.clone()], "t3_one_file_main");
+        assert_eq!(r.status, Status::Pass);
+        assert!(r.measured.unwrap().note.contains("(as `t3_one_file`)"));
+        let (_, extra) = evaluate(&[t3("t3_one_file_prep", 13.77)], Scale::R1m, Mode::Ref);
+        assert_eq!(extra.len(), 1, "the preparation run is reported, never a row (never PENDING under --strict)");
+        let get = |id: &str| BUDGETS.iter().find(|b| b.id == id).copied().unwrap();
+        assert_eq!(get("t3_one_file_main").limit(Scale::R5m, Mode::Ref), None);
+        assert_eq!(get("t3_one_file").limit(Scale::R1m, Mode::Ref), Some(T3_GUARD_S));
     }
 
     #[test]

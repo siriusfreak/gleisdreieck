@@ -947,6 +947,10 @@ fn editor_requests_bypass_a_busy_pool_and_dispatcher() {
 /// Gate round 2 (R1M T2: editor replies with 1–3 ms `write` stages): the `Ack` of a fast-path request goes out with
 /// its reply on the answering thread — the writer thread is not woken for it (a woken writer writing the `Ack` alone
 /// made the reply wait for the writer) — and every reply of a quiet connection is written by the reader itself.
+/// Gate round 5 (G5-3, 13 of 60 runs failed under load): an inline write woke the writer every time, and a writer
+/// that ran late took the `Ack` the reader had staged for the next request. Deterministic now: the writer is woken
+/// only for work it has, never takes a held `Ack`, and the counters are read once the warm-up's frames (including its
+/// `Ack`) have all been written.
 #[test]
 fn fast_path_acks_ride_with_the_reply_not_the_writer_thread() {
     let mut table = HandlerTable::new();
@@ -958,6 +962,12 @@ fn fast_path_acks_ride_with_the_reply_not_the_writer_thread() {
     let t = TestServer::start(ServerOptions { table, ..Default::default() });
     let (mut c, _) = t.client(ClientKind::Plugin);
     owners(&mut c, "warm-up");
+    // The session's earlier frames (the `hello` reply and `Ack`s, possibly the warm-up's) may still be with the
+    // writer: count from the point where everything sent so far is acknowledged.
+    assert!(common::wait_until(Duration::from_secs(5), || {
+        let _ = c.pump(Duration::from_millis(10));
+        c.last_ack == c.written
+    }));
     let before = t.server().stats().unwrap().reply_writes;
     for i in 0..100 {
         owners(&mut c, &format!("f{i}"));

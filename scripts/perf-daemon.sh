@@ -55,10 +55,18 @@
 #                         gates. WP23 harness steady values are INFO (`*_steady_harness`).
 #   editor_under_load_p99 daemon side (dispatch -> reply written) from the `status.daemon.latency` window around T2.
 #   index_open            `bench steady`: first root.open of the restarted daemon -> index served (client side).
-#   t3_one_file, p0_wait_t1/_t2, footprint/rss_peak
+#   t3_one_file_main, p0_wait_t1/_t2, footprint/rss_peak
 #                         `bench jobs` (tools/daemon-e2e/src/jobs.rs) after the steady step, so its jobs do not touch
 #                         the steady samples. The WP23 harness's memory values are its test process: INFO
 #                         (`*_harness`, gate G4-6).
+#   T3 rows (G5-1)        per lane of the T1: this script's daemon indexes on `main` (default queryServer), so it
+#                         measures `t3_one_file_main`, gated at 1.5 s + the run's measured `main_tax` (--bazel; without
+#                         it + the 3.0 s tax guard). `t3_one_file` (T1 on qob, plain 1.5 s) needs a daemon with
+#                         queryServer = separate: `daemon-e2e bench jobs --steps t3 --t1-lane qob` against it. The
+#                         restarted daemon has no cached S1-S6, so its first T3 also runs `bazel info`, the options
+#                         probe and the `mod` commands: reported as `t3_one_file_prep` (INFO), not in the row.
+#   p0_wait_t1/_t2        the blocker the P0 job waited for is the main-lane command whose `done` record precedes the
+#                         P0 spawn in the job journal (G5-2); its end is the earlier bound of the journal reads.
 #   memory                proc_pid_rusage (ri_phys_footprint, lifetime peak, resident size) through one python3
 #                         reader; the `footprint` tool is only a fallback (it hung system-wide in gate round 4).
 #
@@ -76,7 +84,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 SCALE="R100k" MODE="" PROFILE="" EMIT="" SEED=1 WORK="/tmp/gd-perf-daemon" REGEN=0 DO_BAZEL=0 LANES="main,qob"
 SHARD=3000 DO_DAEMON=0 LOAD_SYNC=0 DO_JOBS=1 SETTLE_S=60 SHAPE=0 ALLOC=0 REPORT="" STRICT=0 KEEP_BAZEL=0 QUIET_WAIT=0 FORMAT=proto WATCHFS=0
 EXTRA_RESULTS=()
-usage() { sed -n '2,65p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,73p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while (($#)); do
     case "$1" in
         --scale) SCALE="$2"; shift ;;
@@ -300,7 +308,7 @@ if [ "$DO_DAEMON" = 1 ]; then
                 if [ "$LOAD_SYNC" = 1 ] && [ "$DO_JOBS" = 1 ]; then
                     step "daemon: T3 one file, P0 waits, memory peak (re-index + T2)"
                     "${BENCH[@]}" jobs --socket "$SOCKET" --workspace "$WS" --ndjson "$GEN/query/main.ndjson" \
-                        --scale "$SCALE" --out "$RESULTS" || echo "perf-daemon: bench jobs failed" >&2
+                        --t1-lane main --scale "$SCALE" --out "$RESULTS" || echo "perf-daemon: bench jobs failed" >&2
                 fi
             else
                 echo "perf-daemon: no fresh daemon for the steady step: $(head -c 300 "$WORK/ensure2.json")" >&2
