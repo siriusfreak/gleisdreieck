@@ -373,9 +373,16 @@ pub fn aspect_txt(ws: &Path, n: &Norm) -> String {
     walk(&ws.join(".bazelbsp"), ".bazelbsp", &mut files);
     let mut out = String::new();
     for rel in files {
-        // The companion aspect and the materialised generated sources are daemon-only (docs/DESIGN-v4-lsp.md D33):
-        // the v2.1 (in-IDE engine) goldens do not have them.
-        if rel == ".bazelbsp/.bazelproject" || rel.starts_with(".bazelbsp/gd/") || rel.starts_with(".bazelbsp/gensrc/")
+        // The companion aspect, the materialised generated sources, the Go driver files every daemon sync writes
+        // (0.1.4: zero-touch gopls) and the self-check reports are daemon-only (docs/DESIGN-v4-lsp.md D33): the v2.1
+        // (in-IDE engine) goldens do not have them.
+        if rel == ".bazelbsp/.bazelproject"
+            || rel.starts_with(".bazelbsp/gd/")
+            || rel.starts_with(".bazelbsp/gensrc/")
+            || rel.starts_with(".bazelbsp/driver-tmp/")
+            || rel.starts_with(".bazelbsp/gopackagesdriver")
+            || rel.starts_with(".bazelbsp/self-check")
+            || rel == ".bazelbsp/go-packages"
         {
             continue;
         }
