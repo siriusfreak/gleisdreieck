@@ -436,7 +436,8 @@ pub fn install_store_worker_hook() {
 }
 
 /// The calling thread's scheduling priority as the kernel applies it: `(current, base, max)` (macOS Mach priorities:
-/// `USER_INTERACTIVE` 47, `USER_INITIATED` 37, `DEFAULT` 31, `UTILITY` 20, `BACKGROUND` 4). A `max` below the requested
+/// `USER_INTERACTIVE` 47 (37 outside a foreground app), `USER_INITIATED` 37, `DEFAULT` 31, `UTILITY` 20, `BACKGROUND` 4;
+/// a thread blocked in `pthread_join` on this one lends its class while it waits). A `max` below the requested
 /// class's priority means the process runs under a QoS clamp (e.g. started from a background-role process): then every
 /// thread competes at that priority, the request threads with Bazel's included. `None` where not available.
 pub fn thread_priority() -> Option<(i32, i32, i32)> {
@@ -697,28 +698,63 @@ mod tests {
         assert_eq!(qos, libc::qos_class_t::QOS_CLASS_USER_INITIATED as u32);
     }
 
+    /// Reads `f` on a new thread without joining it while `f` runs: a thread blocked in `pthread_join` lends its own
+    /// QoS to the joined thread (the kernel's join override), so a DEFAULT-class joiner — the test harness thread —
+    /// would lift a UTILITY thread to DEFAULT's priority 31 for exactly as long as the joinee is being measured.
+    #[cfg(target_os = "macos")]
+    fn on_thread_unjoined<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = std::thread::spawn(move || tx.send(f()).unwrap());
+        let r = rx.recv().unwrap();
+        h.join().unwrap();
+        r
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn thread_class_carries_over_and_the_effective_priority_is_readable() {
-        let (class, prio) = std::thread::spawn(|| {
+        let (class, (carried, prio)) = on_thread_unjoined(|| {
             set_background_qos();
             let class = thread_class();
-            let prio = std::thread::spawn(move || {
+            let prio = on_thread_unjoined(move || {
                 apply_thread_class(class);
                 (thread_class(), thread_priority())
-            })
-            .join()
-            .unwrap();
+            });
             (class, prio)
+        });
+        let default = on_thread_unjoined(thread_priority).expect("thread_info");
+        assert_eq!(class, libc::qos_class_t::QOS_CLASS_UTILITY as u64);
+        assert_eq!(carried, class, "a spawned thread takes the class along");
+        let (cur, base, max) = prio.expect("thread_info");
+        // Mach priorities: UTILITY 20, DEFAULT 31. Unclamped (max 63) the background thread runs at 20, below a
+        // default thread's 31; under a process QoS clamp (max below the class, e.g. an agent harness: max 20) every
+        // thread runs at the clamp.
+        assert_eq!(base, 20.min(max), "background {prio:?}, default {default:?}");
+        assert_eq!(default.1, 31.min(default.2), "default {default:?}");
+        assert!(base <= default.1 && cur <= max && base > 0, "background {prio:?}, default {default:?}");
+        apply_thread_class(0); // unknown → unchanged
+    }
+
+    /// The join override the test above avoids is real: a joined UTILITY thread reads DEFAULT's priority while the
+    /// joiner waits (and its own class while nobody does). Guards the measurement method, not the daemon.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_joining_thread_lends_its_priority_to_the_joined_thread() {
+        let joined = std::thread::spawn(|| {
+            set_background_qos();
+            std::thread::sleep(std::time::Duration::from_millis(50)); // the joiner is blocked in join by now
+            thread_priority()
         })
         .join()
-        .unwrap();
-        assert_eq!(class, libc::qos_class_t::QOS_CLASS_UTILITY as u64);
-        assert_eq!(prio.0, class, "a spawned thread takes the class along");
-        let (cur, base, max) = prio.1.expect("thread_info");
-        // Under a process QoS clamp the base is the clamp's priority, never above UTILITY's 20 here.
-        assert!(base <= 20 && cur <= max && base > 0, "{prio:?}");
-        apply_thread_class(0); // unknown → unchanged
+        .unwrap()
+        .expect("thread_info");
+        let unjoined = on_thread_unjoined(|| {
+            set_background_qos();
+            thread_priority()
+        })
+        .expect("thread_info");
+        assert_eq!(unjoined.1, 20.min(unjoined.2), "{unjoined:?}");
+        assert_eq!(joined.1, 31.min(joined.2), "joined {joined:?}, unjoined {unjoined:?}");
     }
 
     #[test]

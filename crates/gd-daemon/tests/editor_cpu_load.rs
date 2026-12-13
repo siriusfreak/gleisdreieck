@@ -315,7 +315,9 @@ fn editor_latency_under_cpu_load() {
     })
     .join()
     .unwrap();
-    println!("a USER_INTERACTIVE thread here runs at (current, base, max) priority {prio:?} (unclamped: base 47)");
+    println!(
+        "a USER_INTERACTIVE thread here runs at (current, base, max) priority {prio:?} (unclamped: 47 in a foreground app, else 37)"
+    );
 
     // The server with the read handlers.
     let info = gd_proto::DaemonInfo {

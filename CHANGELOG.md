@@ -4,7 +4,22 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
-## Unreleased (M-A of docs/DESIGN-v4-lsp.md)
+## 0.1.3 — 2026-12-13
+
+Plugin `gleisdreieck.bazel` 0.1.3 and gleisdreieck-daemon 0.1.3 (launcher-v1 unchanged): milestone M-A of
+docs/DESIGN-v4-lsp.md — the language servers see the same Bazel configuration as the sync, and generated sources
+without a build.
+
+**Upgrade the plugin and the daemon together.** The daemon accepts only a plugin of its own version (proto 0.x build id
+check): plugin 0.1.3 with daemon 0.1.2 (or the reverse) falls back to the in-IDE engine with "This plugin needs a newer
+gleisdreieck-daemon". `brew upgrade gleisdreieck-daemon` or running `install.sh` again updates the daemon; the
+launcher does not change, so OpenIDEA does not ask to approve `process:gleisdreieck-daemon` again.
+
+- **Generated proto/gRPC (and genrule) sources need the daemon:** the in-IDE engine does not build them.
+- **Go:** the packages driver's new flags (and `GOROOT`) reach gopls only when it starts: after the first sync with
+  0.1.3, **reopen the project once** (until OpenIDEA can restart a language server with a new environment,
+  [l0ng-ai/openidea#9954](https://github.com/l0ng-ai/openidea/issues/9954)).
+- The first sync after the upgrade rewrites the language-server files (0.1.x models count as stale).
 
 - **Generated code without a build** (gleisdreieck-daemon): the sync also builds protoc/grpc/genrule output (companion
   aspect `gd_gensrc`, output group `gd-gensrc`; no javac or kotlinc for your targets) and unpacks it into
