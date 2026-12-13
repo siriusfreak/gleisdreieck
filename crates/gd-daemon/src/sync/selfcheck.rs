@@ -596,7 +596,8 @@ fn go_checks(ctx: &Ctx, root: &str, file: Option<&str>, active: bool, r: &mut Ru
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         let (code, bytes, pkgs, tail, ms) = run_driver(root, &a, Duration::from_secs(600));
         let ok = code == Some(0) && bytes > 0;
-        let mut d = vec![format!("exit {code:?}, {bytes} bytes, {pkgs} packages, {} s", ms / 1000)];
+        let code_s = code.map_or_else(|| "signal".to_string(), |c| c.to_string());
+        let mut d = vec![format!("exit {code_s}, {bytes} bytes, {pkgs} packages, {} s", ms / 1000)];
         if !ok && !tail.is_empty() {
             d.push(format!("stderr: {tail}"));
         }
@@ -891,18 +892,22 @@ pub fn render(checks: &[Check], p: &SelfCheckParams, root: &str, reveal: bool) -
         checks.len(),
         if p.active { "" } else { " (quick)" }
     ));
+    // Every free-text field (title, detail, hint) goes through the same scrubbing: a title such as
+    // `Go driver (file=cmd/server/main.go)` carries a project path too.
+    let scrub = |l: &str| -> String {
+        let l = if root.is_empty() { l.to_string() } else { l.replace(root, "<root>") };
+        let l = if home.is_empty() { l } else { l.replace(&home, "~") };
+        if reveal { l } else { redact(&l) }
+    };
     for c in checks {
-        s.push_str(&format!("## {} {} ({} ms)\n", c.status.label(), c.title, c.ms));
+        s.push_str(&format!("## {} {} ({} ms)\n", c.status.label(), scrub(&c.title), c.ms));
         for l in &c.detail {
-            let l = l.replace(root, "<root>");
-            let l = if home.is_empty() { l } else { l.replace(&home, "~") };
-            let l = if reveal { l } else { redact(&l) };
             s.push_str("- ");
-            s.push_str(&l);
+            s.push_str(&scrub(l));
             s.push('\n');
         }
         if !c.hint.is_empty() {
-            s.push_str(&format!("  fix: {}\n", c.hint));
+            s.push_str(&format!("  fix: {}\n", scrub(&c.hint)));
         }
         s.push('\n');
     }
@@ -972,6 +977,22 @@ mod tests {
         assert_eq!(redact("exit Some(0), 10 bytes"), "exit Some(0), 10 bytes");
         assert_eq!(redact("see <root>/.bazelbsp/gopackagesdriver.log"), "see <root>/.bazelbsp/gopackagesdriver.log");
         assert_eq!(redact(l), out, "stable");
+    }
+
+    #[test]
+    fn render_redacts_titles_details_and_hints() {
+        let c = Check {
+            title: "Go driver (file=cmd/secret/main.go)".into(),
+            detail: vec!["owning target //cmd/secret:main".into()],
+            hint: "open <root>/cmd/secret/BUILD.bazel".into(),
+            status: Status::Fail,
+            ms: 1,
+        };
+        let p = SelfCheckParams::default();
+        let out = render(std::slice::from_ref(&c), &p, "/nonexistent-root", false);
+        assert!(!out.contains("secret"), "{out}");
+        let shown = render(std::slice::from_ref(&c), &p, "/nonexistent-root", true);
+        assert!(shown.contains("file=cmd/secret/main.go"), "{shown}");
     }
 
     #[test]
