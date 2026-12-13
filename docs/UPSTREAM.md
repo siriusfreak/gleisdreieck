@@ -45,3 +45,9 @@ whose timeout exceeds the budget is clamped to it; both end in "timed out after 
 empty vector both after the timeout (20 ms → 21–22 ms) and, immediately (1–6 µs), after the peer closed. H21 — a
 `setsid` child of a launcher started with `process.start` from a timer survives the host's group kill on leader exit,
 `close_project`, idle reclaim and the server's exit.
+
+## v4 LSP (filed 2026-12-13, from DESIGN-v4-lsp.md)
+
+| Id | Issue | Title |
+|---|---|---|
+| N7 | [#9954](https://github.com/l0ng-ai/openidea/issues/9954) | Settings: apply external changes to .openidea/settings.toml without a reopen |
