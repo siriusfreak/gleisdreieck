@@ -158,6 +158,32 @@ Notes:
 - kotlin-lsp keeps its index under `~/Library/Caches/JetBrains/IntelliJServer` (macOS); the first import of a large
   project takes a while and several GB of memory.
 
+### Generated code (protobuf, grpc, annotation processors)
+
+With gleisdreieck-daemon, the sync also builds the generated code of the synced targets (setting `generatedSources`,
+default `auto`): protoc and its plugins (`java_proto_library`, `java_grpc_library`, grpc-kotlin), genrule outputs used
+as sources — never javac or kotlinc for your targets. The daemon unpacks it into `.bazelbsp/gensrc/jvm/<hash>/`
+(a copy, so `bazel clean` does not remove it) and lists each directory as a generated source root in `.classpath` and
+`workspace.json`, so `FooProto.newBuilder()` and `FooGrpc.newStub()` resolve without *Build and Sync*. The first such
+sync may compile protoc and the grpc plugins from source, which takes minutes once.
+
+- Annotation-processor and KSP output (AutoValue, Dagger, …) needs javac/kotlinc. When you open a file whose target
+  or direct dependency lacks it, a notification names the targets and offers *Build generated sources*, which builds
+  exactly those and updates the language-server files.
+- A target with more than 20 000 generated files (or past 200 MB in total) is not unpacked and keeps its built jar;
+  the status lists it as `incomplete(gensrc)`.
+- Without the daemon (in-IDE engine) generated code is not unpacked; the status says `daemon-required`.
+- Runtimes the generated code compiles against are taken from your dependencies. If they are built from source in
+  another module (grpc-java and protobuf from the BCR override `@maven//:io_grpc_*` and
+  `@maven//:com_google_protobuf_protobuf_java`), their classes exist only after a build.
+
+### When Bazel options change
+
+The status tooltip ends with the language-server state, e.g. `Language servers: up to date`. Every sync records its
+effective Bazel options (the `.bazelrc` chain, `--config`, project-view flags, `MODULE.bazel.lock`). After an edit of
+`.bazelrc`, `user.bazelrc` or the lockfile the daemon runs one options check (`bazel build --nobuild`); if the options
+differ, the status says *Bazel: language servers out of date* with the changed flags, and a notification offers *Sync*.
+
 ## Run, test and debug
 
 - **Targets tool window** (right side, *Bazel*): the targets of the project view by package, with build/test/run actions
@@ -194,7 +220,8 @@ What the plugin does:
 
    ```bash
    #!/usr/bin/env bash
-   exec bazel run --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//go/tools/gopackagesdriver "$@"
+   # …reads .bazelbsp/flags (the sync's sync_flags + build_flags, one per line) into flags=(…)…
+   exec bazel run "${flags[@]}" --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//go/tools/gopackagesdriver "$@"
    ```
 
    (with `bazel_binary` of the project view instead of `bazel` when it is set), makes it executable, and adds to
@@ -203,6 +230,7 @@ What the plugin does:
    ```toml
    [languages.go.modules.env]
    GOPACKAGESDRIVER = "/absolute/path/to/project/.bazelbsp/gopackagesdriver.sh"
+   GOROOT = "<output base>/external/rules_go++go_sdk+…"   # the Go SDK of the sync
 
    [languageServers.gopls.settings]
    directoryFilters = ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-<workspace dir>", "-.bazelbsp"]
@@ -210,6 +238,12 @@ What the plugin does:
 
    Your other settings, comments and own `directoryFilters` entries are kept; a `GOPACKAGESDRIVER` of your own (also in
    `[languageServers.gopls.env]`) is never replaced. *Bazel: Apply Recommended IDE Settings…* includes the same keys.
+   The script reads `.bazelbsp/flags` every time gopls runs it: the driver's `bazel run`, its build
+   (`GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS`), its query (starlark flags only) and its build tags (`GOTAGS` from
+   `--@rules_go//go/config:tags=`) follow the project view's `build_flags`, so gopls sees the files of the sync's
+   configuration (`//go:build` tags, `select()`) and Bazel keeps its analysis cache. Changing `build_flags` needs no
+   reopen; restart gopls to drop the packages it already loaded. `GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` comes from the
+   project view's `directories:`.
 4. **Reopen the project** (close it and open it again). OpenIDEA reads `.openidea/settings.toml` only when a project
    opens ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)), and a plugin cannot reopen it for you.
 
@@ -312,6 +346,7 @@ Settings › Plugins › Bazel (gleisdreieck), or *Bazel: Settings*. The most us
 | `infoSource` | `auto` | how aspect results are read: from the output base (needs the `fs.read:` grant) or through `bazel query` |
 | `autoSync` | `notify` | `off`, `notify`, `partial` |
 | `buildOnSync` | `false` | add the IDE build output group to every sync |
+| `generatedSources` | `auto` | with gleisdreieck-daemon: build generated code (protoc, grpc, genrules) during sync and unpack it into `.bazelbsp/gensrc/` as source roots; `off` = built jars only |
 | `extraBazelFlags` | `[]` | appended to your build/test/run commands |
 | `testOutput` | `all` | `--test_output` of test configurations |
 | `javaDebugPort` | `5005` | JDWP port for Debug |

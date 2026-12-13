@@ -4,6 +4,23 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## Unreleased (M-A of docs/DESIGN-v4-lsp.md)
+
+- **Generated code without a build** (gleisdreieck-daemon): the sync also builds protoc/grpc/genrule output (companion
+  aspect `gd_gensrc`, output group `gd-gensrc`; no javac or kotlinc for your targets) and unpacks it into
+  `.bazelbsp/gensrc/`, listed as generated source roots in `.classpath` and `workspace.json`. Setting
+  `generatedSources` (`auto`/`off`). *Build generated sources* for annotation-processor/KSP output of the targets of an
+  opened file.
+- **One recorded configuration:** every sync records its effective Bazel options; `.bazelbsp/flags` holds the sync's
+  flags for helpers; an rc-file or lockfile change that changes the options marks the language-server files
+  `stale(options)` in the status (one `bazel build --nobuild`). Old models (0.1.x) count as stale.
+- **Go:** the packages driver runs Bazel with the sync's flags (and `GOTAGS`), the project view's directories as query
+  scope; *Configure Go* also sets `GOROOT` to the Bazel Go SDK.
+- **Kotlin:** compiler plugins from Maven point at the downloaded jar, `apiVersion`/`languageVersion` come from the
+  Kotlin toolchain, `javaSettings` carries the Java level, the standard library comes from the toolchain.
+- **Java:** the language level falls back to the Java toolchain's `source_version` (`--java_language_version`).
+- Tools: `tools/lsp-probe` (real language servers against a synced fixture), fixtures `ws-proto`, `ws-proto-mini`.
+
 ## 0.1.2 — 2026-12-09
 
 Plugin `gleisdreieck.bazel` 0.1.2 and gleisdreieck-daemon 0.1.2 (launcher-v1 unchanged): Go and Kotlin navigation,

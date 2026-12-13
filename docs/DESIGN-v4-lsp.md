@@ -355,6 +355,25 @@ Conventions:
 
 Host changes for M-A: **none required.** N7 makes GOROOT live. Until then: "Configure Go", then reopen once, as today.
 
+**M-A as implemented (2026-12-13).** Differences from the table above, found while building it:
+- The probe harness lives in `tools/lsp-probe/` (`run.sh` copies a fixture, syncs it through gleisdreieck-daemon with
+  `daemon-e2e lsp`, then drives jdtls, kotlin-lsp and gopls; basedpyright and java-analyzer are wired but unprobed until
+  M-B). The fixture is `fixtures/ws-proto` (Bazel 8.2) plus `fixtures/ws-proto-mini` for the companion aspect on Bazel
+  7.5/8.2/9.3 (the grpc-kotlin, rules_go and rules_foreign_cc versions of `ws-proto` do not load on 7.5 and 9.3).
+- "Zero `Javac`/`KotlinCompile`/`Turbine`" holds for the target configuration. Code generators that are themselves
+  JVM programs (grpc-kotlin's `GeneratorRunner`) are compiled once in the exec configuration.
+- `java_proto_library` merges its `JavaInfo` without outputs: the aspect takes the protoc srcjar from the `JavaInfo`
+  the proto aspect attached to its `deps`, and records the generated code's compile classpath (the proto runtime).
+- A `gen.` module also lists the libraries of the modules that depend on it (`widen_generated_modules`): kotlin-lsp
+  resolves supertypes in the declaring module, and runtimes built from source in another module (BCR grpc-java and
+  protobuf override `@maven//:io_grpc_*`/`protobuf_java`) have no jar before a build.
+- The Go driver also exports `GOTAGS` from `--@rules_go//go/config:tags=`/`--define=gotags=`: rules_go's driver filters
+  files by build tags itself, so the `bazel build` flags alone did not make `//go:build` files visible.
+- rules_kotlin puts the toolchain's API version into `KtJvmInfo.language_version`; both versions come from the
+  toolchain (`gd_kotlin`) in daemon mode.
+- Only main-repository targets are materialised; external generated JVM code keeps its jar. The caps are the defaults
+  of §2.1 (not yet settings).
+
 ### M-B: Java per module (both servers), proto, Python
 
 | WP | Scope | Owns | Acceptance |
@@ -404,3 +423,18 @@ Dependencies:
 5. **Upstream dependency for full liveness.** Go GOROOT, the Python interpreter and jdtls runtimes stay "reopen once"
    until N7 or N1 is merged, and gopls flag changes need a manual restart until N4. **Question:** ship M-A with these
    documented, or hold the release for N7?
+
+### 5.1 Product-owner decisions (2026-12-13)
+
+1. **Java server: jdtls first.** The team runs jdtls (Settings › Java shows the JDT LS section; JDK = Auto, which
+   downloads Temurin when no suitable JDK exists, so OpenIDEA handles the Java 25 runtime of jdtls ≥ 1.63). java-analyzer
+   support for upstream `main` stays (WP48), but jdtls is the priority; WP52 (per-world Eclipse projects) is no longer
+   conditional on WP48 failing.
+2. **protoc from source is acceptable.** `gd-gensrc` must work when the repo builds `protoc` (and its plugins) from
+   source. Instead of avoiding that build, the first generated-sources build says that it may compile protoc and take
+   minutes (notification and sync status); generated sources stay on by default (`generatedSources = auto`).
+3. **No root `buf.yaml`.** The proto server configuration stays under `.bazelbsp/` (M-B, WP50 changes accordingly).
+4. **External-repo `.proto` files are unpacked by default**, within the ~200 MB cap (M-B, WP50).
+5. **Ship M-A without waiting for upstream N7 (#9954).** Until it lands, a GOROOT/`GOPACKAGESDRIVER` change needs one
+   reopen; Bazel flag changes need none (the driver reads `.bazelbsp/flags`), but a running gopls keeps its package
+   cache until it restarts.

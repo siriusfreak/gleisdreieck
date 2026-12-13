@@ -298,3 +298,29 @@ Local artefacts, read-only:
 - `/tmp/klsp-research/snap` (last open importer source, incl. `workspace-import/test/testData/**/workspace.json`)
 - `/tmp/klsp-dl/x/kotlin-server-271.3588.0` (unpacked release)
 - `/tmp/klsp-dl/wi` (extracted `com/jetbrains/ls/imports/json/*.class`)
+
+## 8. Spike result (2026-12-13, WP45): compiler plugins from Maven, `generated` source roots, `javaSettings`
+
+Setup: `fixtures/ws-proto` synced by gleisdreieck-daemon (no prior `bazel build`), kotlin-server **271.3588.0** driven
+by `tools/lsp-probe` (`intellij-server --stdio`). rules_kotlin 2.1.9 runs the Kotlin **2.1.21** compiler (not the
+embeddable one), so the plugin artifact is `org.jetbrains.kotlin:kotlin-serialization-compiler-plugin:2.1.21` from a
+second `rules_jvm_external` repository (`maven_tc`), applied with `kt_compiler_plugin`.
+
+- **A Maven-named plugin jar is applied.** `pluginClasspaths` names the downloaded
+  `…/maven_tc/v1/…/kotlin-serialization-compiler-plugin-2.1.21.jar` (the `processed_` jar mapped back through
+  `raw_repository_jar`). With it, `Settings.serializer()` of a `@Serializable` class resolves and `Settings.kt` has 0
+  errors. Control: the same `workspace.json` without `pluginClasspaths` gives `Unresolved reference 'serializer'`.
+  Whether kotlin-lsp loads that jar or substitutes its bundled serialization plugin by name cannot be told apart from
+  outside; either way a Maven-sourced kotlinx-serialization works. A custom (non-bundled) plugin was not tested; the
+  status does not flag it yet.
+- **`sourceRoots[].generated = true`** is accepted (no import error); the materialised protoc and grpc-kotlin sources
+  under `.bazelbsp/gensrc/jvm/<h>` resolve from `.kt` files (`HelloRequest.newBuilder`, `GreeterCoroutineStub`).
+- **`javaSettings`** with `languageLevelId: "JDK_21"`, `inheritedCompilerOutput`, `excludeOutput` and
+  `manifestAttributes: {}` per module is accepted.
+- **rules_kotlin fills `KtJvmInfo.language_version` with the toolchain's API version** (`jvm/compile.bzl`:
+  `language_version = toolchains.kt.api_version`), so the IA aspect's `language_version` *and* `api_version` both carry
+  the API version. The companion aspect reads both from the toolchain (`gd_kotlin`); a toolchain with
+  `api_version = "1.9"`, `language_version = "2.1"` now gives `"apiVersion":"1.9","languageVersion":"2.1"`.
+- **Supertypes resolve in the declaring module.** A use of a generated grpc-kotlin stub reported "Cannot access
+  'io.grpc.kotlin.AbstractCoroutineStub' which is a supertype …" until the `gen.` module also listed the libraries of
+  the modules depending on it (`widen_generated_modules`): the generated code's own runtime was built from source.
