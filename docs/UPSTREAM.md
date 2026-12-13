@@ -46,16 +46,28 @@ empty vector both after the timeout (20 ms → 21–22 ms) and, immediately (1�
 `setsid` child of a launcher started with `process.start` from a timer survives the host's group kill on leader exit,
 `close_project`, idle reclaim and the server's exit.
 
+## Draft pull requests (opened 2026-12-13)
+
+Host changes we implemented ourselves after the maintainers accepted the issues (`planned`). Plugin API ones open API 1.24
+(1.23 shipped with OpenIDEA 0.1.60); #9995 and #9998 share the version-bump commit.
+
+| Issue | Pull request | Change |
+|---|---|---|
+| N7 [#9954](https://github.com/l0ng-ai/openidea/issues/9954) | [#9991](https://github.com/l0ng-ai/openidea/pull/9991) | The project watcher reloads `.openidea/settings.toml` and applies changed keys as Settings does (no WIT change) |
+| H1 [#8400](https://github.com/l0ng-ai/openidea/issues/8400) | [#9995](https://github.com/l0ng-ai/openidea/pull/9995) | `project-structure.set` under `project.structure` (API 1.24): in-memory roots, excludes, libraries, module JDKs |
+| H2 [#8401](https://github.com/l0ng-ai/openidea/issues/8401) | [#9998](https://github.com/l0ng-ai/openidea/pull/9998) | `filenames` in `[[contributes.documentIndexers]]` (API 1.24): `BUILD`, `WORKSPACE`, `.bazelrc`, globs |
+| N8 [#9997](https://github.com/l0ng-ai/openidea/issues/9997) | [#9999](https://github.com/l0ng-ai/openidea/pull/9999) | `workspace.json` as a kotlin-lsp root marker |
+
 ## v4 LSP (filed 2026-12-13, from DESIGN-v4-lsp.md)
 
 | Id | Issue | Title |
 |---|---|---|
 | N7 | [#9954](https://github.com/l0ng-ai/openidea/issues/9954) | Settings: apply external changes to .openidea/settings.toml without a reopen |
+| N8 | [#9997](https://github.com/l0ng-ai/openidea/issues/9997) | Kotlin: add workspace.json to kotlin-lsp's root markers |
 
 ### Drafted, not filed yet (from the 0.1.4 zero-touch work)
 
 | Id | Title | Why |
 |---|---|---|
-| N8 | `languages/kotlin.toml`: add `workspace.json` to kotlin-lsp's root markers | kotlin-lsp imports `workspace.json` (its JSON importer), but OpenIDEA roots the server at the outermost directory holding a Gradle/Maven file (`ide-lsp/src/launch.rs` `find_root`). In a Bazel monorepo with a nested `pom.xml`/`build.gradle` (TeamCity plugins), files below it get a kotlin-lsp rooted there that never sees the root `workspace.json`. With the marker, the root `workspace.json` wins as the outermost marker. |
-| N9 | Settings: let `[languageServers.<built-in>] rootMarkers` override the definition's markers | Today `rootMarkers` is read only for custom servers (`ide-sdk/src/apply.rs` `custom_server`), so a user cannot fix N8 themselves. |
+| N9 | Settings: let `[languageServers.<built-in>] rootMarkers` override the definition's markers | Today `rootMarkers` is read only for custom servers (`ide-sdk/src/apply.rs` `custom_server`), so a user cannot fix N8 (#9997) themselves. |
 | N4 | (drafted in DESIGN-v4-lsp.md §3.2) restart a running built-in server | gopls looks up its packages driver once per folder; a gopls started before the first sync keeps `go list` until restarted. |
