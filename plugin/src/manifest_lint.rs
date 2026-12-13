@@ -530,9 +530,44 @@ fn every_package_file_of_the_layout_is_present() {
         "mcp/bazel_target_info.schema.json",
         "mcp/bazel_owners.schema.json",
         "mcp/bazel_query.schema.json",
+        "mcp/bazel_rdeps.schema.json",
         "skills/bazel/SKILL.md",
     ] {
         file(f);
+    }
+}
+
+/// The `.oiplugin` holds only the files the manifest declares (OpenIDEA `market.rs` `package_files_in`): every
+/// plugin-relative file the code uses (icons, MCP schemas) must be referenced by the manifest, or the installed
+/// package lacks it (0.1.3 shipped without icons/test.svg, icons/package.svg and mcp/bazel_rdeps.schema.json).
+#[test]
+fn every_file_the_code_uses_is_declared_so_it_is_packaged() {
+    let text = std::fs::read_to_string(plugin_dir().join("plugin.toml")).unwrap();
+    let mut srcs = Vec::new();
+    rust_sources(&plugin_dir().join("src"), &mut srcs);
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    for f in srcs {
+        let code = std::fs::read_to_string(&f).unwrap_or_default();
+        for prefix in ["icons/", "mcp/"] {
+            let mut rest = code.as_str();
+            while let Some(i) = rest.find(&format!("\"{prefix}")) {
+                let tail = rest.get(i + 1..).unwrap_or_default();
+                let end = tail.find('"').unwrap_or(0);
+                let path = tail.get(..end).unwrap_or_default();
+                if path.ends_with(".svg") || path.ends_with(".json") {
+                    used.insert(path.to_string());
+                }
+                rest = tail.get(end..).unwrap_or_default();
+            }
+        }
+    }
+    for t in decls(&manifest(), "mcpTools") {
+        used.insert(format!("mcp/{}.schema.json", str_of(&t, "name")));
+    }
+    assert!(used.contains("icons/test.svg") && used.contains("mcp/bazel_rdeps.schema.json"), "{used:?}");
+    for path in used {
+        assert!(text.contains(&format!("\"{path}\"")), "{path} is used but not declared in plugin.toml (not packaged)");
+        file(&path);
     }
 }
 

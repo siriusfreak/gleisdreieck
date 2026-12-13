@@ -69,6 +69,15 @@ extensions = ["bzl", "bazel", "bzlmod", "star"]
 id = "bazel-build"
 icon = "icons/build.svg"
 
+# The Bazel view's test and package nodes use these icons (ui/targets.rs). The package contains only the files the
+# manifest declares, so they are declared here too (0.1.3 shipped without them).
+[[contributes.markerIcons]]
+id = "bazel-test"
+icon = "icons/test.svg"
+[[contributes.markerIcons]]
+id = "bazel-package"
+icon = "icons/package.svg"
+
 # ---------------- run / test ----------------
 [[contributes.runConfigurations]]
 files = ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod"]
@@ -396,6 +405,12 @@ destructive = false
 name = "bazel_owners"
 description = "Find the Bazel targets that contain a source file, and the runnable/test targets depending on them."
 inputSchema = "mcp/bazel_owners.schema.json"
+readOnly = true
+destructive = false
+[[contributes.mcpTools]]
+name = "bazel_rdeps"
+description = "List the Bazel targets that depend on a target (reverse dependencies from the IDE's index, depth 1-3)."
+inputSchema = "mcp/bazel_rdeps.schema.json"
 readOnly = true
 destructive = false
 [[contributes.mcpTools]]
