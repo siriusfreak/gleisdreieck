@@ -1,0 +1,29 @@
+#!/bin/sh
+# gleisdreieck-gopackagesdriver-shim v1
+#
+# The go/packages driver that gopls (and every go/packages tool) runs when GOPACKAGESDRIVER is unset: they look up a
+# program named `gopackagesdriver` on PATH. Installed next to gleisdreieck-daemon (install.sh, Homebrew, or the
+# daemon itself after a sync of a Go workspace); docs/daemon-install.md.
+#
+# - In a Bazel workspace synced by gleisdreieck (the nearest directory, walking up from the request's working
+#   directory, that holds an executable .bazelbsp/gopackagesdriver.sh; the walk stops at the first MODULE.bazel,
+#   REPO.bazel or WORKSPACE): runs that script, which runs rules_go's packages driver with the sync's flags.
+# - Anywhere else: answers {"NotHandled":true}, and go/packages falls back to `go list` as if no driver existed.
+#
+# GLEISDREIECK_GOPACKAGESDRIVER=off turns it off. Updated by gleisdreieck releases: do not edit.
+if [ "${GLEISDREIECK_GOPACKAGESDRIVER:-}" != off ]; then
+    dir=${PWD:-}
+    if [ -z "$dir" ] || [ ! -d "$dir" ]; then dir=$(pwd); fi
+    while [ -n "$dir" ]; do
+        if [ -x "$dir/.bazelbsp/gopackagesdriver.sh" ]; then
+            exec "$dir/.bazelbsp/gopackagesdriver.sh" "$@"
+        fi
+        if [ -f "$dir/MODULE.bazel" ] || [ -f "$dir/REPO.bazel" ] || [ -f "$dir/WORKSPACE" ] \
+            || [ -f "$dir/WORKSPACE.bazel" ] || [ -f "$dir/WORKSPACE.bzlmod" ] || [ "$dir" = / ]; then
+            break
+        fi
+        dir=$(dirname "$dir")
+    done
+fi
+cat > /dev/null
+printf '{"NotHandled":true}\n'

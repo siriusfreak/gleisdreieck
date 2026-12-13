@@ -92,6 +92,8 @@ impl Wiring {
         .unwrap_or_else(|| "bazel".into());
         let mut cfg = SyncConfig::new(&cx.paths.workspace, &cx.paths.state_dir, program);
         cfg.env = cx.toml.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        cfg.go_shim =
+            Some((crate::go_shim::search_dirs(&cx.env.path, &cx.env.home), crate::go_shim::default_dir(&cx.env.home)));
         let hub = Arc::new(HubSink::new(Some(cx.state.clone())));
         let mut w = Wiring::start(cfg, lanes, index, hub.clone())?;
         w.hub = Some(hub);

@@ -472,38 +472,36 @@ pub fn go_driver(
             gd_core::paths::normalize(&format!("{}/{b}", workspace.trim_end_matches('/')))
         }
     });
-    Some(crate::model::GoDriver { rules_go, bazel, query_scope: None })
+    Some(crate::model::GoDriver { rules_go, bazel, dirs: Vec::new() })
 }
 
-/// The packages driver's query scope from the project view's `directories:` (docs/DESIGN-v4-lsp.md §2.4 item 2):
-/// `//<prefix><dir>/...` per included directory joined with ` + `, then ` - //<prefix><dir>/...` per excluded one;
-/// `None` without included directories. `prefix` is `""` or `"sub/"` (project root below the workspace root).
-pub fn go_query_scope(view: &gd_projectview::ProjectView, prefix: &str) -> Option<String> {
-    let pattern = |dir: &str| {
-        let d = gd_core::paths::normalize(dir.trim());
-        let joined = gd_core::paths::normalize(&format!("{}/{d}", prefix.trim_matches('/')));
-        let rel = joined.trim_matches('/');
-        if rel.is_empty() || rel == "." { "//...".to_string() } else { format!("//{rel}/...") }
-    };
-    let ok = |d: &str| !d.trim().is_empty() && !d.contains(['"', '\'', '(', ')', ' ']);
-    let mut inc: Vec<String> = Vec::new();
-    let mut exc: Vec<String> = Vec::new();
-    for d in view.directories.iter().filter(|d| ok(&d.value)) {
-        let p = pattern(&d.value);
-        let list = if d.excluded { &mut exc } else { &mut inc };
-        if !list.contains(&p) {
-            list.push(p);
+/// The directories gopls' initial workspace load (`./...`) is narrowed to (docs/DESIGN-v4-lsp.md §2.4 item 2): the
+/// project view's included `directories:`, relative to the project root, sorted and de-duplicated; empty when the
+/// view includes the whole project (`.`) or has no directories (then `./...` stays the whole workspace).
+///
+/// This replaces `GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE`: with a scope set, rules_go's driver turns every request that
+/// is not a `.go` file (`./...`, `builtin`) into an import-path query, finds no labels, and answers with an empty
+/// stdout, which gopls reports as "packages.Load error: unexpected end of JSON input" (reproduced with rules_go
+/// 0.54.1). Excluded directories cannot be expressed as driver patterns; they are left to the project view's sync.
+pub fn go_load_dirs(view: &gd_projectview::ProjectView) -> Vec<String> {
+    let ok = |d: &str| !d.trim().is_empty() && !d.contains(['"', '\'', '\n', '\\', '$', '`']);
+    let mut dirs: Vec<String> = Vec::new();
+    for d in view.directories.iter().filter(|d| !d.excluded && ok(&d.value)) {
+        let n = gd_core::paths::normalize(d.value.trim());
+        let n = n.trim_matches('/');
+        if n.is_empty() || n == "." {
+            return Vec::new();
+        }
+        if !n.starts_with("..") {
+            dirs.push(n.to_string());
         }
     }
-    if inc.is_empty() {
-        return None;
-    }
-    let mut s = inc.join(" + ");
-    for e in exc {
-        s.push_str(" - ");
-        s.push_str(&e);
-    }
-    Some(s)
+    dirs.sort();
+    dirs.dedup();
+    // A directory below another listed one adds nothing.
+    let all = dirs.clone();
+    dirs.retain(|d| !all.iter().any(|o| o != d && d.starts_with(&format!("{o}/"))));
+    dirs
 }
 
 #[cfg(test)]

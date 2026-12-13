@@ -8,7 +8,8 @@
 #   --fixture NAME     fixtures/NAME (default ws-proto); probes from tools/lsp-probe/probes/NAME.json
 #   --probes FILE      probe file (default tools/lsp-probe/probes/<fixture>.json)
 #   --servers LIST     servers to probe (default jdtls,kotlin-lsp,gopls; see lsp_probe.py for their env)
-#   --steps LIST       daemon-e2e lsp steps before the probes (default sync,go)
+#   --steps LIST       daemon-e2e lsp steps before the probes (default sync,go; `sync` alone = zero-touch Go: gopls
+#                      finds the shim the daemon installed into <work>/home/.local/bin)
 #   --after LIST       daemon-e2e lsp steps after the probes (e.g. noop,rc=user.bazelrc=common --config=x)
 #   --work DIR         scratch root (default /tmp/gd-lsp-probe; HOME=<work>/home must stay ≤ 54 characters)
 #   --output-user-root D   Bazel --output_user_root (default <work>/bazel)
@@ -97,15 +98,17 @@ rc=0
 log "daemon steps: $STEPS"
 "$BIN/daemon-e2e" lsp --socket "$socket" --workspace "$WS" --steps "$STEPS" > "$OUT/steps.json" || rc=1
 log "probes: $SERVERS"
-python3 "$HERE/lsp_probe.py" --workspace "$WS" --probes "$PROBES" --servers "$SERVERS" --out "$OUT/servers" || rc=1
+GOPLS_PATH_PREPEND="$E2E_HOME/.local/bin" python3 "$HERE/lsp_probe.py" --workspace "$WS" --probes "$PROBES" --servers "$SERVERS" --out "$OUT/servers" || rc=1
 if [[ -n "$AFTER" ]]; then
   log "daemon steps: $AFTER"
   "$BIN/daemon-e2e" lsp --socket "$socket" --workspace "$WS" --steps "$AFTER" > "$OUT/after.json" || rc=1
 fi
-if [[ -f "$OUT/servers/gopackagesdriver.stderr" ]] && grep -q "discarding analysis cache" "$OUT/servers/gopackagesdriver.stderr"; then
-  echo "FAIL  gopls: the packages driver discarded Bazel's analysis cache (see $OUT/servers/gopackagesdriver.stderr)"
-  rc=1
-fi
+for f in "$OUT/servers/gopackagesdriver.stderr" "$WS/.bazelbsp/gopackagesdriver.log"; do
+  if [[ -f "$f" ]] && grep -q "discarding analysis cache" "$f"; then
+    echo "FAIL  gopls: the packages driver discarded Bazel's analysis cache (see $f)"
+    rc=1
+  fi
+done
 ((KEEP)) || launcher stop --project "$WS" > /dev/null 2>&1 || true
 if ((CLEAN)); then
   (cd "$WS" && "$BAZEL" clean --expunge > /dev/null 2>&1 && "$BAZEL" shutdown > /dev/null 2>&1) || true

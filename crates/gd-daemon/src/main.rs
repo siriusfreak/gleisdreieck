@@ -1,4 +1,5 @@
-//! `gleisdreieckd` entry point: `ensure | serve | stop | status | print-meta | index` and `--version`
+//! `gleisdreieckd` entry point: `ensure | serve | stop | status | print-meta | index | install-gopackagesdriver`
+//! and `--version`
 //! (docs/DESIGN-v3-daemon.md §3.1, §3.3; WP22). Every subcommand prints one JSON line (`ensure`: the frozen bootstrap
 //! line), `--version` one plain text line; exit codes: 0 ok, 2 usage, 3 error.
 //!
@@ -119,6 +120,10 @@ fn main() -> ExitCode {
         }
         Cmd::PrintMeta => {
             let (l, c) = cli::print_meta();
+            print(&l, c)
+        }
+        Cmd::InstallGoShim { bin_dir } => {
+            let (l, c) = cli::install_go_shim(&env, bin_dir.as_deref());
             print(&l, c)
         }
         Cmd::Version => print(&cli::version_line(), 0),

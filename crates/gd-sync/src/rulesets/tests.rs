@@ -566,3 +566,16 @@ fn go_driver_needs_go_and_resolves_bazel_binary() {
     assert_eq!(go_driver(true, m.clone(), Some("  "), "/ws").unwrap().bazel, None);
     assert!(is_go_kind("go_library") && is_go_kind("go_test") && !is_go_kind("cgo_x") && !is_go_kind("java_go"));
 }
+
+#[test]
+fn go_load_dirs_from_the_project_view() {
+    let ex = |v: &str, excluded: bool| gd_projectview::Excludable { value: v.to_string(), excluded };
+    let mut view = gd_projectview::ProjectView::default();
+    view.directories =
+        vec![ex("svc/b/", false), ex("svc", false), ex("lib", false), ex("svc/x", true), ex("../up", false)];
+    assert_eq!(go_load_dirs(&view), ["lib", "svc"], "sorted, nested dirs folded, excluded and outside dirs dropped");
+    view.directories.push(ex(".", false));
+    assert!(go_load_dirs(&view).is_empty(), "the whole project: ./... unchanged");
+    view.directories = vec![ex("it's", false)];
+    assert!(go_load_dirs(&view).is_empty(), "unsafe names are dropped");
+}

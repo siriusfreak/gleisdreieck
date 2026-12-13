@@ -1,0 +1,3 @@
+# Deliberately broken package (does not load): `bazel query //...` fails as a whole. Outside the project view, so the
+# sync never loads it; gopls' initial `./...` load must not reach it either (the driver gets the synced packages).
+load("//does/not:exist.bzl", "nothing")

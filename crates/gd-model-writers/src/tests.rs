@@ -621,7 +621,7 @@ fn recommended_settings_from_model() {
     assert_eq!(r.plugin_formatter, Some(("starlark".into(), "gleisdreieck.bazel".into())));
     assert_eq!(r.go_packages_driver, None, "no rules_go driver detected by the sync");
     // rules_go detected (A22): the absolute script path, gopls filters even without aspect Go packages
-    let driver = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None, query_scope: None };
+    let driver = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None, dirs: Vec::new() };
     let with_driver = ProjectModel { go: None, go_driver: Some(driver), ..m.clone() };
     let r = recommended_settings(&with_driver, "ws-multilang", "", "/ws-multilang/");
     assert_eq!(r.go_packages_driver.as_deref(), Some("/ws-multilang/.bazelbsp/gopackagesdriver.sh"));
@@ -733,7 +733,7 @@ fn rebase_for_a_project_below_the_workspace_root() {
 // rules_go packages driver (A22)
 
 fn driver(repo: &str, bazel: Option<&str>) -> gd_sync::model::GoDriver {
-    gd_sync::model::GoDriver { rules_go: repo.into(), bazel: bazel.map(str::to_string), query_scope: None }
+    gd_sync::model::GoDriver { rules_go: repo.into(), bazel: bazel.map(str::to_string), dirs: Vec::new() }
 }
 
 #[test]
@@ -743,8 +743,8 @@ fn go_driver_script_for_both_repo_names() {
         let s = go::driver_script(&driver(repo, None));
         assert!(s.starts_with("#!/usr/bin/env bash\n"), "{s}");
         assert!(
-            s.ends_with(&format!(
-                "\nexec bazel run \"${{flags[@]}}\" --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"$@\"\n"
+            s.contains(&format!(
+                "\n\"$bazel\" run \"${{flags[@]}}\" --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"${{args[@]}}\" > \"$out\" 2> \"$err\"\n"
             )),
             "{s}"
         );
@@ -752,22 +752,53 @@ fn go_driver_script_for_both_repo_names() {
             "GOPACKAGESDRIVER_BAZEL ",
             "GOPACKAGESDRIVER_BAZEL_FLAGS",
             "GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS",
-            "GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE",
             "GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS",
         ] {
             assert!(s.contains(var), "{var} documented");
         }
-        assert!(!s.contains("GOPACKAGESDRIVER_BAZEL=\""), "the Bazel program is not overridden without bazel_binary");
-        assert!(s.contains("$root/.bazelbsp/flags"), "reads the sync's flags when it runs");
+        assert!(s.contains("\nunset GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE\n"), "a query scope breaks ./... and builtin");
+        assert!(s.contains("bazel=\"$(command -v bazel || command -v bazelisk)\""), "{s}");
+        assert!(s.contains("$bsp/flags"), "reads the sync's flags when it runs");
+        assert!(!s.contains("\nexec "), "never execs: the answer is checked and the run logged");
         assert_eq!(go::driver_script(&driver(&format!("@{repo}"), None)), s, "a leading @ is dropped");
     }
 }
 
-/// docs/DESIGN-v4-lsp.md §2.4: the script passes `.bazelbsp/flags` to `bazel run`, the driver's build and (starlark
-/// flags only) its query, derives GOTAGS, sets the query scope, and a variable the user set wins. Run with a fake
-/// `bazel` under /bin/bash (3.2 on macOS: no `mapfile`).
+/// The shim in packaging/ is the text the daemon installs, and is recognised as ours.
 #[test]
-fn go_driver_script_reads_the_flags_file_when_it_runs() {
+fn go_shim_text_is_ours() {
+    assert!(go::SHIM_TEXT.starts_with("#!/bin/sh\n"));
+    assert!(go::is_our_shim(go::SHIM_TEXT));
+    assert!(!go::is_our_shim("#!/bin/sh\nexec bazel run @rules_go//go/tools/gopackagesdriver\n"));
+    assert!(go::SHIM_TEXT.contains("{\"NotHandled\":true}"));
+}
+
+#[test]
+fn go_packages_list_from_synced_labels() {
+    let labels = ["//a/b:lib", "@@//a/b:test", "@//c:c", "@@rules_go+//stdlib:fmt", "//:root", "@@gazelle++x//p:p"];
+    assert_eq!(go::go_packages_text(labels, ""), "a/b\nc\n");
+    assert_eq!(go::go_packages_text(labels, "a/"), "b\n");
+    assert_eq!(go::go_packages_text([], ""), "");
+}
+
+#[test]
+fn go_driver_state_parses() {
+    let s = go::DriverState::parse("pid=7\nstart=100\nend=112\nexit=1\nargs=./... builtin\nerror=boom: x=y\n").unwrap();
+    assert_eq!((s.pid, s.start, s.end, s.exit), (7, 100, Some(112), Some(1)));
+    assert_eq!(s.error, "boom: x=y");
+    assert!(s.failed());
+    assert_eq!(s.duration(), Some(12));
+    let r = go::DriverState::parse("pid=7\nstart=100\nargs=file=x.go\nrunning=1\n").unwrap();
+    assert!(r.end.is_none() && !r.failed());
+    assert!(go::DriverState::parse("").is_none());
+}
+
+/// docs/DESIGN-v4-lsp.md §2.4 and the "unexpected end of JSON input" report: the script passes `.bazelbsp/flags` to
+/// `bazel run`, the driver's build and (starlark flags only) its query, derives GOTAGS, never sets a query scope,
+/// translates gopls' `./...` into the synced packages, logs every run, records the state, and turns an empty answer
+/// into exit 1 with the driver's error on stderr. Run with a fake `bazel` under /bin/bash (3.2 on macOS).
+#[test]
+fn go_driver_script_runs_logs_and_reports_errors() {
     if !std::path::Path::new("/bin/bash").exists() {
         return;
     }
@@ -775,14 +806,16 @@ fn go_driver_script_reads_the_flags_file_when_it_runs() {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join(".bazelbsp")).unwrap();
     std::fs::create_dir_all(d.join("bin")).unwrap();
+    let d = d.canonicalize().unwrap();
     let mut drv = driver("rules_go", None);
-    drv.query_scope = Some("//go/... - //go/x/...".into());
+    drv.dirs = vec!["go".into(), "svc".into()];
     let script = go::driver_script(&drv);
     let s = d.join(go::DRIVER_REL);
     std::fs::write(&s, &script).unwrap();
     std::fs::write(
         d.join("bin/bazel"),
-        "#!/bin/sh\nprintf '%s|' \"$@\"\necho\necho \"B=$GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS\"\necho \"Q=$GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS\"\n\
+        "#!/bin/sh\necho 'Loading: 0 packages' >&2\nif [ -n \"$FAKE_EMPTY\" ]; then printf 'error: unable to lookup package: found no labels' >&2; exit 0; fi\n\
+         printf '%s|' \"$@\"\necho\necho \"B=$GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS\"\necho \"Q=$GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS\"\n\
          echo \"S=$GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE\"\necho \"T=$GOTAGS\"\n",
     )
     .unwrap();
@@ -792,34 +825,67 @@ fn go_driver_script_reads_the_flags_file_when_it_runs() {
     }
     std::fs::write(
         d.join(gd_sync::config::FLAGS_REL),
-        gd_sync::config::flags_file(&[], &["--@rules_go//go/config:tags=fixture,x".into(), "--define=a=b".into()]),
+        gd_sync::config::flags_file(
+            &[],
+            &["--@rules_go//go/config:tags=fixture,x".into(), "--define=a=b".into(), "--copt=-DX Y".into()],
+        ),
     )
     .unwrap();
-    let run = |env: &[(&str, &str)]| {
+    let run = |arg: &str, env: &[(&str, &str)]| {
         let mut c = std::process::Command::new("/bin/bash");
-        c.arg(&s).arg("file=a.go").env("PATH", format!("{}:/usr/bin:/bin", d.join("bin").display()));
+        c.arg(&s)
+            .arg(arg)
+            .current_dir(&d)
+            .env("PWD", &d)
+            .env("PATH", format!("{}:/usr/bin:/bin", d.join("bin").display()))
+            .env("GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE", "//...");
         for (k, v) in env {
             c.env(k, v);
         }
-        String::from_utf8(c.output().unwrap().stdout).unwrap()
+        let o = c.output().unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
     };
-    let out = run(&[]);
+    let (code, out, _) = run("file=a.go", &[]);
+    assert_eq!(code, Some(0));
     assert!(
         out.starts_with(
-            "run|--@rules_go//go/config:tags=fixture,x|--define=a=b|--tool_tag=gleisdreieck:gopackagesdriver|--|\
+            "run|--@rules_go//go/config:tags=fixture,x|--define=a=b|--copt=-DX Y|--tool_tag=gleisdreieck:gopackagesdriver|--|\
              @rules_go//go/tools/gopackagesdriver|file=a.go|"
         ),
         "{out}"
     );
-    assert!(out.contains("\nB=--@rules_go//go/config:tags=fixture,x --define=a=b\n"), "{out}");
+    assert!(out.contains("\nB=--@rules_go//go/config:tags=fixture,x --define=a=b\n"), "a flag with a space: {out}");
     assert!(out.contains("\nQ=--@rules_go//go/config:tags=fixture,x\n"), "query: starlark flags only: {out}");
-    assert!(out.contains("\nS=//go/... - //go/x/...\n"), "{out}");
+    assert!(out.contains("\nS=\n"), "no query scope, even the user's: {out}");
     assert!(out.contains("\nT=fixture,x\n"), "{out}");
-    let out = run(&[("GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS", "--mine"), ("GOTAGS", "t")]);
+    let state = go::DriverState::parse(&std::fs::read_to_string(d.join(go::STATE_REL)).unwrap()).unwrap();
+    assert_eq!((state.exit, state.args.as_str()), (Some(0), "file=a.go"));
+    let log = std::fs::read_to_string(d.join(go::LOG_REL)).unwrap();
+    assert!(log.contains("Loading: 0 packages") && log.contains("flag with a space"), "{log}");
+    let (_, out, _) = run("file=a.go", &[("GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS", "--mine"), ("GOTAGS", "t")]);
     assert!(out.contains("\nB=--mine\n") && out.contains("\nT=t\n"), "the user's values win: {out}");
+    // ./... in the root: the project view's directories without a package list, the synced packages with one.
+    let root = d.display().to_string();
+    let (_, out, _) = run("./...", &[]);
+    assert!(out.contains(&format!("|{root}/go/...|{root}/svc/...|")), "{out}");
+    std::fs::write(d.join(go::PACKAGES_REL), "go/a\nsvc/b\n").unwrap();
+    let (_, out, _) = run("./...", &[]);
+    assert!(out.contains(&format!("|{root}/go/a|{root}/svc/b|")), "{out}");
+    // The driver's empty answer (rules_go exits 0): exit 1, the real error on stderr and in the state.
+    let (code, out, err) = run("./...", &[("FAKE_EMPTY", "1")]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(err.contains("error: unable to lookup package: found no labels") && err.contains("gopackagesdriver.log"));
+    let state = go::DriverState::parse(&std::fs::read_to_string(d.join(go::STATE_REL)).unwrap()).unwrap();
+    assert!(state.failed() && state.error.contains("found no labels"), "{state:?}");
+    // No Bazel on PATH: a clear error.
+    let mut c = std::process::Command::new("/bin/bash");
+    let o = c.arg(&s).arg("file=a.go").current_dir(&d).env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("not on the PATH of the language server"));
     // No flags file: plain `bazel run`.
     std::fs::remove_file(d.join(gd_sync::config::FLAGS_REL)).unwrap();
-    assert!(run(&[]).starts_with("run|--tool_tag=gleisdreieck:gopackagesdriver|--|"), "{}", run(&[]));
+    let (_, out, _) = run("file=a.go", &[]);
+    assert!(out.starts_with("run|--tool_tag=gleisdreieck:gopackagesdriver|--|"), "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -828,10 +894,6 @@ fn go_driver_script_respects_bazel_binary() {
     let s = go::driver_script(&driver("rules_go", Some("/opt/my bazel/bazel")));
     assert!(s.contains("\nbazel='/opt/my bazel/bazel'\n"), "{s}");
     assert!(s.contains("\nexport GOPACKAGESDRIVER_BAZEL=\"${GOPACKAGESDRIVER_BAZEL:-$bazel}\"\n"), "{s}");
-    assert!(
-        s.contains("\nexec \"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//"),
-        "{s}"
-    );
     let s = go::driver_script(&driver("rules_go", Some("~/bin/bazel")));
     assert!(s.contains("\nbazel=\"$HOME\"/bin/bazel\n"), "{s}");
     let s = go::driver_script(&driver("rules_go", Some("/x/it's")));

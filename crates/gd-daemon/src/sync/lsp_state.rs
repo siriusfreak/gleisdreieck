@@ -47,6 +47,8 @@ pub struct SyncFacts<'a> {
     pub written: &'a [(String, u64)],
     /// The materialiser's persisted index (`None` when generated sources are off or not materialised).
     pub gensrc: Option<&'a gd_sync::gensrc::GensrcIndex>,
+    /// Channels decided by the sync itself (the Go packages driver).
+    pub extra: Vec<ChannelStatus>,
 }
 
 /// The state after a committed sync (persisted in the root's meta). The recorded configuration and the cheap key are
@@ -73,6 +75,7 @@ pub fn after_sync(ctx: &Ctx, root: &str, f: &SyncFacts<'_>) -> LspState {
         let state = if reason.is_empty() { ChannelState::Fresh } else { ChannelState::IncompleteGensrc };
         channels.push(ChannelStatus { file: "generated sources".into(), hash: 0, state, reason: reason.join("; ") });
     }
+    channels.extend(f.extra.iter().cloned());
     let mut config = p.config.clone();
     config.lock_hash = prep::lock_hash(&ctx.cfg.workspace);
     let (v, _) = super::view::load(

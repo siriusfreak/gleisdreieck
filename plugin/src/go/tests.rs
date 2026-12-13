@@ -27,7 +27,7 @@ fn host(caps: &[&str]) -> MockHost {
 fn commit_go(p: &Gleisdreieck, repo: &str) {
     let mut io = SdkHostIo::new(&p.caps);
     let model = ProjectModel {
-        go_driver: Some(GoDriver { rules_go: repo.into(), bazel: None, query_scope: None }),
+        go_driver: Some(GoDriver { rules_go: repo.into(), bazel: None, dirs: Vec::new() }),
         ..Default::default()
     };
     let shard = serde_json::json!({
@@ -74,7 +74,7 @@ fn configure_go_writes_the_driver_and_runs_chmod_when_granted() {
     assert!(script.starts_with("#!/usr/bin/env bash\n"), "{script}");
     assert!(
         script.contains(
-            "exec bazel run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
+            "\"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
         )
     );
     let settings = read(&p, ".openidea/settings.toml").unwrap();
@@ -105,7 +105,7 @@ fn configure_go_without_chmod_shows_the_terminal_command() {
     let mut p = plugin(ALL_CAPS);
     commit_go(&p, "rules_go");
     run(&mut p, &h, CMD).unwrap();
-    assert!(read(&p, go::DRIVER_REL).unwrap().contains("-- @rules_go//go/tools/gopackagesdriver \"$@\""));
+    assert!(read(&p, go::DRIVER_REL).unwrap().contains("-- @rules_go//go/tools/gopackagesdriver \"${args[@]}\""));
     assert!(read(&p, ".openidea/settings.toml").unwrap().contains("GOPACKAGESDRIVER"));
     assert!(h.process_runs().is_empty(), "no chmod without the grant");
     let n = last(&h, DONE_TITLE);

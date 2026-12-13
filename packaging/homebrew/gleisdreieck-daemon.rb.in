@@ -1,7 +1,8 @@
 # Homebrew formula template (docs/DESIGN-v3-daemon.md sections 9.1 and 3.1 rule 1; WP28). Rendered by
 # scripts/release-daemon.sh into dist/daemon-v<ver>/homebrew/gleisdreieck-daemon.rb for the tap @TAP@.
 #
-# Installs only the engine `gleisdreieckd` (linked into $(brew --prefix)/bin for the CLI). The launcher (formula
+# Installs the engine `gleisdreieckd` (linked into $(brew --prefix)/bin for the CLI) and the gopls packages-driver
+# shim `gopackagesdriver`. The launcher (formula
 # gleisdreieck-launcher) finds it through its keg's libexec/gleisdreieck/gleisdreieckd ->
 # opt/gleisdreieck-daemon link.
 # Upgrading this formula never touches the launcher.
@@ -16,6 +17,9 @@ class GleisdreieckDaemon < Formula
 
   def install
     bin.install "bin/gleisdreieckd"
+    # gopls runs a `gopackagesdriver` found on PATH: this shim hands Bazel workspaces synced by gleisdreieck to their
+    # .bazelbsp/gopackagesdriver.sh and answers NotHandled (go list) everywhere else.
+    bin.install "bin/gopackagesdriver" if File.exist?("bin/gopackagesdriver")
   end
 
   def caveats

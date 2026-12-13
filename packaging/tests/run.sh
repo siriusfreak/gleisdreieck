@@ -40,6 +40,7 @@ case "\$1" in
   *) echo '{"ok":true}' ;;
 esac
 EOF
+    cp "$ROOT/packaging/shim/gopackagesdriver" "$s/bin/gopackagesdriver"
     chmod 0755 "$s/bin/"*
     echo LICENSE > "$s/LICENSE"; echo NOTICE > "$s/NOTICE"
     (cd "$T/stage-$ver-$ltag" && COPYFILE_DISABLE=1 tar -czf "$dir/$name.tar.gz" "$name")
@@ -85,7 +86,9 @@ for f in "$ROOT"/packaging/homebrew/*.rb.in; do
 done
 check "launcher formula never bumps its version" grep -q '^  version "1"$' "$ROOT/packaging/homebrew/gleisdreieck-launcher.rb.in"
 check "launcher formula links libexec/gleisdreieck/gleisdreieckd to opt/gleisdreieck-daemon (lookup rule 3)" grep -q 'ln_sf HOMEBREW_PREFIX/"opt/gleisdreieck-daemon/bin/gleisdreieckd", libexec/"gleisdreieck/gleisdreieckd"' "$ROOT/packaging/homebrew/gleisdreieck-launcher.rb.in"
-check "daemon formula installs only the engine" test "$(grep 'bin.install' "$ROOT/packaging/homebrew/gleisdreieck-daemon.rb.in" | tr -s ' ')" = ' bin.install "bin/gleisdreieckd"'
+check "daemon formula installs the engine and the gopls shim, never the launcher" test "$(grep 'bin.install' "$ROOT/packaging/homebrew/gleisdreieck-daemon.rb.in" | tr -s ' ')" = ' bin.install "bin/gleisdreieckd"
+ bin.install "bin/gopackagesdriver" if File.exist?("bin/gopackagesdriver")'
+check "release tarball carries the shim" grep -q 'cp "$SRC/packaging/shim/gopackagesdriver" "$stage/bin/gopackagesdriver"' "$ROOT/scripts/release-daemon.sh"
 
 check "install doc starts with the install-order rule" bash -c "sed -n '1,8p' '$ROOT/docs/daemon-install.md' | tr '\n' ' ' | grep -q 'Install gleisdreieck-daemon first, then install or update the plugin'"
 
@@ -98,6 +101,8 @@ run_install "$H" --from "$T/r1"
 check "fresh install succeeds" test "$RC" = 0
 check "launcher installed" test -x "$H/.local/bin/gleisdreieck-daemon"
 check "engine installed" test -x "$H/.local/bin/gleisdreieckd"
+check "gopls shim installed, byte-identical" cmp -s "$H/.local/bin/gopackagesdriver" "$ROOT/packaging/shim/gopackagesdriver"
+check "gopls shim executable" test -x "$H/.local/bin/gopackagesdriver"
 check "launcher byte-identical to the release" cmp -s "$H/.local/bin/gleisdreieck-daemon" "$T/stage-0.1.0-v1/gleisdreieck-daemon-0.1.0-$HOST_TRIPLE/bin/gleisdreieck-daemon"
 check "PATH hint printed" grep -q 'is not on your PATH' <<<"$OUT"
 check "install-order rule printed" grep -q 'Install gleisdreieck-daemon first' <<<"$OUT"
@@ -115,6 +120,13 @@ check "upgrade: engine replaced by a new inode" test "$(inode "$H/.local/bin/gle
 check "upgrade: engine is 0.2.0" grep -q '"version":"0.2.0"' <<<"$("$H/.local/bin/gleisdreieckd" print-meta)"
 check "upgrade: launcher hash unchanged" test "$(sha "$H/.local/bin/gleisdreieck-daemon")" = "$L_SHA"
 check "upgrade: launcher inode unchanged (never rewritten)" test "$(inode "$H/.local/bin/gleisdreieck-daemon")" = "$L_INO"
+
+# A gopackagesdriver of the user's own is never replaced.
+H5="$T/home5"; mkdir -p "$H5/.local/bin"
+printf '#!/bin/sh\necho mine\n' > "$H5/.local/bin/gopackagesdriver"; chmod 0755 "$H5/.local/bin/gopackagesdriver"
+run_install "$H5" --from "$T/r1"
+check "own gopackagesdriver kept" grep -q 'echo mine' "$H5/.local/bin/gopackagesdriver"
+check "own gopackagesdriver: warned" grep -q 'keeping your own' <<<"$OUT"
 
 # A different launcher (cargo-built, hand-copied) is kept unless --force-launcher.
 H2="$T/home2"; mkdir -p "$H2/.local/bin"
@@ -187,6 +199,7 @@ check "existing g+w bin dir: says so" grep -q 'Removed group/other write permiss
 
 run_install "$H" --uninstall
 check "--uninstall removes both binaries" test ! -e "$H/.local/bin/gleisdreieck-daemon" -a ! -e "$H/.local/bin/gleisdreieckd"
+check "--uninstall removes the gopls shim" test ! -e "$H/.local/bin/gopackagesdriver"
 
 # ---------------------------------------------------------------------------------------------------------------------
 echo "== install.sh: service units"

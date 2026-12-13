@@ -14,6 +14,7 @@ compile_error!("native only");
 
 pub mod config;
 pub mod engine_thread;
+pub mod go_shim;
 pub mod hostio;
 pub mod index;
 pub mod lanes;

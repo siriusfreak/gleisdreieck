@@ -1,0 +1,5 @@
+directories:
+  cmd
+  libs
+
+derive_targets_from_directories: true

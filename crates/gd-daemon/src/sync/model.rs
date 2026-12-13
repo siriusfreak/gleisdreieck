@@ -386,31 +386,33 @@ pub fn write_go_driver(root: &str, text: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// What a sync does about Go (A22) for a root whose model has a driver: keeps an existing (or configured but
-/// deleted) script current and executable when the plugin may write, and returns the notification state.
+/// What a sync does about Go (A22, zero-touch) for a root whose model has a driver: writes
+/// `.bazelbsp/gopackagesdriver.sh` (mode 0755) and `.bazelbsp/go-packages` (the synced Go packages gopls' initial
+/// load asks for) whenever the plugin may write, so that the global `gopackagesdriver` shim ([`crate::go_shim`]) or
+/// a configured `GOPACKAGESDRIVER` finds a current script without any click. Returns the `GOPACKAGESDRIVER` that
+/// `.openidea/settings.toml` configures, if any.
 pub fn go_after_sync(
     root: &str,
     d: &gd_sync::model::GoDriver,
+    packages: &str,
     may_write: bool,
-    prompted: bool,
     log: &mut Vec<String>,
-) -> gd_model_writers::go::GoSetup {
+) -> Option<String> {
     use gd_model_writers::go;
     let settings = read_rel(Path::new(root), SETTINGS_TOML).ok().flatten();
     let configured = go::configured_driver(settings.as_deref());
-    if may_write && let Ok(current) = read_rel(Path::new(root), go::DRIVER_REL) {
-        let ours = configured.as_deref().is_some_and(go::is_our_driver);
-        let text = go::script_update(Some(d), configured.as_deref(), current.as_deref())
-            .or_else(|| (ours && current.is_some()).then(|| go::driver_script(d)));
-        if let Some(text) = text {
-            match write_go_driver(root, &text) {
-                Ok(true) => log.push(format!("Go packages driver updated: {} (@{})", go::DRIVER_REL, d.rules_go)),
-                Ok(false) => {}
-                Err(e) => log.push(e),
-            }
+    if may_write {
+        let same = read_rel(Path::new(root), go::PACKAGES_REL).ok().flatten().as_deref() == Some(packages);
+        if !same && let Err(e) = write_rel(Path::new(root), go::PACKAGES_REL, packages) {
+            log.push(e);
+        }
+        match write_go_driver(root, &go::driver_script(d)) {
+            Ok(true) => log.push(format!("Go packages driver written: {} (@{})", go::DRIVER_REL, d.rules_go)),
+            Ok(false) => {}
+            Err(e) => log.push(e),
         }
     }
-    go::go_setup(true, configured.as_deref(), prompted)
+    configured
 }
 
 /// What `model.configure_go` writes: the script (0755) and the Go part of the recommended settings. Returns the
@@ -760,7 +762,7 @@ mod tests {
     fn go_saved(repo: &str) -> Saved {
         Saved {
             model: ProjectModel {
-                go_driver: Some(gd_sync::model::GoDriver { rules_go: repo.into(), bazel: None, query_scope: None }),
+                go_driver: Some(gd_sync::model::GoDriver { rules_go: repo.into(), bazel: None, dirs: Vec::new() }),
                 ..Default::default()
             },
             ..Saved::default()
@@ -780,7 +782,7 @@ mod tests {
         let script = d.join(go::DRIVER_REL);
         assert_eq!(mode(&script), 0o755, "written executable by the daemon");
         let text = std::fs::read_to_string(&script).unwrap();
-        assert!(text.contains("-- @io_bazel_rules_go//go/tools/gopackagesdriver \"$@\""), "{text}");
+        assert!(text.contains("-- @io_bazel_rules_go//go/tools/gopackagesdriver \"${args[@]}\""), "{text}");
         let settings = std::fs::read_to_string(d.join(SETTINGS_TOML)).unwrap();
         assert!(settings.starts_with("# mine\n[languageServers.gopls.settings]\nstaticcheck = true\n"), "{settings}");
         assert!(settings.contains("\"-.bazelbsp\"") && !settings.contains("projectStructure"), "Go only: {settings}");
@@ -798,40 +800,41 @@ mod tests {
     }
 
     #[test]
-    fn sync_keeps_the_go_script_current_and_executable() {
+    fn sync_writes_the_go_script_and_package_list_without_a_click() {
         use gd_model_writers::go;
         let d = temp("go-sync");
         let root = d.to_string_lossy().to_string();
         let script = d.join(go::DRIVER_REL);
-        let renamed = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None, query_scope: None };
+        let renamed = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None, dirs: Vec::new() };
         let mut log = Vec::new();
-        // Not configured, no script: the sync asks once and creates nothing.
-        assert_eq!(go_after_sync(&root, &renamed, true, false, &mut log), go::GoSetup::Prompt);
-        assert_eq!(go_after_sync(&root, &renamed, true, true, &mut log), go::GoSetup::Dismissed);
-        assert!(!script.exists());
+        // Not configured, no script: the sync writes both (zero-touch; the global shim runs the script).
+        assert_eq!(go_after_sync(&root, &renamed, "a/b\n", true, &mut log), None);
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), go::driver_script(&renamed));
+        assert_eq!(mode(&script), 0o755);
+        assert_eq!(std::fs::read_to_string(d.join(go::PACKAGES_REL)).unwrap(), "a/b\n");
+        assert!(log.iter().any(|l| l.contains("Go packages driver written")), "{log:?}");
         // Configured with an older script (other repository name), not executable (written by the in-IDE engine).
         configure_go(&root, &go_saved("io_bazel_rules_go")).unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
-        assert_eq!(go_after_sync(&root, &renamed, true, false, &mut log), go::GoSetup::Configured);
+        assert!(go_after_sync(&root, &renamed, "", true, &mut log).is_some_and(|v| go::is_our_driver(&v)));
         assert_eq!(std::fs::read_to_string(&script).unwrap(), go::driver_script(&renamed));
         assert_eq!(mode(&script), 0o755);
-        assert!(log.iter().any(|l| l.contains("Go packages driver updated")), "{log:?}");
         // Unchanged but not executable: fixed. Deleted: recreated, executable.
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
-        go_after_sync(&root, &renamed, true, true, &mut log);
+        go_after_sync(&root, &renamed, "", true, &mut log);
         assert_eq!(mode(&script), 0o755);
         std::fs::remove_file(&script).unwrap();
-        go_after_sync(&root, &renamed, true, true, &mut log);
+        go_after_sync(&root, &renamed, "", true, &mut log);
         assert_eq!(mode(&script), 0o755);
         // Without project.write nothing is written.
         std::fs::remove_file(&script).unwrap();
-        go_after_sync(&root, &renamed, false, true, &mut log);
+        go_after_sync(&root, &renamed, "", false, &mut log);
         assert!(!script.exists());
         let _ = std::fs::remove_dir_all(&d);
     }

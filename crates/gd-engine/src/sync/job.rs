@@ -2110,7 +2110,7 @@ impl SyncJob {
             &info.workspace,
         );
         if let Some(d) = &mut model.go_driver {
-            d.query_scope = gd_sync::rulesets::go_query_scope(self.view.view(), &self.prefix);
+            d.dirs = gd_sync::rulesets::go_load_dirs(self.view.view());
         }
         let config = self.effective_config(cx, &info);
         let this = match self.build_status {

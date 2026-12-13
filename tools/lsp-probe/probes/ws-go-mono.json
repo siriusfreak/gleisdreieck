@@ -1,0 +1,10 @@
+{
+  "probes": [
+    {"server": "gopls", "name": "module-internal import path (util.Same in libs/util)", "file": "cmd/server/main.go",
+     "at": "Same(", "expect": {"uri": "/libs/util/util\\.go$"}},
+    {"server": "gopls", "name": "external go_repository (cmp.Diff)", "file": "cmd/server/main.go",
+     "at": "Diff(", "expect": {"uri": "go_cmp/cmp/compare\\.go$"}},
+    {"server": "gopls", "name": "main.go: 0 errors", "file": "cmd/server/main.go", "diagnostics": {"max_errors": 0}},
+    {"server": "gopls", "name": "util.go: 0 errors", "file": "libs/util/util.go", "diagnostics": {"max_errors": 0}}
+  ]
+}

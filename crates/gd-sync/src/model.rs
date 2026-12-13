@@ -200,10 +200,10 @@ pub struct GoDriver {
     /// The project view's `bazel_binary` as an absolute path (or `~/…`); `None` = `bazel` from `PATH`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bazel: Option<String>,
-    /// `GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` from the project view's `directories:` (`//a/... + //b/... - //a/x/...`;
-    /// [`crate::rulesets::go_query_scope`]); `None` = the driver's default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub query_scope: Option<String>,
+    /// The project view's included directories, relative to the project root ([`crate::rulesets::go_load_dirs`]):
+    /// gopls' `./...` is narrowed to them; empty = the whole workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dirs: Vec<String>,
 }
 
 /// The Go part of the model (data only: gopls is configured through `GOPACKAGESDRIVER`, verify-project-model §d).

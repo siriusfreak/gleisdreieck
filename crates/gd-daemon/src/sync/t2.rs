@@ -1403,8 +1403,13 @@ pub fn finish_sync(
         view.bazel_binary.as_deref(),
         &f.prepared.info.workspace,
     );
+    let mut go_packages = String::new();
     if let Some(d) = &mut m.go_driver {
-        d.query_scope = gd_sync::rulesets::go_query_scope(view, &f.prepared.prefix);
+        d.dirs = gd_sync::rulesets::go_load_dirs(view);
+        go_packages = gd_model_writers::go::go_packages_text(
+            graph.iter().filter(|s| gd_sync::rulesets::is_go_kind(&s.kind)).map(|s| s.label.as_str()),
+            &f.prepared.prefix,
+        );
     }
     let targets = graph.len();
     drop(graph);
@@ -1517,8 +1522,24 @@ pub fn finish_sync(
             Some("model-not-written"),
         );
     }
+    let mut extra_channels = Vec::new();
     if let Some(d) = &m.go_driver {
-        go_after_sync(ctx, f.root, d, f.consent.may_write_project(), &mut log);
+        let saved = model::Saved {
+            model: m.clone(),
+            prefix: f.prepared.prefix.clone(),
+            built,
+            workspace: f.prepared.info.workspace.clone(),
+            version: model::MODEL_VERSION,
+        };
+        extra_channels.push(go_after_sync(
+            ctx,
+            f.root,
+            d,
+            &saved,
+            &go_packages,
+            f.consent.may_write_project(),
+            &mut log,
+        ));
     }
     let st = super::lsp_state::after_sync(
         ctx,
@@ -1529,6 +1550,7 @@ pub fn finish_sync(
             partial: f.partial,
             written: &owned,
             gensrc: gensrc_index.as_ref(),
+            extra: extra_channels,
         },
     );
     let lsp_line = Some(st.status_line());
@@ -1537,23 +1559,80 @@ pub fn finish_sync(
     Ok(Finished { log, model: m, targets, model_note, lsp_line })
 }
 
-/// A22 after a sync: the script kept current (mode 0755) and the "Configure Go" notification once per project.
-fn go_after_sync(ctx: &Ctx, root: &str, d: &gd_sync::model::GoDriver, may_write: bool, log: &mut Vec<String>) {
+/// Title of the one notification when gopls cannot find the driver without a setting.
+pub const GO_FALLBACK_TITLE: &str = "Go: reopen the project once";
+
+/// A22 after a sync, without any click: the driver script and package list written ([`model::go_after_sync`]), the
+/// global `gopackagesdriver` shim installed or refreshed ([`crate::go_shim::ensure`]); only when gopls would not find
+/// our shim (another `gopackagesdriver` comes first, or it cannot be installed) and no `GOPACKAGESDRIVER` is set, the
+/// Go part of `.openidea/settings.toml` is written (no prompt) and one "reopen once" notice is shown. Returns the Go
+/// channel of the language-server state.
+fn go_after_sync(
+    ctx: &Ctx,
+    root: &str,
+    d: &gd_sync::model::GoDriver,
+    saved: &model::Saved,
+    packages: &str,
+    may_write: bool,
+    log: &mut Vec<String>,
+) -> gd_sync::config::ChannelStatus {
     use gd_model_writers::go;
-    let prompted = ctx.meta(root).onboarding.get(go::FLAG_PROMPTED).copied().unwrap_or(false);
-    if model::go_after_sync(root, d, may_write, prompted, log) == go::GoSetup::Prompt {
-        let _ = ctx.update_meta(root, |mm| {
-            mm.onboarding.insert(go::FLAG_PROMPTED.into(), true);
-        });
-        ctx.notify(
-            Audience::Root(root.to_string()),
-            Level::Info,
-            go::PROMPT_TITLE,
-            go::PROMPT_BODY,
-            vec![action("Configure Go", "go-configure")],
-            Some("go-driver"),
-        );
+    use gd_sync::config::{ChannelState, ChannelStatus};
+    let configured = model::go_after_sync(root, d, packages, may_write, log);
+    let mut ch = ChannelStatus { file: go::DRIVER_REL.into(), ..ChannelStatus::default() };
+    let shim = ctx.cfg.go_shim.as_ref().map(|(dirs, dest)| crate::go_shim::ensure(dirs, dest.as_deref()));
+    if let Some(s) = &shim {
+        log.push(s.line());
     }
+    if !may_write {
+        ch.state = ChannelState::NeedsReopen;
+        ch.reason = "'project.write' is not granted: the Go packages driver was not written".into();
+        return ch;
+    }
+    match (&configured, &shim) {
+        (Some(v), _) => {
+            ch.reason = if go::is_our_driver(v) {
+                format!("GOPACKAGESDRIVER = {v} (.openidea/settings.toml)")
+            } else {
+                format!("your own GOPACKAGESDRIVER = {v} is used")
+            };
+        }
+        (None, Some(s)) if s.usable() => ch.reason = s.line(),
+        (None, None) => ch.reason = "global gopackagesdriver shim not checked".into(),
+        (None, Some(s)) => {
+            // gopls would not find our shim: the setting route (read when the project opens).
+            match model::configure_go(root, saved).map(|_| ()) {
+                Ok(()) => {
+                    ch.state = ChannelState::NeedsReopen;
+                    ch.reason = format!("{}; GOPACKAGESDRIVER written to .openidea/settings.toml", s.line());
+                    let shown = ctx.meta(root).onboarding.get("once:go-fallback").copied().unwrap_or(false);
+                    if !shown {
+                        let _ = ctx.update_meta(root, |mm| {
+                            mm.onboarding.insert("once:go-fallback".into(), true);
+                        });
+                        ctx.notify(
+                            Audience::Root(root.to_string()),
+                            Level::Info,
+                            GO_FALLBACK_TITLE,
+                            &format!(
+                                "{}. The sync set GOPACKAGESDRIVER in .openidea/settings.toml instead, which the IDE \
+                                 reads when a project opens: close and reopen this project once so that gopls \
+                                 resolves Bazel packages.",
+                                s.line()
+                            ),
+                            vec![action("Language Support Status", "lsp-status")],
+                            Some("go-fallback"),
+                        );
+                    }
+                }
+                Err(e) => {
+                    ch.state = ChannelState::NeedsReopen;
+                    ch.reason = format!("{}; {e}", s.line());
+                }
+            }
+        }
+    }
+    ch
 }
 
 /// Writes model files under the root's ledger, saves it and reports `ModelWritten`.

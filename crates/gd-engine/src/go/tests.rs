@@ -33,13 +33,13 @@ fn recorded_sync_prompts_once_then_keeps_the_script_current() {
 
     // "Configure Go" (the plugin writes the plan): bzlmod `bazel_dep(name = "rules_go")` → `@rules_go`.
     let plan = e.go_configure_plan(&mut io, ROOT).unwrap();
-    assert!(plan.script.contains("-- @rules_go//go/tools/gopackagesdriver \"$@\"\n"), "{}", plan.script);
+    assert!(plan.script.contains("-- @rules_go//go/tools/gopackagesdriver \"${args[@]}\""), "{}", plan.script);
     assert_eq!(plan.driver_path, go::driver_path(ROOT));
     assert_eq!(plan.configured.as_deref(), Some(plan.driver_path.as_str()));
     assert!(plan.settings.contains("\"-.bazelbsp\""), "{}", plan.settings);
     assert!(!plan.settings.contains("[projectStructure]"), "Go only: {}", plan.settings);
     // An older script (rules_go under another repository name) and the patched settings.
-    let old = go::driver_script(&GoDriver { rules_go: "io_bazel_rules_go".into(), bazel: None, query_scope: None });
+    let old = go::driver_script(&GoDriver { rules_go: "io_bazel_rules_go".into(), bazel: None, dirs: Vec::new() });
     io.add_project_file(ROOT, go::DRIVER_REL, &old);
     io.add_project_file(ROOT, SETTINGS, &plan.settings);
 
@@ -93,7 +93,7 @@ fn configure_plan_cases() {
         go_driver: Some(GoDriver {
             rules_go: "io_bazel_rules_go".into(),
             bazel: Some("/opt/bazel".into()),
-            query_scope: None,
+            dirs: Vec::new(),
         }),
         ..sample_model()
     };
@@ -103,7 +103,7 @@ fn configure_plan_cases() {
     let e = synced_engine(&mut io);
     let plan = e.go_configure_plan(&mut io, ROOT).unwrap();
     assert!(plan.script.contains(
-        "exec \"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
+        "\"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
     ));
     let at = |w: &str| plan.settings.find(w).unwrap_or_else(|| panic!("{w} in {}", plan.settings));
     assert!(at("\"-vendor\"") < at("\"-bazel-bin\"") && at("\"-bazel-bin\"") < at("\"-.bazelbsp\""), "merged");

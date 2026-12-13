@@ -121,6 +121,9 @@ pub struct SyncConfig {
     pub t3_window: Duration,
     /// T2 shards are used above this many scope targets (§5.4.3: 5 000).
     pub shard_threshold: usize,
+    /// Where gopls finds the global `gopackagesdriver` shim ([`crate::go_shim`]): the language servers' search
+    /// directories and the install directory. `None` (tests, default) = never installed by a sync.
+    pub go_shim: Option<(Vec<PathBuf>, Option<PathBuf>)>,
 }
 
 impl SyncConfig {
@@ -136,6 +139,7 @@ impl SyncConfig {
             shard_target: Duration::from_secs(5),
             t3_window: Duration::from_millis(400),
             shard_threshold: 5_000,
+            go_shim: None,
         }
     }
 

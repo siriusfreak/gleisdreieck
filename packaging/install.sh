@@ -5,7 +5,8 @@
 #   sh install.sh [options]
 #
 # Installs the launcher `gleisdreieck-daemon` and the engine `gleisdreieckd` side by side into ~/.local/bin (the
-# launcher finds the engine next to itself). The launcher is the file OpenIDEA pins by hash, so it is installed only
+# launcher finds the engine next to itself), plus `gopackagesdriver`, the shim through which gopls finds the Bazel
+# packages driver of a synced workspace without any IDE setting. The launcher is the file OpenIDEA pins by hash, so it is installed only
 # when absent (or when it is an older official launcher); the engine is always brought to the release's version.
 #
 # Options:
@@ -39,6 +40,8 @@ BASE_URL="" FROM="" TARGET="" FORCE_LAUNCHER=0 SERVICE=0 WORKSPACE="" ALIASES=""
 PRINT_SERVICE=0 UNINSTALL_SERVICE=0 UNINSTALL=0 OS=""
 LAUNCHER=gleisdreieck-daemon
 ENGINE=gleisdreieckd
+SHIM=gopackagesdriver
+SHIM_MARKER="gleisdreieck-gopackagesdriver-shim"
 LABEL_PREFIX=org.gleisdreieck.daemon
 # sha256 of official launchers older than the one in this release (launcher-v1 has none). A launcher listed here is
 # replaced; any other different launcher (cargo-built, hand-copied) is kept so that its IDE approval stays valid.
@@ -438,6 +441,23 @@ install_binaries() {
         say "Installed the engine $dest_e ($VERSION); running daemons switch to it when idle"
     fi
 
+    # gopls' packages-driver shim (docs/daemon-install.md "Go"): gopls runs a `gopackagesdriver` it finds on PATH, which
+    # hands Bazel workspaces synced by gleisdreieck to their .bazelbsp/gopackagesdriver.sh and everything else back
+    # to `go list`. A different program of that name is never replaced.
+    dest_g="$BIN_DIR/$SHIM"
+    if [ -f "$dest_g" ] && ! grep -q "$SHIM_MARKER" "$dest_g" 2>/dev/null; then
+        warn "keeping your own $dest_g (not gleisdreieck's); gopls runs it for every Go workspace"
+    elif [ -f "$top/bin/$SHIM" ]; then
+        if [ -f "$dest_g" ] && cmp -s "$top/bin/$SHIM" "$dest_g"; then
+            say "gopls driver shim $dest_g is up to date"
+        else
+            put "$top/bin/$SHIM" "$dest_g"
+            say "Installed the gopls driver shim $dest_g"
+        fi
+    elif "$dest_e" install-gopackagesdriver --bin-dir "$BIN_DIR" >/dev/null 2>&1; then
+        say "Installed the gopls driver shim $dest_g"
+    fi
+
     meta="$("$dest_l" print-meta 2>&1 || true)"
     case "$meta" in
         *'"ok":true'*) ;;
@@ -466,6 +486,7 @@ uninstall_binaries() {
     for f in "$BIN_DIR/$LAUNCHER" "$BIN_DIR/$ENGINE"; do
         if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; say "Removed $f"; fi
     done
+    if grep -q "$SHIM_MARKER" "$BIN_DIR/$SHIM" 2>/dev/null; then rm -f "$BIN_DIR/$SHIM"; say "Removed $BIN_DIR/$SHIM"; fi
     if [ "$OS" = darwin ]; then
         for p in "$HOME/Library/LaunchAgents/$LABEL_PREFIX".*.plist; do
             [ -e "$p" ] && warn "service left in place: $p (install.sh --uninstall-service --workspace <dir>)"

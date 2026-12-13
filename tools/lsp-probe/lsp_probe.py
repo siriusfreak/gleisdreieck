@@ -25,7 +25,8 @@ Servers (environment):
   kotlin-lsp   KOTLIN_LSP_HOME (extracted kotlin-server): bin/intellij-server --stdio.
   gopls        GOPLS (default: gopls on PATH); GOPACKAGESDRIVER and GOROOT from the workspace's
                .openidea/settings.toml [languages.go.modules.env] (as OpenIDEA passes them), the driver wrapped so
-               that its stderr goes to <out>/gopackagesdriver.stderr.
+               that its stderr goes to <out>/gopackagesdriver.stderr. Without a configured driver and with
+               GOPLS_PATH_PREPEND set, that directory goes first on gopls' PATH (the global gopackagesdriver shim).
   basedpyright BASEDPYRIGHT (basedpyright-langserver; optional).
   java-analyzer JAVA_ANALYZER (optional).
 Exit: 0 every probe passed, 1 a probe failed, 2 usage or setup error.
@@ -280,6 +281,11 @@ def start(name, ws, out):
                                                                        shlex_quote(os.path.join(out, "gopackagesdriver.stderr"))))
             os.chmod(wrapper, 0o755)
             go_env["GOPACKAGESDRIVER"] = wrapper
+        elif os.environ.get("GOPLS_PATH_PREPEND"):
+            # Zero-touch: no GOPACKAGESDRIVER; gopls finds the global `gopackagesdriver` shim on PATH (as OpenIDEA
+            # starts it with ~/.local/bin and /opt/homebrew/bin on the search path).
+            env["PATH"] = os.environ["GOPLS_PATH_PREPEND"] + os.pathsep + env.get("PATH", "")
+            env.pop("GOPACKAGESDRIVER", None)
         env.update(go_env)
         settings = {"gopls": {"build.env": go_env}}
         init = {"semanticTokens": True}

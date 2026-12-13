@@ -345,8 +345,10 @@ cmd_daemon() {
         rm -rf "$WORK/stage"; mkdir -p "$stage/bin"
         cp "$ldir/$LAUNCHER_ASSET-$t" "$stage/bin/gleisdreieck-daemon"
         cp "$bin" "$stage/bin/gleisdreieckd"
+        cp "$SRC/packaging/shim/gopackagesdriver" "$stage/bin/gopackagesdriver"
         cp "$SRC/LICENSE" "$SRC/NOTICE" "$stage/"
-        chmod 0755 "$stage" "$stage/bin" "$stage/bin/gleisdreieck-daemon" "$stage/bin/gleisdreieckd"
+        chmod 0755 "$stage" "$stage/bin" "$stage/bin/gleisdreieck-daemon" "$stage/bin/gleisdreieckd" \
+            "$stage/bin/gopackagesdriver"
         chmod 0644 "$stage/LICENSE" "$stage/NOTICE"
         # Reproducible archive: fixed order, owner, mode and mtime; ustar (no xattrs/ACLs); gzip without a timestamp.
         # touch -t reads local time: format and apply in UTC, so the mtime is SDE whatever the builder's time zone.
@@ -354,7 +356,7 @@ cmd_daemon() {
         tgz="$dest/$name.tar.gz"
         (cd "$WORK/stage" && COPYFILE_DISABLE=1 tar --format ustar --uid 0 --gid 0 --uname root --gname root \
             --no-recursion -cf - "$name" "$name/LICENSE" "$name/NOTICE" "$name/bin" "$name/bin/gleisdreieck-daemon" \
-            "$name/bin/gleisdreieckd" | gzip -n -9 > "$tgz")
+            "$name/bin/gleisdreieckd" "$name/bin/gopackagesdriver" | gzip -n -9 > "$tgz")
         # The launcher inside the tarball is the pinned asset (the §12.1 WP28 check).
         rm -rf "$WORK/x"; mkdir -p "$WORK/x"
         tar -xzf "$tgz" -C "$WORK/x"

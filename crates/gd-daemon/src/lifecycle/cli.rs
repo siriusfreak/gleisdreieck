@@ -98,6 +98,27 @@ pub fn print_meta() -> Out {
     )
 }
 
+/// `install-gopackagesdriver`: one JSON line `{"ok":…,"state":…,"path":…}`.
+pub fn install_go_shim(env: &Env, bin_dir: Option<&str>) -> Out {
+    use crate::go_shim::{self, ShimState};
+    let st = match bin_dir {
+        Some(d) => match go_shim::install_into(std::path::Path::new(d)) {
+            Ok(p) => ShimState::Installed(p),
+            Err(e) => ShimState::Failed(e),
+        },
+        None => {
+            go_shim::ensure(&go_shim::search_dirs(&env.path, &env.home), go_shim::default_dir(&env.home).as_deref())
+        }
+    };
+    let (ok, path) = match &st {
+        ShimState::Current(p) | ShimState::Installed(p) | ShimState::Updated(p) => (true, p.display().to_string()),
+        ShimState::Foreign(p) => (false, p.display().to_string()),
+        ShimState::Failed(_) => (false, String::new()),
+    };
+    let line = serde_json::json!({"ok": ok, "state": st.line(), "path": path}).to_string();
+    (line, if ok { 0 } else { 3 })
+}
+
 /// `--version` / `-V`: `gleisdreieckd <version> (build <id>, proto <major>.<minor>, index format <n>)`.
 pub fn version_line() -> String {
     format!(
@@ -136,6 +157,12 @@ pub enum Cmd {
     },
     /// `print-meta`.
     PrintMeta,
+    /// `install-gopackagesdriver [--bin-dir D]`: installs or refreshes the global gopls shim
+    /// ([`crate::go_shim`]); without `--bin-dir` where the language servers find it (`~/.local/bin` when none).
+    InstallGoShim {
+        /// Install directory.
+        bin_dir: Option<String>,
+    },
     /// `--version` / `-V` (exit 0).
     Version,
     /// Usage error (exit 2).
@@ -143,13 +170,15 @@ pub enum Cmd {
 }
 
 /// Usage text.
-pub const USAGE: &str = "usage: gleisdreieckd <ensure|serve|stop|status|print-meta|index> [options]
+pub const USAGE: &str =
+    "usage: gleisdreieckd <ensure|serve|stop|status|print-meta|index|install-gopackagesdriver> [options]
        gleisdreieckd --version
   ensure --project <root> [--proto <major>] [--client <c>] [--deadline-ms <ms>] [--json] [--force]
   serve  --workspace <dir> [--alias <root>]... [--idle-exit <min>] [--trust] [--foreground]
   stop   --project <root> [--force]
   status --project <root>
-  index  --project <root>";
+  index  --project <root>
+  install-gopackagesdriver [--bin-dir <dir>]";
 
 /// Parses the arguments after the program name. Unknown `--flags` are ignored (the `ensure` argv is part of the
 /// frozen bootstrap subset and newer plugins may add flags, §4.11); `--flag=value` and `--flag value` both work.
@@ -160,7 +189,7 @@ pub fn parse(args: &[String]) -> Cmd {
     }
     let mut vals: Vec<(String, Option<String>)> = Vec::new();
     const VALUED: &[&str] =
-        &["project", "proto", "client", "deadline-ms", "workspace", "alias", "lock-fd", "idle-exit"];
+        &["project", "proto", "client", "deadline-ms", "workspace", "alias", "lock-fd", "idle-exit", "bin-dir"];
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         let Some(body) = a.strip_prefix("--") else { continue };
@@ -218,6 +247,7 @@ pub fn parse(args: &[String]) -> Cmd {
             }
         }
         "print-meta" => Cmd::PrintMeta,
+        "install-gopackagesdriver" => Cmd::InstallGoShim { bin_dir: get("bin-dir").filter(|d| !d.is_empty()) },
         other => Cmd::Usage(format!("unknown subcommand {other:?}\n{USAGE}")),
     }
 }
