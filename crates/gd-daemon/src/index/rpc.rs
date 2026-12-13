@@ -71,7 +71,12 @@ pub fn register(table: &mut HandlerTable, ix: Arc<Indexer>) {
             return Ok(FilesChangedReply::default());
         }
         let wait = if p.reconcile { Duration::from_secs(5) } else { REPLY_WAIT };
-        Ok(i.files_changed(p.changes, p.reconcile, wait))
+        let config = p.reconcile || p.changes.iter().any(|c| super::is_config_file(&c.path));
+        let reply = i.files_changed(p.changes, p.reconcile, wait);
+        if config {
+            i.config_changed(&p.root);
+        }
+        Ok(reply)
     });
     let i = ix.clone();
     table.register::<IndexRepo, _>(move |cx, p| {

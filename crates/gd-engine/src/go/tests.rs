@@ -39,7 +39,7 @@ fn recorded_sync_prompts_once_then_keeps_the_script_current() {
     assert!(plan.settings.contains("\"-.bazelbsp\""), "{}", plan.settings);
     assert!(!plan.settings.contains("[projectStructure]"), "Go only: {}", plan.settings);
     // An older script (rules_go under another repository name) and the patched settings.
-    let old = go::driver_script(&GoDriver { rules_go: "io_bazel_rules_go".into(), bazel: None });
+    let old = go::driver_script(&GoDriver { rules_go: "io_bazel_rules_go".into(), bazel: None, query_scope: None });
     io.add_project_file(ROOT, go::DRIVER_REL, &old);
     io.add_project_file(ROOT, SETTINGS, &plan.settings);
 
@@ -90,7 +90,11 @@ fn configure_plan_cases() {
     assert_eq!(e.go_configure_plan(&mut io, ROOT), Err(GoPlanError::NoGo));
     // Go (WORKSPACE name, bazel_binary): merged into the user's settings, their own keys kept.
     let model = ProjectModel {
-        go_driver: Some(GoDriver { rules_go: "io_bazel_rules_go".into(), bazel: Some("/opt/bazel".into()) }),
+        go_driver: Some(GoDriver {
+            rules_go: "io_bazel_rules_go".into(),
+            bazel: Some("/opt/bazel".into()),
+            query_scope: None,
+        }),
         ..sample_model()
     };
     let mut io = FakeIo::new();
@@ -98,9 +102,9 @@ fn configure_plan_cases() {
     io.add_project_file(ROOT, SETTINGS, "[languageServers.gopls.settings]\ndirectoryFilters = [\"-vendor\"]\n");
     let e = synced_engine(&mut io);
     let plan = e.go_configure_plan(&mut io, ROOT).unwrap();
-    assert!(
-        plan.script.contains("exec \"$bazel\" run --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//")
-    );
+    assert!(plan.script.contains(
+        "exec \"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
+    ));
     let at = |w: &str| plan.settings.find(w).unwrap_or_else(|| panic!("{w} in {}", plan.settings));
     assert!(at("\"-vendor\"") < at("\"-bazel-bin\"") && at("\"-bazel-bin\"") < at("\"-.bazelbsp\""), "merged");
     assert_eq!(plan.settings.matches("directoryFilters").count(), 1, "{}", plan.settings);

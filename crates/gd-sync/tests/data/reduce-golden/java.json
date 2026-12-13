@@ -255,6 +255,11 @@
       "generated_jars": [],
       "javac_opts": [],
       "jdk_home": "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "toolchain": {
+        "source_version": "11",
+        "target_version": "11",
+        "boot_jdk_home": "/ob/external/rules_java++toolchains+local_jdk"
+      },
       "kotlin": false
     },
     "python": null,
@@ -277,6 +282,11 @@
       "generated_jars": [],
       "javac_opts": [],
       "jdk_home": "/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "toolchain": {
+        "source_version": "11",
+        "target_version": "11",
+        "boot_jdk_home": "/ob/external/rules_java++toolchains+remotejdk11_macos_aarch64"
+      },
       "kotlin": false
     },
     "python": null,

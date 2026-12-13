@@ -29,6 +29,8 @@ pub struct Settings {
     pub project_view_file: String,
     /// Show "not synced" notes for new source files.
     pub file_notes: bool,
+    /// `auto` | `off`: materialise generated sources (daemon only; docs/DESIGN-v4-lsp.md §2.1).
+    pub generated_sources: String,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             max_run_configs: 300,
             project_view_file: String::new(),
             file_notes: true,
+            generated_sources: "auto".to_string(),
         }
     }
 }

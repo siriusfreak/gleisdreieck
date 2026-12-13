@@ -373,7 +373,10 @@ pub fn aspect_txt(ws: &Path, n: &Norm) -> String {
     walk(&ws.join(".bazelbsp"), ".bazelbsp", &mut files);
     let mut out = String::new();
     for rel in files {
-        if rel == ".bazelbsp/.bazelproject" {
+        // The companion aspect and the materialised generated sources are daemon-only (docs/DESIGN-v4-lsp.md D33):
+        // the v2.1 (in-IDE engine) goldens do not have them.
+        if rel == ".bazelbsp/.bazelproject" || rel.starts_with(".bazelbsp/gd/") || rel.starts_with(".bazelbsp/gensrc/")
+        {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(ws.join(&rel)) else { continue };

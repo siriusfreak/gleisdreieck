@@ -76,7 +76,11 @@ fn model_of_recorded_ws_multilang() {
 
         let j = m.java.as_ref().unwrap_or_else(|| panic!("{ver}: no JVM model"));
         let java = j.source_roots.iter().find(|r| r.path == "java");
-        assert_eq!(java, Some(&SourceRoot { path: "java".into(), test: false, excluding: Vec::new() }), "{ver}");
+        assert_eq!(
+            java,
+            Some(&SourceRoot { path: "java".into(), test: false, excluding: Vec::new(), generated: false }),
+            "{ver}"
+        );
         assert!(j.source_roots.iter().any(|r| r.path == "kotlin" && !r.test), "{ver}: {:?}", j.source_roots);
         let guava = j.libraries.iter().find(|l| l.name.ends_with("//:com_google_guava_guava")).unwrap();
         // the downloaded Maven jar (exists after the repository fetch), not the header jar of a build

@@ -319,6 +319,7 @@ fn every_wire_type_tolerates_unknown_and_missing_fields() {
         GeneratedFile,
         WrittenFile,
         ScopeSuggestion,
+        LspStatusWire,
         EventFrame,
         EventsPoll,
         EventsPage,
@@ -361,6 +362,8 @@ fn every_wire_type_tolerates_unknown_and_missing_fields() {
         IndexRepoParams,
         DiagnosticsGetParams,
         ScopeSuggestParams,
+        RootPathParams,
+        LabelsRootParams,
         EnsureLine,
     ];
     let strings = string_enums![

@@ -1,0 +1,11 @@
+{
+  "d": 500,
+  "m": "build.generated",
+  "p": {
+    "labels": [
+      "//proto:greeter_java_proto"
+    ],
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

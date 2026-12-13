@@ -14,6 +14,7 @@
 .bazelbsp/config/aspect.bzl 1384 2207655c6c158c5b
 .bazelbsp/config/cc_debug_aspect.bzl 421 21a5c73620add3a2
 .bazelbsp/config/config.bzl 202 d6b80cb4b700a258
+.bazelbsp/flags 0 cbf29ce484222325
 .bazelbsp/intellij/BUILD 109 d868f6e17b641f4f
 .bazelbsp/intellij/aspect.bzl 7620 ad12399f224c2d17
 .bazelbsp/intellij/modules.bzl 2174 4a61b534232bd8e9

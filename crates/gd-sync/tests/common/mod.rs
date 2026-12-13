@@ -165,5 +165,6 @@ pub fn snapshot(
         model,
         summaries,
         roots,
+        config: None,
     }
 }

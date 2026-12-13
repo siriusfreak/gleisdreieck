@@ -83,6 +83,12 @@
         "t1_complete": true,
         "targets": 1000000
       },
+      "lsp": {
+        "line": "Language servers: stale(options): +--config=ci",
+        "options_key": "00000000000000ff",
+        "reason": "+--config=ci",
+        "state": "stale(options)"
+      },
       "phase": {
         "t": "Ready"
       },

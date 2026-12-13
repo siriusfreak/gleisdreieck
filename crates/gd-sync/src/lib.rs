@@ -7,6 +7,8 @@
 
 pub mod affected;
 pub mod aspect;
+pub mod config;
+pub mod gensrc;
 pub mod graph;
 pub mod info;
 pub mod model;

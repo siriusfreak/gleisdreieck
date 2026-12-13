@@ -21,6 +21,7 @@
         "--config=ci"
       ],
       "file_notes": true,
+      "generated_sources": "auto",
       "idle_exit_min": 30,
       "index_external_repos": false,
       "info_source": "auto",

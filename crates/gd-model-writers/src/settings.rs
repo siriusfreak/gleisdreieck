@@ -13,6 +13,7 @@
 //! `projectStructure.excluded` (`Vec<String>`), `languages.java.jdk` (`String`), `languages.python.interpreter`
 //! (`String`; `interpreterPaths` is project-restricted and never written), `languages.go.modules.env.GOPACKAGESDRIVER`
 //! (`BTreeMap<String, String>`), `languageServers.gopls.settings.directoryFilters` (free JSON),
+//! `languages.go.modules.env.GOROOT` (the Bazel Go SDK, with our driver only),
 //! `languages.pluginFormatters.<lang>` (`BTreeMap<String, String>`, read by `ide-host/src/formatter.rs`; [U-11]
 //! verified by reading). `GOPACKAGESDRIVER` is only written when no driver of the user's own is configured
 //! (`languages.go.modules.env` or `languageServers.gopls.env`); `directoryFilters` is merged like the other arrays:
@@ -33,6 +34,9 @@ pub struct RecommendedSettings {
     pub python_interpreter: Option<String>,
     /// `[languages.go.modules.env] GOPACKAGESDRIVER` (A22): absolute path of `.bazelbsp/gopackagesdriver.sh`.
     pub go_packages_driver: Option<String>,
+    /// `[languages.go.modules.env] GOROOT`: the Bazel Go SDK of the sync (`GoModel.goroot`; docs/DESIGN-v4-lsp.md
+    /// §2.4 item 3). Written together with our driver only.
+    pub go_root: Option<String>,
     /// `[languageServers.gopls.settings] directoryFilters` (`"-bazel-bin"`, …).
     pub gopls_directory_filters: Vec<String>,
     /// `(language, formatter id)` for `[languages.pluginFormatters]`.
@@ -79,6 +83,7 @@ pub fn recommended_settings(
             .as_ref()
             .filter(|_| !project_root.trim().is_empty())
             .map(|_| crate::go::driver_path(project_root)),
+        go_root: m.go_driver.as_ref().and(m.go.as_ref()).and_then(|g| g.goroot.clone()),
         gopls_directory_filters: if go { excluded.iter().map(|d| format!("-{d}")).collect() } else { Vec::new() },
         excluded,
         plugin_formatter: Some(("starlark".to_string(), "gleisdreieck.bazel".to_string())),
@@ -90,6 +95,7 @@ impl RecommendedSettings {
     pub fn go_only(&self) -> RecommendedSettings {
         RecommendedSettings {
             go_packages_driver: self.go_packages_driver.clone(),
+            go_root: self.go_root.clone(),
             gopls_directory_filters: self.gopls_directory_filters.clone(),
             ..RecommendedSettings::default()
         }
@@ -247,6 +253,9 @@ pub fn settings_toml_patch(existing: Option<&str>, r: &RecommendedSettings) -> R
         && !users_driver
     {
         set_string(&mut doc, &["languages", "go", "modules", "env"], "GOPACKAGESDRIVER", d)?;
+        if let Some(goroot) = r.go_root.as_deref().filter(|s| !s.trim().is_empty()) {
+            set_string(&mut doc, &["languages", "go", "modules", "env"], "GOROOT", goroot)?;
+        }
     }
     if !r.gopls_directory_filters.is_empty() {
         merge_array(

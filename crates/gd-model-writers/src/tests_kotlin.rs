@@ -10,7 +10,12 @@ use std::path::{Path, PathBuf};
 const KOTLIN_STDLIB: &str = gd_sync::model::KOTLIN_STDLIB_LIBRARY_NAME;
 
 fn sr(path: &str, test: bool, excluding: &[&str]) -> SourceRoot {
-    SourceRoot { path: path.into(), test, excluding: excluding.iter().map(|s| s.to_string()).collect() }
+    SourceRoot {
+        path: path.into(),
+        test,
+        excluding: excluding.iter().map(|s| s.to_string()).collect(),
+        generated: false,
+    }
 }
 
 fn repo() -> PathBuf {

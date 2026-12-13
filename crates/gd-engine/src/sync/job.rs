@@ -30,6 +30,10 @@ use gd_sync::scope::SyncScope;
 use gd_sync::snapshot::{self, Outcome, ShardReader, ShardWriter, SyncSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The status line of an in-IDE sync with a JVM model: generated sources need the daemon (docs/DESIGN-v4-lsp.md D33).
+pub const DAEMON_REQUIRED_LINE: &str =
+    "Language servers: daemon-required (generated sources: proto/grpc code is materialised by gleisdreieck-daemon)";
+
 /// `--tool_tag` value (Appendix A).
 const TOOL_TAG: &str = concat!("gleisdreieck:", env!("CARGO_PKG_VERSION"));
 /// S4 is skipped when a quick sync finished less than this long ago (§4.2.2).
@@ -401,6 +405,10 @@ pub(crate) struct SyncJob {
     unsupported: Option<String>,
     route: Option<QueryOnly>,
     eff: EffectiveOptions,
+    /// The model has a JVM part: the status says that generated sources need the daemon (D33).
+    jvm_model: bool,
+    /// The probe's `optionsParsed.cmdLine` (empty: skipped or failed; docs/DESIGN-v4-lsp.md §1.2).
+    cmd_line: Vec<String>,
     probe_key: u64,
     /// [`CachedAspect::key`] of this sync (non-quick syncs, set at S2).
     aspect_key: u64,
@@ -484,6 +492,8 @@ impl SyncJob {
             unsupported: None,
             route: None,
             eff: EffectiveOptions::default(),
+            jvm_model: false,
+            cmd_line: Vec::new(),
             probe_key: 0,
             aspect_key: 0,
             query_key: 0,
@@ -1039,10 +1049,11 @@ impl SyncJob {
         let key_text = format!("{rc}\u{0}{}\u{0}{}", v.sync_flags.join("\u{1}"), v.build_flags.join("\u{1}"));
         self.probe_key = gd_core::fnv1a64(key_text.as_bytes());
         let cached = self.session.borrow().probe.clone();
-        if let Some((k, eff)) = cached
+        if let Some((k, eff, cmd_line)) = cached
             && k == self.probe_key
         {
             self.eff = eff;
+            self.cmd_line = cmd_line;
             self.phase = Phase::Gazelle;
             return Step::Continue;
         }
@@ -1080,12 +1091,13 @@ impl SyncJob {
         match cmd_line {
             Some(cl) if usable(run.status()) => {
                 self.eff = cli::parse_effective_options(&cl);
+                self.cmd_line = cl.clone();
                 self.note(format!(
                     "effective options: build_tag_filters={}, remote_download_outputs={}",
                     self.eff.build_tag_filters.as_deref().unwrap_or("(unset)"),
                     self.eff.remote_download_outputs.as_deref().unwrap_or("(unset)")
                 ));
-                self.session.borrow_mut().probe = Some((self.probe_key, self.eff.clone()));
+                self.session.borrow_mut().probe = Some((self.probe_key, self.eff.clone(), self.cmd_line.clone()));
             }
             _ => self.note(format!(
                 "options probe failed ({}): effective --build_tag_filters/--remote_download_outputs unknown; a \
@@ -1915,6 +1927,7 @@ impl SyncJob {
                 model: ProjectModel::default(),
                 summaries,
                 roots,
+                config: None,
             };
             let prev_outcome = prev.outcome.clone();
             let mut merged = snapshot::merge(prev, partial);
@@ -2049,6 +2062,25 @@ impl SyncJob {
         Step::Continue
     }
 
+    /// The recorded configuration of this sync (docs/DESIGN-v4-lsp.md §1.2, D29).
+    fn effective_config(&self, cx: &mut JobCx<'_>, info: &gd_bazel_cli::BazelInfo) -> gd_sync::config::EffectiveConfig {
+        let c = self.common();
+        let lock = ["MODULE.bazel.lock", "MODULE.bazel"]
+            .iter()
+            .find_map(|f| cx.io.read_project_file(cx.root, f).ok())
+            .filter(|_| self.prefix.is_empty())
+            .map(|t| gd_core::fnv1a64(t.as_bytes()));
+        gd_sync::config::EffectiveConfig {
+            cmd_line: self.cmd_line.clone(),
+            sync_flags: c.sync_flags,
+            build_flags: c.build_flags,
+            startup: Vec::new(),
+            bazel_binary: self.view.view().bazel_binary.clone(),
+            bazel_release: info.release.as_ref().map(ToString::to_string),
+            lock_hash: lock,
+        }
+    }
+
     fn s8b_model(&mut self, cx: &mut JobCx<'_>) -> Step {
         let Some(graph) = self.graph.take() else { return self.fail(cx, "Bazel sync failed", "no graph", Vec::new()) };
         let Some(resolver) = self.resolver.clone() else {
@@ -2058,7 +2090,12 @@ impl SyncJob {
         let inputs =
             ModelInputs { graph: &graph, imported: &self.imported, resolver: &resolver, view: self.view.view() };
         self.built = self.model_built(cx);
-        let opts = ModelOptions { package_prefix: self.prefix.clone(), built: self.built };
+        // The in-IDE engine does not materialise generated sources (D33): no gensrc index.
+        let opts = ModelOptions {
+            package_prefix: self.prefix.clone(),
+            built: self.built,
+            gensrc: gd_sync::gensrc::GensrcIndex::default(),
+        };
         let mut model = (fns.build)(&inputs, &self.packages, &opts);
         self.packages.clear();
         let info = cx.state.info.clone().unwrap_or_default();
@@ -2072,6 +2109,10 @@ impl SyncJob {
             self.view.view().bazel_binary.as_deref(),
             &info.workspace,
         );
+        if let Some(d) = &mut model.go_driver {
+            d.query_scope = gd_sync::rulesets::go_query_scope(self.view.view(), &self.prefix);
+        }
+        let config = self.effective_config(cx, &info);
         let this = match self.build_status {
             Some(BazelStatus::BuildError) => Outcome::Partial { errors: self.failures.errors.max(1) },
             _ if self.bep_too_large => Outcome::Partial { errors: self.failures.errors },
@@ -2087,6 +2128,7 @@ impl SyncJob {
                 h.bazel = info;
                 h.repo_mapping = self.mapping.clone();
                 h.created_ms = cx.now();
+                h.config = Some(config);
                 h
             }
             None => SyncSnapshot {
@@ -2105,6 +2147,7 @@ impl SyncJob {
                 model,
                 summaries,
                 roots,
+                config: Some(config),
             },
         };
         self.outcome = snap.outcome.clone();
@@ -2134,6 +2177,7 @@ impl SyncJob {
             model: ProjectModel::default(),
             summaries: Vec::new(),
             roots: Vec::new(),
+            config: None,
         });
         self.phase = Phase::Shards;
         Step::Continue
@@ -2263,6 +2307,19 @@ impl SyncJob {
 
     fn s10_model_files(&mut self, cx: &mut JobCx<'_>) -> Step {
         let go_driver = if self.outcome == Outcome::QueryOnly { None } else { self.model.go_driver.clone() };
+        self.jvm_model = self.model.java.is_some();
+        // `.bazelbsp/flags`: the sync's flags for every helper that runs Bazel (docs/DESIGN-v4-lsp.md §1.2).
+        if self.outcome != Outcome::QueryOnly && cx.io.has_capability("project.write") {
+            let c = self.common();
+            let text = gd_sync::config::flags_file(&c.sync_flags, &c.build_flags);
+            let rel = gd_sync::config::FLAGS_REL;
+            let current = cx.io.read_project_file(cx.root, rel).ok();
+            if current.as_deref() != Some(text.as_str())
+                && let Err(e) = cx.io.write_project_file(cx.root, rel, &text)
+            {
+                self.note(format!("cannot write {rel}: {e}"));
+            }
+        }
         let enabled = cx.settings.write_eclipse || cx.settings.write_pyright;
         let has_model = self.model.java.is_some() || self.model.python.is_some();
         // Why the language-server files were not written (None = written, or nothing to write).
@@ -2374,6 +2431,9 @@ impl SyncJob {
         };
         for d in &self.degraded {
             tip.push_str(&format!(" · {d}"));
+        }
+        if self.jvm_model {
+            tip.push_str(&format!("\n{DAEMON_REQUIRED_LINE}"));
         }
         let status = match &self.outcome {
             Outcome::QueryOnly => Some(("Bazel: synced (query only)".to_string(), tip)),

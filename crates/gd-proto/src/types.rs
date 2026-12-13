@@ -254,6 +254,8 @@ pub struct WireSettings {
     pub query_server: String,
     /// Recently run targets / config ids, most recent first (per root).
     pub recent: Vec<String>,
+    /// `generatedSources` = `auto` (default, also when empty) | `off` (per root; docs/DESIGN-v4-lsp.md §2.1).
+    pub generated_sources: String,
 }
 
 /// `root.open` reply.
@@ -371,6 +373,23 @@ pub struct WorkspaceStatus {
     pub sync: SyncStatusWire,
     /// Daemon health.
     pub daemon: DaemonHealth,
+    /// Language-server state of the root (docs/DESIGN-v4-lsp.md §1.4); absent before the first v4 sync.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lsp: Option<LspStatusWire>,
+}
+
+/// The language-server state of a root (`gd_sync::config::LspState`, condensed).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct LspStatusWire {
+    /// `fresh` | `stale(options)` | `stale(build)` | `incomplete(gensrc)` | `needs-reopen` | `daemon-required`.
+    pub state: String,
+    /// Why (empty when fresh).
+    pub reason: String,
+    /// The status line (`Language servers: up to date`).
+    pub line: String,
+    /// The options key of the model's sync (hex).
+    pub options_key: String,
 }
 
 /// Index counters (`index.stats`).

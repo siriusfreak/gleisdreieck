@@ -188,6 +188,56 @@ fn t2_shards_commit_per_shard_and_clean_up() {
     let _ = std::fs::remove_dir_all(&g.dir);
 }
 
+/// docs/DESIGN-v4-lsp.md §1.4 (WP41): a sync records its configuration (`fresh`, `.bazelbsp/flags`); an options check
+/// with a different options key makes the model `stale(options)` naming the flag (status `OutOfDate`, one
+/// notification with [Sync]); the same key again makes it `fresh`. An old model (no recorded configuration) is
+/// `stale(options)` after `root.open`.
+#[test]
+fn lsp_state_after_sync_and_options_check() {
+    let g = generate("lsp-state", 100, &[]);
+    g.view("directories:\n  .\nderive_targets_from_directories: true\nbuild_flags:\n  --define=a=b\n");
+    let env = g.scenario("ok", serde_json::json!({}));
+    let d = g.daemon(env, |_, _| {});
+    let mut c = d.client();
+    let job = sync(&mut c, &d.root(), true);
+    let (events, fin) = wait_job(&mut c, job, Duration::from_secs(120));
+    assert!(finished(&fin).0, "{}", output_text(&events));
+    let st = c.call::<m::Status>(&m::RootRef { root: d.root() }).unwrap();
+    let lsp = st.lsp.clone().expect("status.lsp after a sync");
+    assert_eq!(lsp.state, "fresh", "{lsp:?}");
+    assert_eq!(lsp.line, "Language servers: up to date");
+    let flags = std::fs::read_to_string(Path::new(&d.root()).join(".bazelbsp/flags")).unwrap();
+    assert_eq!(flags, "--define=a=b\n");
+    let ctx = &d.wiring.ctx;
+    let meta = ctx.meta(&d.root());
+    let old = meta.config.clone().expect("recorded configuration");
+    let mut new = old.clone();
+    new.cmd_line.push("--config=ci".into());
+    gd_daemon::sync::lsp_state::apply_check(ctx, &d.root(), &old, &new, meta.lsp.cheap_key ^ 1);
+    let st = c.call::<m::Status>(&m::RootRef { root: d.root() }).unwrap();
+    let lsp = st.lsp.clone().unwrap();
+    assert_eq!((lsp.state.as_str(), lsp.reason.as_str()), ("stale(options)", "+--config=ci"));
+    assert_eq!(st.sync, gd_proto::SyncStatusWire::OutOfDate);
+    let mut seen = Vec::new();
+    while let Ok(f) = c.next_event(Duration::from_millis(500)) {
+        seen.push(f);
+    }
+    let notes = notifies(&seen);
+    assert!(notes.iter().any(|(t, _)| t == "Bazel options changed since the last sync"), "{notes:?}");
+    gd_daemon::sync::lsp_state::apply_check(ctx, &d.root(), &old, &old, meta.lsp.cheap_key);
+    assert_eq!(c.call::<m::Status>(&m::RootRef { root: d.root() }).unwrap().lsp.unwrap().state, "fresh");
+    // A model of 0.1.x: no configuration recorded, model.json without a version.
+    let dir = ctx.cfg.root_dir(&d.root());
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("model.json")).unwrap()).unwrap();
+    saved.as_object_mut().unwrap().remove("version");
+    std::fs::write(dir.join("model.json"), saved.to_string()).unwrap();
+    let _ = ctx.update_meta(&d.root(), |m| m.config = None);
+    gd_daemon::sync::lsp_state::mark_old_model(ctx, &d.root());
+    assert_eq!(c.call::<m::Status>(&m::RootRef { root: d.root() }).unwrap().lsp.unwrap().state, "stale(options)");
+    d.stop();
+    let _ = std::fs::remove_dir_all(&g.dir);
+}
+
 #[test]
 fn closure_guard_fires_for_a_20_target_scope_and_sync_anyway_overrides() {
     let g = generate("guard", 1_000, &[]);

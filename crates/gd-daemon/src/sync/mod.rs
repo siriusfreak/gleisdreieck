@@ -19,8 +19,10 @@
 pub mod bazel;
 pub mod diags;
 pub mod flags;
+pub mod gensrc;
 pub mod infos_pool;
 pub mod jobs;
+pub mod lsp_state;
 pub mod model;
 pub mod prep;
 pub mod repos;
@@ -31,6 +33,7 @@ pub mod shards;
 pub mod t2;
 pub mod t3;
 pub mod view;
+pub mod zip;
 
 pub use rpc::Wiring;
 
@@ -170,6 +173,10 @@ pub struct RootMeta {
     pub prefix: String,
     /// The last T2 built outputs ("Build and Sync").
     pub built: bool,
+    /// The effective Bazel configuration of the last sync (docs/DESIGN-v4-lsp.md §1.2, D29).
+    pub config: Option<gd_sync::config::EffectiveConfig>,
+    /// The language-server state (§1.4).
+    pub lsp: gd_sync::config::LspState,
 }
 
 impl RootMeta {
@@ -215,6 +222,12 @@ pub struct RootEntry {
     pub runconfigs: Option<runconfigs::Cached>,
     /// "Your sync flags differ" was shown.
     pub flags_noted: bool,
+    /// An options check ([`lsp_state::check_options`]) runs.
+    pub lsp_check: bool,
+    /// The options were checked once in this daemon run (`root.open`).
+    pub lsp_checked_on_open: bool,
+    /// The last options check started from `analysis.hint`.
+    pub lsp_hint_check: Option<Instant>,
     /// The scope bits of `analysis.hint`: (index generation, patterns key, bits) — `scope_iter` over a large view
     /// costs seconds at 1 M targets, so it runs once per generation, not per focus change (§5.8 "scope bitsets").
     pub hint_bits: Option<(u64, u64, Arc<gd_store::ScopeBits>)>,

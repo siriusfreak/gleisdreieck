@@ -78,6 +78,10 @@ pub struct JvmSummary {
     pub javac_opts: Vec<String>,
     /// Absolute `java_toolchain_info.java_home_path` (only on Java toolchain targets).
     pub jdk_home: Option<String>,
+    /// The levels and boot JDK of a Java toolchain target (`None` elsewhere; boxed: every JVM target carries the
+    /// field, D12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolchain: Option<Box<ToolchainSummary>>,
     /// Kotlin target (kotlin_target_info present).
     pub kotlin: bool,
     /// The parts of `kotlin_target_info` kotlin-lsp's `workspace.json` needs (`None` for non-Kotlin targets; absent in
@@ -86,19 +90,37 @@ pub struct JvmSummary {
     pub kt: Option<KotlinSummary>,
 }
 
+/// `java_toolchain_info` levels (docs/DESIGN-v4-lsp.md §2.3).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ToolchainSummary {
+    /// `source_version`: the default `-source` level (`--java_language_version`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_version: Option<String>,
+    /// `target_version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
+    /// Absolute `boot_classpath_java_home_path`: the JDK whose API the code compiles against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_jdk_home: Option<String>,
+}
+
 /// Kotlin compiler settings of a Kotlin target (`kotlin_target_info`), reduced to what an IDE model uses.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct KotlinSummary {
     /// `-language-version` (blank → `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language_version: Option<String>,
-    /// `-api-version` (blank → `None`).
+    /// `-api-version`. Always `None` since v4: the aspect writes the *language* version into `api_version`
+    /// (`kotlin_info.bzl:281`), so the model takes the API version from `-api-version` in [`KotlinSummary::opts`] or
+    /// from the companion aspect's `gd_kotlin.api_version` (docs/DESIGN-v4-lsp.md §2.2). Older snapshots may have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_version: Option<String>,
     /// The analysis-relevant `kotlinc_opts` (`-jvm-target=21`, `-opt-in=…`, some `-X…` flags), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opts: Vec<String>,
-    /// Absolute compiler plugin jars (`kotlinc_plugin_infos[].plugin_jars`).
+    /// Absolute compiler plugin jars (`kotlinc_plugin_infos[].plugin_jars`); a jar rules_jvm_external made from a
+    /// downloaded one (`bazel-out/…/processed_x.jar`) is replaced by the downloaded jar in the output base, which
+    /// exists without a build (docs/DESIGN-v4-lsp.md §2.2 item 1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_jars: Vec<String>,
     /// Compiler plugin options as kotlinc spells them: `plugin:<id>:<key>=<value>`.
@@ -107,6 +129,10 @@ pub struct KotlinSummary {
     /// Display labels of `associates` (friend modules: `internal` declarations are visible).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub associates: Vec<String>,
+    /// The Kotlin standard library of the toolchain (`kotlin_target_info.stdlib_jars`; docs/DESIGN-v4-lsp.md §2.2
+    /// item 4). Absent in snapshots of 0.1.2 and earlier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stdlib: Vec<JarSummary>,
 }
 
 /// Python part.
@@ -254,13 +280,21 @@ fn reduce_jvm(info: &info::TargetIdeInfo, r: &paths::PathResolver) -> Option<Jvm
     }
     let common = info.java_common.as_ref();
     let jvm = info.jvm_target_info.as_ref();
+    let tc = info.java_toolchain_info.as_ref();
     Some(JvmSummary {
         main_class: jvm.and_then(|j| non_blank(&j.main_class)),
         test_class: jvm.and_then(|j| non_blank(&j.test_class)),
         jars: common.map(|c| jar_triples(&c.jars, r)).unwrap_or_default(),
         generated_jars: common.map(|c| jar_triples(&c.generated_jars, r)).unwrap_or_default(),
         javac_opts: common.map(|c| language_level_opts(&c.javac_opts)).unwrap_or_default(),
-        jdk_home: info.java_toolchain_info.as_ref().and_then(|t| non_blank(&t.java_home_path)).map(|h| r.exec_path(&h)),
+        jdk_home: tc.and_then(|t| non_blank(&t.java_home_path)).map(|h| r.exec_path(&h)),
+        toolchain: tc.map(|t| {
+            Box::new(ToolchainSummary {
+                source_version: non_blank(&t.source_version),
+                target_version: non_blank(&t.target_version),
+                boot_jdk_home: non_blank(&t.boot_classpath_java_home_path).map(|h| r.exec_path(&h)),
+            })
+        }),
         kotlin: info.kotlin_target_info.is_some(),
         kt: info.kotlin_target_info.as_ref().map(|k| reduce_kotlin(k, r)),
     })
@@ -294,6 +328,7 @@ fn reduce_kotlin(k: &info::KotlinTargetInfo, r: &paths::PathResolver) -> KotlinS
     for p in &k.kotlinc_plugin_infos {
         for j in &p.plugin_jars {
             let abs = r.abs(j);
+            let abs = crate::model::raw_repository_jar(&abs, r).unwrap_or(abs);
             if !plugin_jars.contains(&abs) {
                 plugin_jars.push(abs);
             }
@@ -314,11 +349,13 @@ fn reduce_kotlin(k: &info::KotlinTargetInfo, r: &paths::PathResolver) -> KotlinS
     }
     KotlinSummary {
         language_version: non_blank(&k.language_version),
-        api_version: non_blank(&k.api_version),
+        // Never `k.api_version`: the aspect fills it with the language version.
+        api_version: None,
         opts: kotlin_analysis_opts(&k.kotlinc_opts),
         plugin_jars,
         plugin_options,
         associates,
+        stdlib: jar_triples(&k.stdlib_jars, r),
     }
 }
 

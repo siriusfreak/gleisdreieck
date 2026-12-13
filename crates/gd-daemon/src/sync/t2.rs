@@ -59,6 +59,9 @@ pub enum Mode {
     Patterns(Vec<String>),
     /// The targets owning these workspace-relative paths (partial sync).
     Paths(Vec<String>),
+    /// "Build generated sources" (docs/DESIGN-v4-lsp.md §2.1, WP46): a partial sync of exactly these labels that also
+    /// builds `intellij-build` (annotation-processing and KSP output; `gd-gensrc` is part of every sync).
+    Generated(Vec<String>),
 }
 
 /// A sync request.
@@ -88,6 +91,10 @@ pub fn start(ctx: &Arc<Ctx>, req: Request) -> std::io::Result<JobId> {
         Mode::Patterns(p) | Mode::Paths(p) => match p.as_slice() {
             [one] => format!("Partial sync {one}"),
             many => format!("Partial sync ({} items)", many.len()),
+        },
+        Mode::Generated(p) => match p.as_slice() {
+            [one] => format!("Build generated sources for {one}"),
+            many => format!("Build generated sources ({} targets)", many.len()),
         },
     };
     let prio = if req.interactive { Priority::P0Interactive } else { Priority::P2Background };
@@ -147,9 +154,32 @@ struct ShardBep<'a> {
     finished: bool,
     too_large: u64,
     paths: Vec<String>,
+    /// Named-set ids of the `gd-gensrc` output groups (resolved after the build, [`ShardBep::gensrc_records`]).
+    gensrc_sets: Vec<String>,
 }
 
 impl ShardBep<'_> {
+    /// The companion aspect's record files (absolute) of the `gd-gensrc` output groups seen.
+    fn gensrc_records(&self) -> Vec<String> {
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut queue: Vec<&str> = self.gensrc_sets.iter().map(String::as_str).collect();
+        while let Some(id) = queue.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some((files, children)) = self.sets.get(id) else { continue };
+            for f in files {
+                if let Some(p) = gd_bep::file_path(f, &self.exec_root)
+                    && p.ends_with(gd_sync::gensrc::RECORD_SUFFIX)
+                {
+                    out.insert(p);
+                }
+            }
+            queue.extend(children.iter().map(String::as_str));
+        }
+        out.into_iter().collect()
+    }
     fn dispatch_set(&mut self, id: String) {
         let mut queue = vec![id];
         while let Some(id) = queue.pop() {
@@ -185,6 +215,7 @@ impl BepSink for ShardBep<'_> {
         self.finished = false;
         self.too_large = 0;
         self.paths.clear();
+        self.gensrc_sets.clear();
     }
 
     fn items(&mut self, items: Vec<TailItem>) {
@@ -204,6 +235,12 @@ impl BepSink for ShardBep<'_> {
                             .filter(|(n, _, _)| n == "intellij-info")
                             .flat_map(|(_, s, _)| s.iter().cloned())
                             .collect();
+                        self.gensrc_sets.extend(
+                            output_groups
+                                .iter()
+                                .filter(|(n, _, _)| n == gd_sync::gensrc::OUTPUT_GROUP)
+                                .flat_map(|(_, s, _)| s.iter().cloned()),
+                        );
                         for id in ids {
                             self.dispatch_set(id);
                         }
@@ -289,6 +326,11 @@ impl Sync {
         matches!(self.req.mode, Mode::Full { build: true }) || self.req.consent.settings.wire.build_on_sync
     }
 
+    /// The patterns of a partial sync.
+    fn partial_patterns(list: &[String]) -> Vec<TargetPattern> {
+        list.iter().filter_map(|s| gd_label::patterns::parse_pattern(s).ok()).collect()
+    }
+
     fn prio(&self) -> Prio {
         if self.req.interactive { Prio::P0 } else { Prio::P2 }
     }
@@ -336,7 +378,7 @@ impl Sync {
         // ---- scope
         let patterns: Vec<TargetPattern> = match &self.req.mode {
             Mode::Full { .. } => p.patterns.clone(),
-            Mode::Patterns(list) => list.iter().filter_map(|s| gd_label::patterns::parse_pattern(s).ok()).collect(),
+            Mode::Patterns(list) | Mode::Generated(list) => Self::partial_patterns(list),
             Mode::Paths(paths) => {
                 let t = CancelToken::new();
                 let mut out = Vec::new();
@@ -505,7 +547,12 @@ impl Sync {
         let h = gd_proto::paths::hash16(self.root());
         let bep_path = self.ctx.cfg.state_dir.join("bep").join(format!("t2-{h}.json"));
         let shard_dir = self.ctx.cfg.state_dir.join("shards");
-        let groups: Vec<&str> = if build { vec!["intellij-info", "intellij-build"] } else { vec!["intellij-info"] };
+        let mut groups: Vec<&str> = if build { vec!["intellij-info", "intellij-build"] } else { vec!["intellij-info"] };
+        if matches!(self.req.mode, Mode::Generated(_)) && !groups.contains(&"intellij-build") {
+            groups.push("intellij-build");
+        }
+        let mut gensrc_records: BTreeSet<String> = BTreeSet::new();
+        self.first_gensrc_notice(p);
         let mut failures = BuildFailures::default();
         let mut info_paths: Vec<String> = Vec::new();
         let (mut unreadable, mut invalid) = (0u32, 0u32);
@@ -569,7 +616,8 @@ impl Sync {
             }
             unreadable += a.unreadable;
             invalid += a.invalid;
-            let AspectRun { run, model, finished, too_large: tl, paths, summaries: shard_summaries, .. } = a;
+            let AspectRun { run, model, finished, too_large: tl, paths, summaries: shard_summaries, gensrc, .. } = a;
+            gensrc_records.extend(gensrc);
             let status = a_status(&run, &model);
             too_large_events += tl;
             let end = if run.was_cancelled() {
@@ -839,6 +887,8 @@ impl Sync {
                 session: self.req.session,
                 partial: !full,
                 built: build,
+                gensrc: &gensrc_records.into_iter().collect::<Vec<_>>(),
+                gensrc_complete: resumed.is_none() && !build_error && too_large_events == 0 && !bep_incomplete,
             },
             new_labels,
             new_summaries,
@@ -885,6 +935,9 @@ impl Sync {
                 if let Some(n) = &fin.model_note {
                     tip.push_str(&format!(" · {n}"));
                 }
+                if let Some(l) = &fin.lsp_line {
+                    tip.push_str(&format!("\n{l}"));
+                }
                 let (text, tooltip) = match &outcome {
                     Outcome::Partial { .. } if too_large_events > 0 => {
                         self.notify(
@@ -914,6 +967,29 @@ impl Sync {
             }
             Err(e) => self.fail("Bazel sync failed", &e, Vec::new(), std::mem::take(sync_diags)),
         }
+    }
+
+    /// docs/DESIGN-v4-lsp.md §5.1 decision 2: the first sync with generated sources may build protoc and the grpc
+    /// plugins from source; say so (once per project) instead of looking stuck.
+    fn first_gensrc_notice(&mut self, p: &Prepared) {
+        const FLAG: &str = "gensrc-first-build";
+        if p.gensrc.is_none() || self.ctx.meta(self.root()).onboarding.get(FLAG).copied().unwrap_or(false) {
+            return;
+        }
+        let _ = self.ctx.update_meta(self.root(), |m| {
+            m.onboarding.insert(FLAG.into(), true);
+        });
+        let msg = "The first sync with generated sources also builds the code generators (protoc and its plugins, \
+                   from source when the repository does so). That can take several minutes once; later syncs reuse \
+                   them. Setting generatedSources = off skips generated sources.";
+        self.note("generated sources: first build; protoc and its plugins may be compiled (several minutes once)");
+        self.status(
+            "Bazel: syncing (first build of generated sources)",
+            msg,
+            Phase::Syncing { shard: 0, shards: 0 },
+            true,
+        );
+        self.notify(Level::Info, "Building generated sources for the first time", msg, Vec::new(), Some(FLAG));
     }
 
     /// The notifications after the first successful full sync (§4.1 step 5), once per project.
@@ -1016,6 +1092,8 @@ pub struct AspectRun {
     pub invalid: u32,
     /// Log lines.
     pub log: Vec<String>,
+    /// Record files of the companion aspect's `gd-gensrc` group (absolute).
+    pub gensrc: Vec<String>,
 }
 
 /// The status of an aspect build: the BEP `finished` exit code wins over the process status (HG).
@@ -1037,12 +1115,20 @@ pub fn aspect_build(
 ) -> Result<AspectRun, String> {
     let p = a.p;
     let version = p.info.release.clone().unwrap_or(cli::FALLBACK_VERSION);
-    let inv = cli::sync_build(
+    // The companion aspect and its output group ride along (docs/DESIGN-v4-lsp.md §2.1).
+    let ia = gd_sync::aspect::aspect_label(&p.aspect);
+    let mut aspects: Vec<&str> = vec![ia.as_str()];
+    let mut groups: Vec<&str> = a.groups.to_vec();
+    if let Some(g) = &p.gensrc {
+        aspects.push(g.as_str());
+        groups.push(gd_sync::gensrc::OUTPUT_GROUP);
+    }
+    let inv = cli::sync_build_with(
         &p.common,
         &p.eff,
         &version,
-        &gd_sync::aspect::aspect_label(&p.aspect),
-        a.groups,
+        &aspects,
+        &groups,
         p.view.view().allow_manual_targets_sync,
         Targets::PatternFile(a.file.to_string_lossy().to_string()),
         &a.bep.to_string_lossy(),
@@ -1056,7 +1142,7 @@ pub fn aspect_build(
     let shown: Vec<String> = cmd.inv.argv().iter().map(|x| prep::shell_word(x)).collect();
     let line = format!("$ bazel {}", shown.join(" "));
     ctx.output(a.job, a.to.clone(), &format!("[gleisdreieck] {line}\n"));
-    let (run, model, finished, too_large, paths) = {
+    let (run, model, finished, too_large, paths, gensrc) = {
         let mut sink = ShardBep {
             pool,
             resolver: resolver.clone(),
@@ -1070,11 +1156,13 @@ pub fn aspect_build(
             finished: false,
             too_large: 0,
             paths: Vec::new(),
+            gensrc_sets: Vec::new(),
         };
         let job = a.job;
         let run =
             bazel::run(&ctx.lanes, cmd, cancel, Some(&mut sink), &p.prefix, &mut |lj| ctx.jobs.add_lanes(job, lj));
-        (run, sink.model, sink.finished, sink.too_large, sink.paths)
+        let gensrc = sink.gensrc_records();
+        (run, sink.model, sink.finished, sink.too_large, sink.paths, gensrc)
     };
     let _ = std::fs::remove_file(a.file);
     let current = a.tag | u64::from(run.attempts & 0xffff);
@@ -1102,7 +1190,7 @@ pub fn aspect_build(
         run.elapsed.as_secs_f64(),
         paths.len()
     ));
-    Ok(AspectRun { run, model, finished, too_large, paths, summaries, unreadable, invalid, log })
+    Ok(AspectRun { run, model, finished, too_large, paths, summaries, unreadable, invalid, log, gensrc })
 }
 
 /// Inputs of [`finish_sync`].
@@ -1123,6 +1211,11 @@ pub struct FinishCx<'a> {
     pub partial: bool,
     /// "Build and Sync".
     pub built: bool,
+    /// The companion aspect's record files of this sync (docs/DESIGN-v4-lsp.md §2.1).
+    pub gensrc: &'a [String],
+    /// Every target of the scope reported its records (no resumed shards, build errors or unread BEP events): a
+    /// full sync may then remove the generated sources of targets without a record.
+    pub gensrc_complete: bool,
 }
 
 /// What [`finish_sync`] did.
@@ -1136,6 +1229,8 @@ pub struct Finished {
     pub targets: usize,
     /// Why the language-server files are not (completely) on disk, for the status tooltip.
     pub model_note: Option<String>,
+    /// The language-server status line (`Language servers: up to date`), when the files were written.
+    pub lsp_line: Option<String>,
 }
 
 fn write_lines(p: &Path, lines: impl Iterator<Item = String>) -> std::io::Result<()> {
@@ -1253,6 +1348,41 @@ pub fn finish_sync(
     let imported = graph.imported(view.import_depth);
     log.push(format!("target graph: {} targets, {} imported", graph.len(), imported.len()));
     let built = f.built && (!f.partial || model::load(&dir).is_some_and(|s| s.built));
+    // Generated sources (docs/DESIGN-v4-lsp.md §2.1): the companion aspect's records → `.bazelbsp/gensrc/`.
+    let may_write = f.consent.may_write_project();
+    let mut gensrc_index: Option<gd_sync::gensrc::GensrcIndex> = None;
+    let model_gensrc = if f.prepared.gensrc.is_some() && may_write {
+        let mut st = super::gensrc::State::load(&dir);
+        let rep = super::gensrc::materialise(
+            &super::gensrc::Inputs {
+                root: Path::new(f.root),
+                prefix: &f.prepared.prefix,
+                exec_root: Path::new(&f.prepared.info.execution_root),
+                output_base: Path::new(&f.prepared.info.output_base),
+                records: f.gensrc,
+                // Only a complete full sync knows every record: a resumed one, one with build errors or unread
+                // BEP events may lack the records of targets that still exist.
+                full: !f.partial && f.gensrc_complete,
+                caps: gd_sync::gensrc::Caps::default(),
+            },
+            &mut st,
+        );
+        if let Err(e) = st.save(&dir) {
+            log.push(format!("cannot save the generated-sources state: {e}"));
+        }
+        log.extend(rep.log_lines());
+        let idx = st.index();
+        gensrc_index = Some(idx.clone());
+        idx
+    } else {
+        // `generatedSources = off` (or no JVM rule set any more): what an earlier sync unpacked goes away.
+        if may_write && dir.join("gensrc.json").exists() {
+            let _ = std::fs::remove_dir_all(Path::new(f.root).join(gd_sync::gensrc::GENSRC_DIR));
+            let _ = std::fs::remove_file(dir.join("gensrc.json"));
+            log.push("generated sources are off: .bazelbsp/gensrc removed".into());
+        }
+        gd_sync::gensrc::GensrcIndex::default()
+    };
     let mut m = model::build(
         &graph,
         &imported,
@@ -1261,6 +1391,7 @@ pub fn finish_sync(
         &f.prepared.prefix,
         built,
         Path::new(&f.prepared.info.workspace),
+        model_gensrc,
     );
     // A22: rules_go's packages driver, when the rule-set detection found rules_go or the workspace has Go targets.
     let uses_go = f.prepared.aspect.bindings.contains_key(&gd_sync::aspect::RuleSet::Go)
@@ -1272,6 +1403,9 @@ pub fn finish_sync(
         view.bazel_binary.as_deref(),
         &f.prepared.info.workspace,
     );
+    if let Some(d) = &mut m.go_driver {
+        d.query_scope = gd_sync::rulesets::go_query_scope(view, &f.prepared.prefix);
+    }
     let targets = graph.len();
     drop(graph);
     model::save(
@@ -1281,10 +1415,22 @@ pub fn finish_sync(
             prefix: f.prepared.prefix.clone(),
             built,
             workspace: f.prepared.info.workspace.clone(),
+            version: model::MODEL_VERSION,
         },
     )?;
     let s = &f.consent.settings.wire;
     let mut model_note: Option<String> = None;
+    let mut owned: Vec<(String, u64)> = Vec::new();
+    // `.bazelbsp/flags`: the sync's flags for every helper that runs Bazel (docs/DESIGN-v4-lsp.md §1.2).
+    if may_write {
+        let text = gd_sync::config::flags_file(&f.prepared.common.sync_flags, &f.prepared.common.build_flags);
+        let rel = gd_sync::config::FLAGS_REL;
+        let same = std::fs::read_to_string(Path::new(f.root).join(rel)).ok().as_deref() == Some(text.as_str());
+        if !same && let Err(e) = model::write_rel(Path::new(f.root), rel, &text) {
+            log.push(e);
+        }
+        owned.push((rel.to_string(), model::hash(&text)));
+    }
     if (s.write_eclipse || s.write_pyright) && f.consent.may_write_project() {
         if s.write_eclipse
             && !built
@@ -1313,6 +1459,7 @@ pub fn finish_sync(
         }
         let want = model::Want { eclipse: s.write_eclipse, pyright: s.write_pyright, explicit: false };
         let rep = write_model_files(ctx, f.root, &m, &f.prepared.prefix, want);
+        owned.extend(rep.owned.iter().cloned());
         log.extend(m.warnings.iter().map(|w| format!("model: {w}")));
         log.extend(rep.log_lines());
         if !rep.errors.is_empty() {
@@ -1373,8 +1520,21 @@ pub fn finish_sync(
     if let Some(d) = &m.go_driver {
         go_after_sync(ctx, f.root, d, f.consent.may_write_project(), &mut log);
     }
+    let st = super::lsp_state::after_sync(
+        ctx,
+        f.root,
+        &super::lsp_state::SyncFacts {
+            prepared: f.prepared,
+            consent: f.consent,
+            partial: f.partial,
+            written: &owned,
+            gensrc: gensrc_index.as_ref(),
+        },
+    );
+    let lsp_line = Some(st.status_line());
+    log.push(st.status_line());
     let _ = (f.job, f.session);
-    Ok(Finished { log, model: m, targets, model_note })
+    Ok(Finished { log, model: m, targets, model_note, lsp_line })
 }
 
 /// A22 after a sync: the script kept current (mode 0755) and the "Configure Go" notification once per project.

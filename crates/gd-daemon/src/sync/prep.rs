@@ -57,8 +57,14 @@ pub struct Prepared {
     pub common: Common,
     /// Unsupported Bazel version (D11).
     pub unsupported: Option<String>,
-    /// Fingerprint of the inputs (view files, MODULE/WORKSPACE/.bazelversion, `.bazelrc`, settings).
+    /// Fingerprint of the inputs (view files, MODULE/WORKSPACE/.bazelversion, `.bazelrc` and the rc files it
+    /// imports, `~/.bazelrc`, `MODULE.bazel.lock`, settings): the cheap key of docs/DESIGN-v4-lsp.md §1.2.
     pub key: u64,
+    /// The effective configuration of this preparation (D29): the options key of the model.
+    pub config: gd_sync::config::EffectiveConfig,
+    /// The companion aspect's label when generated sources are on (`generatedSources = auto` and a JVM rule set;
+    /// docs/DESIGN-v4-lsp.md §2.1).
+    pub gensrc: Option<String>,
     /// Metadata commands that timed out (`"<what>: timed out after N s; continuing without …"`): shown in the sync's
     /// final status; such a result is not reused by the next sync.
     pub degraded: Vec<String>,
@@ -223,18 +229,63 @@ pub fn common(view: &gd_projectview::ProjectView, consent: &RootConsent) -> Comm
     }
 }
 
-/// The inputs fingerprint of a root (cheap, no Bazel): view files, the workspace's MODULE/WORKSPACE/`.bazelversion`/
-/// `.bazelrc`, the settings that shape the aspect.
+/// The inputs fingerprint of a root (cheap, no Bazel; the cheap key of docs/DESIGN-v4-lsp.md §1.2): view files, the
+/// workspace's MODULE/WORKSPACE/`.bazelversion`/`MODULE.bazel.lock`, the `.bazelrc` chain (every `import`/`try-import`
+/// inside the workspace, e.g. `%workspace%/user.bazelrc`), `~/.bazelrc`, the settings that shape the aspect.
 pub fn inputs_key(root: &Path, workspace: &Path, view: &ViewData, consent: &RootConsent) -> u64 {
-    let mut text = format!("{}\u{0}{:?}", view.fingerprint(), consent.settings.wire.sync_flags);
-    for f in ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod", ".bazelversion", ".bazelrc"] {
+    let w = &consent.settings.wire;
+    let mut text = format!("{}\u{0}{:?}\u{0}{}", view.fingerprint(), w.sync_flags, w.generated_sources);
+    for f in ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod", ".bazelversion"]
+    {
         text.push_str(&format!("\u{0}{f}\u{1}"));
         if let Ok(c) = std::fs::read_to_string(workspace.join(f)) {
             text.push_str(&c);
         }
     }
+    for (rel, rc) in crate::index::t0_walk::read_bazelrc_chain(workspace) {
+        text.push_str(&format!("\u{0}{rel}\u{1}{rc}"));
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        && let Ok(c) = std::fs::read_to_string(Path::new(&home).join(".bazelrc"))
+    {
+        text.push_str("\u{0}~/.bazelrc\u{1}");
+        text.push_str(&c);
+    }
     text.push_str(&root.to_string_lossy());
     gd_core::fnv1a64(text.as_bytes())
+}
+
+/// `fnv1a64` of `MODULE.bazel.lock`, else of `MODULE.bazel` (`EffectiveConfig::lock_hash`).
+pub fn lock_hash(workspace: &Path) -> Option<u64> {
+    ["MODULE.bazel.lock", "MODULE.bazel"]
+        .iter()
+        .find_map(|f| std::fs::read(workspace.join(f)).ok())
+        .map(|b| gd_core::fnv1a64(&b))
+}
+
+/// The effective configuration of a probe (`cmd_line` empty when the probe failed or was skipped).
+pub fn effective_config(
+    common: &Common,
+    cmd_line: Vec<String>,
+    release: Option<String>,
+    program: &Path,
+    workspace: &Path,
+) -> gd_sync::config::EffectiveConfig {
+    gd_sync::config::EffectiveConfig {
+        cmd_line,
+        sync_flags: common.sync_flags.clone(),
+        build_flags: common.build_flags.clone(),
+        startup: Vec::new(),
+        bazel_binary: Some(program.to_string_lossy().to_string()),
+        bazel_release: release,
+        lock_hash: lock_hash(workspace),
+    }
+}
+
+/// Whether generated sources are materialised for a root: setting `generatedSources` ≠ `off` and a JVM rule set.
+pub fn gensrc_enabled(consent: &RootConsent, cfg: &AspectConfig) -> bool {
+    let on = !consent.settings.wire.generated_sources.trim().eq_ignore_ascii_case("off");
+    on && (cfg.bindings.contains_key(&aspect::RuleSet::Java) || cfg.bindings.contains_key(&aspect::RuleSet::Kotlin))
 }
 
 /// S1: the view (diagnostics of its problems go to `px.diags`).
@@ -403,12 +454,15 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         p.common = common;
         p.unsupported = unsupported;
         p.at = Instant::now();
-        write_aspect(px, &p.aspect)?;
+        p.gensrc = gensrc_enabled(px.consent, &p.aspect).then(|| gd_sync::gensrc::aspect_label(&p.aspect));
+        write_aspect(px, &p.aspect, p.gensrc.is_some())?;
         return Ok(p);
     }
     let mut degraded = Vec::new();
     // ---- S2b: options probe
-    let eff = probe(px, &common, &mut degraded)?;
+    let (eff, cmd_line) = probe(px, &common, &mut degraded)?;
+    let release = info.release.as_ref().map(ToString::to_string);
+    let config = effective_config(&common, cmd_line, release, &px.ctx.cfg.program, &px.ctx.cfg.workspace);
     // ---- S3: gazelle
     if px.full
         && let Some(label) = v.view().gazelle_target.clone().filter(|l| !l.trim().is_empty())
@@ -453,7 +507,8 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         attr_aspects: v.view().aspects_attrs.clone(),
         drop_no_ide: v.view().drop_no_ide,
     };
-    write_aspect(px, &cfg)?;
+    let gensrc = gensrc_enabled(px.consent, &cfg).then(|| gd_sync::gensrc::aspect_label(&cfg));
+    write_aspect(px, &cfg, gensrc.is_some())?;
     let rules_go = gd_sync::rulesets::rules_go_repo(&mapping, &direct);
     Ok(Prepared {
         view: v,
@@ -469,14 +524,20 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         common,
         unsupported,
         key,
+        config,
+        gensrc,
         degraded,
         at: Instant::now(),
     })
 }
 
-/// S6: writes the aspect files that differ (atomic, never through a symlink outside the root).
-fn write_aspect(px: &mut PrepCx<'_>, cfg: &AspectConfig) -> Result<(), PrepError> {
-    let files = aspect::materialize(cfg);
+/// S6: writes the aspect files that differ (atomic, never through a symlink outside the root); with `gensrc`, the
+/// companion aspect `.bazelbsp/gd/gd_gensrc.bzl` too (docs/DESIGN-v4-lsp.md §2.1).
+fn write_aspect(px: &mut PrepCx<'_>, cfg: &AspectConfig, gensrc: bool) -> Result<(), PrepError> {
+    let mut files = aspect::materialize(cfg);
+    if gensrc {
+        files.extend(gd_sync::gensrc::materialize(cfg));
+    }
     let total = files.len();
     let mut written = 0usize;
     let root = Path::new(px.root);
@@ -529,8 +590,13 @@ impl bazel::BepSink for ProbeBep {
     }
 }
 
-/// S2b: the options probe (`build --nobuild`; BEP `optionsParsed.cmdLine`).
-fn probe(px: &mut PrepCx<'_>, common: &Common, degraded: &mut Vec<String>) -> Result<EffectiveOptions, PrepError> {
+/// S2b: the options probe (`build --nobuild`; BEP `optionsParsed.cmdLine`): the effective options and the command
+/// line itself (empty when the probe failed), which the options key is computed from (D29).
+pub fn probe(
+    px: &mut PrepCx<'_>,
+    common: &Common,
+    degraded: &mut Vec<String>,
+) -> Result<(EffectiveOptions, Vec<String>), PrepError> {
     let bep = px.data_dir().join(format!("probe-{}.json", gd_proto::paths::hash16(px.root)));
     let inv = cli::options_probe(common, &bep.to_string_lossy());
     let mut cmd = Command::new(inv, px.spec("Checking options"));
@@ -543,7 +609,7 @@ fn probe(px: &mut PrepCx<'_>, common: &Common, degraded: &mut Vec<String>) -> Re
     if r.timed_out {
         let without = "the effective --build_tag_filters/--remote_download_outputs";
         degraded.push(px.timed_out(timeouts::OPTIONS_PROBE_S, "checking options", without));
-        return Ok(EffectiveOptions::default());
+        return Ok((EffectiveOptions::default(), Vec::new()));
     }
     if r.was_cancelled() {
         return Err(PrepError::Cancelled);
@@ -556,7 +622,7 @@ fn probe(px: &mut PrepCx<'_>, common: &Common, degraded: &mut Vec<String>) -> Re
                 eff.build_tag_filters.as_deref().unwrap_or("(unset)"),
                 eff.remote_download_outputs.as_deref().unwrap_or("(unset)")
             ));
-            eff
+            (eff, cl)
         }
         _ => {
             px.note(format!(
@@ -564,7 +630,7 @@ fn probe(px: &mut PrepCx<'_>, common: &Common, degraded: &mut Vec<String>) -> Re
                  .bazelrc --build_tag_filters is overridden by the sync",
                 r.exit_text()
             ));
-            EffectiveOptions::default()
+            (EffectiveOptions::default(), Vec::new())
         }
     })
 }

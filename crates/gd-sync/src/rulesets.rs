@@ -472,7 +472,38 @@ pub fn go_driver(
             gd_core::paths::normalize(&format!("{}/{b}", workspace.trim_end_matches('/')))
         }
     });
-    Some(crate::model::GoDriver { rules_go, bazel })
+    Some(crate::model::GoDriver { rules_go, bazel, query_scope: None })
+}
+
+/// The packages driver's query scope from the project view's `directories:` (docs/DESIGN-v4-lsp.md §2.4 item 2):
+/// `//<prefix><dir>/...` per included directory joined with ` + `, then ` - //<prefix><dir>/...` per excluded one;
+/// `None` without included directories. `prefix` is `""` or `"sub/"` (project root below the workspace root).
+pub fn go_query_scope(view: &gd_projectview::ProjectView, prefix: &str) -> Option<String> {
+    let pattern = |dir: &str| {
+        let d = gd_core::paths::normalize(dir.trim());
+        let joined = gd_core::paths::normalize(&format!("{}/{d}", prefix.trim_matches('/')));
+        let rel = joined.trim_matches('/');
+        if rel.is_empty() || rel == "." { "//...".to_string() } else { format!("//{rel}/...") }
+    };
+    let ok = |d: &str| !d.trim().is_empty() && !d.contains(['"', '\'', '(', ')', ' ']);
+    let mut inc: Vec<String> = Vec::new();
+    let mut exc: Vec<String> = Vec::new();
+    for d in view.directories.iter().filter(|d| ok(&d.value)) {
+        let p = pattern(&d.value);
+        let list = if d.excluded { &mut exc } else { &mut inc };
+        if !list.contains(&p) {
+            list.push(p);
+        }
+    }
+    if inc.is_empty() {
+        return None;
+    }
+    let mut s = inc.join(" + ");
+    for e in exc {
+        s.push_str(" - ");
+        s.push_str(&e);
+    }
+    Some(s)
 }
 
 #[cfg(test)]

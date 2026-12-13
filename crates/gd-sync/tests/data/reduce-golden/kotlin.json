@@ -32,9 +32,30 @@
       "kotlin": true,
       "kt": {
         "language_version": "2.1",
-        "api_version": "2.1",
         "opts": [
           "-jvm-target=1.8"
+        ],
+        "stdlib": [
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/annotations-13.0.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk7.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk8.jar",
+            "interface_jar": null,
+            "source_jar": null
+          }
         ]
       }
     },
@@ -80,9 +101,30 @@
       "kotlin": true,
       "kt": {
         "language_version": "2.1",
-        "api_version": "2.1",
         "opts": [
           "-jvm-target=1.8"
+        ],
+        "stdlib": [
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/annotations-13.0.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk7.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk8.jar",
+            "interface_jar": null,
+            "source_jar": null
+          }
         ]
       }
     },
@@ -132,9 +174,30 @@
       "kotlin": true,
       "kt": {
         "language_version": "2.1",
-        "api_version": "2.1",
         "opts": [
           "-jvm-target=1.8"
+        ],
+        "stdlib": [
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/annotations-13.0.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk7.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk8.jar",
+            "interface_jar": null,
+            "source_jar": null
+          }
         ]
       }
     },
@@ -178,6 +241,28 @@
       "kt": {
         "opts": [
           "-jvm-target=1.8"
+        ],
+        "stdlib": [
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/annotations-13.0.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk7.jar",
+            "interface_jar": null,
+            "source_jar": null
+          },
+          {
+            "class_jar": "/ob/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk8.jar",
+            "interface_jar": null,
+            "source_jar": null
+          }
         ]
       }
     },

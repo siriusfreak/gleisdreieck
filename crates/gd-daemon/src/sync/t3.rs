@@ -428,6 +428,7 @@ fn run_root_inner(ctx: &Arc<Ctx>, root: &str, reqs: &[Req], cancel: &AtomicBool)
     let labels: Vec<String> = labels.into_iter().collect();
     let mut new = Vec::new();
     let mut roots = Vec::new();
+    let mut gensrc: Vec<String> = Vec::new();
     let mut ok = true;
     let mut outcome = Outcome::Complete;
     let started = Instant::now();
@@ -465,6 +466,7 @@ fn run_root_inner(ctx: &Arc<Ctx>, root: &str, reqs: &[Req], cancel: &AtomicBool)
         for l in &a.log {
             ctx.output(job, to.clone(), &format!("[gleisdreieck] {l}\n"));
         }
+        gensrc.extend(a.gensrc.iter().cloned());
         let status = t2::a_status(&a.run, &a.model);
         if a.run.was_cancelled() {
             return finish_all(ctx, root, &all_reqs, false, &Outcome::Cancelled);
@@ -518,6 +520,8 @@ fn run_root_inner(ctx: &Arc<Ctx>, root: &str, reqs: &[Req], cancel: &AtomicBool)
                 session,
                 partial: true,
                 built: false,
+                gensrc: &gensrc,
+                gensrc_complete: false,
             },
             Vec::new(),
             new,

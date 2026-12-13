@@ -26,7 +26,10 @@ fn host(caps: &[&str]) -> MockHost {
 /// A committed sync whose model has rules_go's driver (the shard format of `gd_sync::snapshot`, header only).
 fn commit_go(p: &Gleisdreieck, repo: &str) {
     let mut io = SdkHostIo::new(&p.caps);
-    let model = ProjectModel { go_driver: Some(GoDriver { rules_go: repo.into(), bazel: None }), ..Default::default() };
+    let model = ProjectModel {
+        go_driver: Some(GoDriver { rules_go: repo.into(), bazel: None, query_scope: None }),
+        ..Default::default()
+    };
     let shard = serde_json::json!({
         "kind": "header",
         "header": { "version": gd_sync::snapshot::SNAPSHOT_VERSION, "model": model },
@@ -69,7 +72,11 @@ fn configure_go_writes_the_driver_and_runs_chmod_when_granted() {
 
     let script = read(&p, go::DRIVER_REL).unwrap();
     assert!(script.starts_with("#!/usr/bin/env bash\n"), "{script}");
-    assert!(script.contains("exec bazel run --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"));
+    assert!(
+        script.contains(
+            "exec bazel run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
+        )
+    );
     let settings = read(&p, ".openidea/settings.toml").unwrap();
     assert!(settings.starts_with("# mine\n[editor]\nfontSize = 13\n"), "user settings kept: {settings}");
     assert!(settings.contains(&format!("GOPACKAGESDRIVER = \"{SCRIPT}\"")), "{settings}");

@@ -9,7 +9,12 @@ const MVN: &str = "/ob/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/exter
 const MVN_SRC: &str = "/ob/external/rules_jvm_external++maven+maven/v1";
 
 fn sr(path: &str, test: bool, excluding: &[&str]) -> SourceRoot {
-    SourceRoot { path: path.into(), test, excluding: excluding.iter().map(|s| s.to_string()).collect() }
+    SourceRoot {
+        path: path.into(),
+        test,
+        excluding: excluding.iter().map(|s| s.to_string()).collect(),
+        generated: false,
+    }
 }
 
 fn lib(name: &str, class: &str, src: Option<&str>) -> JvmLibrary {
@@ -440,6 +445,7 @@ fn recommended() -> RecommendedSettings {
         java_jdk: Some("/ob/external/rules_java++toolchains+remotejdk21_macos_aarch64".into()),
         python_interpreter: Some("/ob/external/rules_python++python+python_3_12/bin/python3".into()),
         go_packages_driver: None,
+        go_root: None,
         gopls_directory_filters: vec![
             "-bazel-bin".into(),
             "-bazel-out".into(),
@@ -615,7 +621,7 @@ fn recommended_settings_from_model() {
     assert_eq!(r.plugin_formatter, Some(("starlark".into(), "gleisdreieck.bazel".into())));
     assert_eq!(r.go_packages_driver, None, "no rules_go driver detected by the sync");
     // rules_go detected (A22): the absolute script path, gopls filters even without aspect Go packages
-    let driver = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None };
+    let driver = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None, query_scope: None };
     let with_driver = ProjectModel { go: None, go_driver: Some(driver), ..m.clone() };
     let r = recommended_settings(&with_driver, "ws-multilang", "", "/ws-multilang/");
     assert_eq!(r.go_packages_driver.as_deref(), Some("/ws-multilang/.bazelbsp/gopackagesdriver.sh"));
@@ -727,7 +733,7 @@ fn rebase_for_a_project_below_the_workspace_root() {
 // rules_go packages driver (A22)
 
 fn driver(repo: &str, bazel: Option<&str>) -> gd_sync::model::GoDriver {
-    gd_sync::model::GoDriver { rules_go: repo.into(), bazel: bazel.map(str::to_string) }
+    gd_sync::model::GoDriver { rules_go: repo.into(), bazel: bazel.map(str::to_string), query_scope: None }
 }
 
 #[test]
@@ -738,7 +744,7 @@ fn go_driver_script_for_both_repo_names() {
         assert!(s.starts_with("#!/usr/bin/env bash\n"), "{s}");
         assert!(
             s.ends_with(&format!(
-                "\nexec bazel run --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"$@\"\n"
+                "\nexec bazel run \"${{flags[@]}}\" --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"$@\"\n"
             )),
             "{s}"
         );
@@ -751,9 +757,70 @@ fn go_driver_script_for_both_repo_names() {
         ] {
             assert!(s.contains(var), "{var} documented");
         }
-        assert!(!s.contains("export"), "nothing is overridden without bazel_binary");
+        assert!(!s.contains("GOPACKAGESDRIVER_BAZEL=\""), "the Bazel program is not overridden without bazel_binary");
+        assert!(s.contains("$root/.bazelbsp/flags"), "reads the sync's flags when it runs");
         assert_eq!(go::driver_script(&driver(&format!("@{repo}"), None)), s, "a leading @ is dropped");
     }
+}
+
+/// docs/DESIGN-v4-lsp.md §2.4: the script passes `.bazelbsp/flags` to `bazel run`, the driver's build and (starlark
+/// flags only) its query, derives GOTAGS, sets the query scope, and a variable the user set wins. Run with a fake
+/// `bazel` under /bin/bash (3.2 on macOS: no `mapfile`).
+#[test]
+fn go_driver_script_reads_the_flags_file_when_it_runs() {
+    if !std::path::Path::new("/bin/bash").exists() {
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("gd-go-driver-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join(".bazelbsp")).unwrap();
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    let mut drv = driver("rules_go", None);
+    drv.query_scope = Some("//go/... - //go/x/...".into());
+    let script = go::driver_script(&drv);
+    let s = d.join(go::DRIVER_REL);
+    std::fs::write(&s, &script).unwrap();
+    std::fs::write(
+        d.join("bin/bazel"),
+        "#!/bin/sh\nprintf '%s|' \"$@\"\necho\necho \"B=$GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS\"\necho \"Q=$GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS\"\n\
+         echo \"S=$GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE\"\necho \"T=$GOTAGS\"\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d.join("bin/bazel"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(
+        d.join(gd_sync::config::FLAGS_REL),
+        gd_sync::config::flags_file(&[], &["--@rules_go//go/config:tags=fixture,x".into(), "--define=a=b".into()]),
+    )
+    .unwrap();
+    let run = |env: &[(&str, &str)]| {
+        let mut c = std::process::Command::new("/bin/bash");
+        c.arg(&s).arg("file=a.go").env("PATH", format!("{}:/usr/bin:/bin", d.join("bin").display()));
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        String::from_utf8(c.output().unwrap().stdout).unwrap()
+    };
+    let out = run(&[]);
+    assert!(
+        out.starts_with(
+            "run|--@rules_go//go/config:tags=fixture,x|--define=a=b|--tool_tag=gleisdreieck:gopackagesdriver|--|\
+             @rules_go//go/tools/gopackagesdriver|file=a.go|"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("\nB=--@rules_go//go/config:tags=fixture,x --define=a=b\n"), "{out}");
+    assert!(out.contains("\nQ=--@rules_go//go/config:tags=fixture,x\n"), "query: starlark flags only: {out}");
+    assert!(out.contains("\nS=//go/... - //go/x/...\n"), "{out}");
+    assert!(out.contains("\nT=fixture,x\n"), "{out}");
+    let out = run(&[("GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS", "--mine"), ("GOTAGS", "t")]);
+    assert!(out.contains("\nB=--mine\n") && out.contains("\nT=t\n"), "the user's values win: {out}");
+    // No flags file: plain `bazel run`.
+    std::fs::remove_file(d.join(gd_sync::config::FLAGS_REL)).unwrap();
+    assert!(run(&[]).starts_with("run|--tool_tag=gleisdreieck:gopackagesdriver|--|"), "{}", run(&[]));
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -761,7 +828,10 @@ fn go_driver_script_respects_bazel_binary() {
     let s = go::driver_script(&driver("rules_go", Some("/opt/my bazel/bazel")));
     assert!(s.contains("\nbazel='/opt/my bazel/bazel'\n"), "{s}");
     assert!(s.contains("\nexport GOPACKAGESDRIVER_BAZEL=\"${GOPACKAGESDRIVER_BAZEL:-$bazel}\"\n"), "{s}");
-    assert!(s.contains("\nexec \"$bazel\" run --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//"), "{s}");
+    assert!(
+        s.contains("\nexec \"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//"),
+        "{s}"
+    );
     let s = go::driver_script(&driver("rules_go", Some("~/bin/bazel")));
     assert!(s.contains("\nbazel=\"$HOME\"/bin/bazel\n"), "{s}");
     let s = go::driver_script(&driver("rules_go", Some("/x/it's")));

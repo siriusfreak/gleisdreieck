@@ -110,6 +110,12 @@ impl Wiring {
         let _ = self.t1.set(f);
     }
 
+    /// rc-file and lockfile changes the indexer sees start an options check (docs/DESIGN-v4-lsp.md §1.4).
+    pub fn watch_config_of(&self, ix: &crate::index::Indexer) {
+        let c = self.ctx.clone();
+        ix.set_config_hook(Arc::new(move |root: &str| super::lsp_state::check_options(&c, root)));
+    }
+
     /// Forwards `sync.start{Quick | Reindex}` to WP23's indexer (`Indexer::sync_start`).
     pub fn forward_t1_to(&self, ix: Arc<crate::index::Indexer>) {
         self.set_t1(Arc::new(move |_cx, p| {
@@ -178,8 +184,30 @@ impl Wiring {
                 .map_err(|e| RpcError::new(ErrorCode::NotReady, e).retry(1000))
         });
         let c = self.ctx.clone();
+        table.register::<m::GensrcCheck, _>(move |cx, p| {
+            let consent = root_consent(cx, &p.root)?;
+            let rel = validate::ws_rel(&p.path).map_err(|e| bad_params(e.0))?;
+            Ok(super::gensrc::missing_for_file(&c, &p.root, &consent.workspace_rel, &rel))
+        });
+        let c = self.ctx.clone();
+        table.register::<m::BuildGenerated, _>(move |cx, p| {
+            if p.labels.is_empty() || p.labels.len() > 64 {
+                return Err(bad_params("1 to 64 labels"));
+            }
+            for l in &p.labels {
+                validate::label(l).map_err(|e| bad_params(e.0))?;
+            }
+            let consent = bazel_consent(cx, &p.root)?;
+            check_user_flags(&consent.settings.wire.sync_flags, &roots_of(&c)).map_err(|e| bad_params(e.0))?;
+            let mode = t2::Mode::Generated(p.labels.clone());
+            let req = t2::Request { root: p.root.clone(), consent, mode, interactive: true, session: cx.session };
+            t2::start(&c, req).map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))
+        });
+        let c = self.ctx.clone();
         table.register::<m::AnalysisHint, _>(move |cx, p| {
             let consent = root_consent(cx, &p.root)?;
+            // Git-ignored rc files (`user.bazelrc`) send no change events: the focus also checks the cheap key.
+            super::lsp_state::check_options_throttled(&c, &p.root);
             let files: Vec<String> = p.files.iter().take(16).filter_map(|f| validate::ws_rel(f).ok()).collect();
             Ok(t3::hint(&c, &p.root, consent, files, cx.session))
         });
@@ -758,6 +786,18 @@ impl Extension for SyncExtension {
                 );
             }
         }
+        // docs/DESIGN-v4-lsp.md §1.4: a model of an older version needs a sync; the options are checked once per
+        // daemon run (no Bazel command unless the rc files or the lockfile changed since the sync).
+        let meta = c.meta(&root);
+        if meta.last_sync_ms.is_some()
+            && meta.config.is_none()
+            && model::load(&c.cfg.root_dir(&root)).is_some_and(|s| s.version < model::MODEL_VERSION)
+        {
+            super::lsp_state::mark_old_model(c, &root);
+        }
+        if !c.with_root(&root, |e| std::mem::replace(&mut e.lsp_checked_on_open, true)) {
+            super::lsp_state::check_options(c, &root);
+        }
         // The `sync_flags` rule shown once in the status tooltip.
         let flags = super::flags::non_neutral(&[], &open.settings.sync_flags);
         if !flags.is_empty()
@@ -812,6 +852,12 @@ impl Extension for SyncExtension {
             if !matches!(status.phase, Phase::Syncing { .. }) && status.phase == Phase::Ready {
                 status.phase = Phase::Syncing { shard: 0, shards: 0 };
             }
+        }
+        if meta.config.is_some() || meta.lsp.state != gd_sync::config::ChannelState::Fresh {
+            if !running && meta.lsp.state == gd_sync::config::ChannelState::StaleOptions {
+                status.sync = SyncStatusWire::OutOfDate;
+            }
+            status.lsp = Some(super::lsp_state::wire(&meta.lsp));
         }
     }
 

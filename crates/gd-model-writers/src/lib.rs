@@ -207,7 +207,14 @@ pub fn eclipse_classpath(m: &JvmModel, o: &EclipseOpts) -> String {
         if !excluding.is_empty() {
             let _ = write!(x, " excluding=\"{}\"", xml_escape(&excluding.join("|")));
         }
-        if r.test {
+        if r.generated {
+            // Materialised generated sources (docs/DESIGN-v4-lsp.md §2.1): warnings in them are not the user's.
+            x.push_str(">\n\t\t<attributes>\n");
+            if r.test {
+                x.push_str("\t\t\t<attribute name=\"test\" value=\"true\"/>\n");
+            }
+            x.push_str("\t\t\t<attribute name=\"ignore_optional_problems\" value=\"true\"/>\n\t\t</attributes>\n\t</classpathentry>\n");
+        } else if r.test {
             // No custom `output="<out>/test"` (as in the verify-project-model §b template): JDT accepts an output
             // nested in the default output only when *every* source entry has a custom output, otherwise the whole
             // classpath is invalid ("Cannot nest output folder … inside output folder …", JDT
@@ -598,7 +605,12 @@ pub fn rebase_model(m: &ProjectModel, package_prefix: &str) -> ProjectModel {
             .source_roots
             .iter()
             .filter(|r| inside(&r.path))
-            .map(|r| SourceRoot { path: project_rel(&r.path, pre), test: r.test, excluding: r.excluding.clone() })
+            .map(|r| SourceRoot {
+                path: project_rel(&r.path, pre),
+                test: r.test,
+                excluding: r.excluding.clone(),
+                generated: r.generated,
+            })
             .collect();
         // kotlin-lsp modules: the same roots; a module left without roots is dropped (and so are references to it).
         for x in &mut j.modules {

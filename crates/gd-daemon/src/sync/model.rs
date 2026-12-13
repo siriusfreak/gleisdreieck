@@ -82,7 +82,9 @@ pub fn package_decl(text: &str) -> Option<String> {
     None
 }
 
-/// S8b + S10 model: package reads (workspace-relative files under `workspace`), then `build_with`.
+/// S8b + S10 model: package reads (workspace-relative files under `workspace`), then `build_with` (with the
+/// materialised generated sources, docs/DESIGN-v4-lsp.md §2.1).
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     graph: &TargetGraph,
     imported: &BTreeSet<String>,
@@ -91,6 +93,7 @@ pub fn build(
     prefix: &str,
     built: bool,
     workspace: &Path,
+    gensrc: gd_sync::gensrc::GensrcIndex,
 ) -> ProjectModel {
     let inputs = ModelInputs { graph, imported, resolver, view };
     let reads = gd_sync::model::package_reads_needed(&inputs);
@@ -102,7 +105,7 @@ pub fn build(
             packages.insert(ws_rel, pkg);
         }
     }
-    let opts = ModelOptions { package_prefix: prefix.to_string(), built };
+    let opts = ModelOptions { package_prefix: prefix.to_string(), built, gensrc };
     gd_sync::model::build_with(&inputs, &packages, &opts)
 }
 
@@ -118,7 +121,13 @@ pub struct Saved {
     pub built: bool,
     /// Workspace root (`bazel info workspace`).
     pub workspace: String,
+    /// Format version ([`MODEL_VERSION`]; 0 = written by 0.1.x, before the recorded configuration).
+    pub version: u32,
 }
+
+/// Version of `model.json` (3: the model was derived under a recorded `EffectiveConfig`, docs/DESIGN-v4-lsp.md §1.2;
+/// the same number as the engine's snapshot).
+pub const MODEL_VERSION: u32 = gd_sync::snapshot::SNAPSHOT_VERSION;
 
 /// Saves the model.
 pub fn save(dir: &Path, s: &Saved) -> Result<(), String> {
@@ -751,7 +760,7 @@ mod tests {
     fn go_saved(repo: &str) -> Saved {
         Saved {
             model: ProjectModel {
-                go_driver: Some(gd_sync::model::GoDriver { rules_go: repo.into(), bazel: None }),
+                go_driver: Some(gd_sync::model::GoDriver { rules_go: repo.into(), bazel: None, query_scope: None }),
                 ..Default::default()
             },
             ..Saved::default()
@@ -794,7 +803,7 @@ mod tests {
         let d = temp("go-sync");
         let root = d.to_string_lossy().to_string();
         let script = d.join(go::DRIVER_REL);
-        let renamed = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None };
+        let renamed = gd_sync::model::GoDriver { rules_go: "rules_go".into(), bazel: None, query_scope: None };
         let mut log = Vec::new();
         // Not configured, no script: the sync asks once and creates nothing.
         assert_eq!(go_after_sync(&root, &renamed, true, false, &mut log), go::GoSetup::Prompt);

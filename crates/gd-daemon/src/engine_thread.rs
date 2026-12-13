@@ -166,6 +166,11 @@ pub fn engine_settings(w: &WireSettings) -> Settings {
         max_run_configs: if w.max_run_configs == 0 { d.max_run_configs } else { w.max_run_configs as usize },
         project_view_file: w.project_view_file.clone(),
         file_notes: false,
+        generated_sources: if w.generated_sources.is_empty() {
+            d.generated_sources
+        } else {
+            w.generated_sources.clone()
+        },
     }
 }
 

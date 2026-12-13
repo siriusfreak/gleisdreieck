@@ -86,6 +86,13 @@
       "description": "Project-tree note \"not in Bazel sync\" on unsynced source files.",
       "default": true
     },
+    "generatedSources": {
+      "type": "string",
+      "enum": ["auto", "off"],
+      "title": "Generated sources",
+      "description": "auto: the sync also builds generated code (protoc, grpc, genrules; no javac or kotlinc) and gleisdreieck-daemon unpacks it into .bazelbsp/gensrc as source roots for the Java and Kotlin language servers. off: generated code is visible only as built jars after Build and Sync.",
+      "default": "auto"
+    },
     "engine": {
       "type": "string",
       "title": "Engine",

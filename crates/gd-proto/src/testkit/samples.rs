@@ -74,6 +74,7 @@ fn settings() -> WireSettings {
         index_external_repos: false,
         query_server: s("main"),
         recent: vec![s("//app:server"), s("bz-1a2b3c")],
+        generated_sources: s("auto"),
     }
 }
 
@@ -167,6 +168,12 @@ fn status(phase: Phase, sync: SyncStatusWire) -> WorkspaceStatus {
                 write_max_us: 20,
             }],
         },
+        lsp: Some(LspStatusWire {
+            state: s("stale(options)"),
+            reason: s("+--config=ci"),
+            line: s("Language servers: stale(options): +--config=ci"),
+            options_key: s("00000000000000ff"),
+        }),
     }
 }
 
@@ -535,6 +542,11 @@ pub fn requests() -> Vec<Sample> {
         p::<m::ModelAddGitignore>("", root()),
         p::<m::ModelFiles>("", root()),
         p::<m::ModelConfigureGo>("", root()),
+        p::<m::GensrcCheck>("", m::RootPathParams { root: s("/src/mono/app"), path: s("java/com/x/Client.java") }),
+        p::<m::BuildGenerated>(
+            "",
+            m::LabelsRootParams { root: s("/src/mono/app"), labels: vec![s("//proto:greeter_java_proto")] },
+        ),
         p::<m::IndexRepo>("", m::IndexRepoParams { root: s("/src/mono/app"), repo: s("@rules_java") }),
         p::<m::DiagnosticsGet>(
             "",
@@ -872,6 +884,8 @@ pub fn replies() -> Vec<Sample> {
         r::<m::ModelApplyIdeSettings>("", report.clone()),
         r::<m::ModelAddGitignore>("", report.clone()),
         r::<m::ModelConfigureGo>("", report),
+        r::<m::GensrcCheck>("", vec![s("//java/apt:values")]),
+        r::<m::BuildGenerated>("", 21),
         r::<m::ModelFiles>(
             "",
             vec![

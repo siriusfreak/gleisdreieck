@@ -249,6 +249,7 @@ pub fn read_settings() -> Settings {
         s.project_view_file = v.trim().to_string();
     }
     setting_bool("unsyncedFileNotes", &mut s.file_notes);
+    setting_enum("generatedSources", &["auto", "off"], &mut s.generated_sources);
     s
 }
 

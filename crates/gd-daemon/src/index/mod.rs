@@ -264,6 +264,18 @@ pub struct Indexer {
     shared: Arc<IxShared>,
     join: Mutex<Option<std::thread::JoinHandle<()>>>,
     cfg: IndexConfig,
+    /// Called with the root of a `files.changed` that touches a `.bazelrc` or `MODULE.bazel.lock` (the sync's
+    /// options check, docs/DESIGN-v4-lsp.md §1.4).
+    config_hook: std::sync::OnceLock<ConfigHook>,
+}
+
+/// See [`Indexer::set_config_hook`].
+pub type ConfigHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// A file whose change can change the effective Bazel options (an rc file, the module lockfile).
+pub fn is_config_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == ".bazelrc" || name.ends_with(".bazelrc") || path == "MODULE.bazel.lock"
 }
 
 impl Indexer {
@@ -295,6 +307,7 @@ impl Indexer {
             shared: shared.clone(),
             join: Mutex::new(None),
             cfg: cfg.clone(),
+            config_hook: std::sync::OnceLock::new(),
         });
         {
             let tx = Mutex::new(tx.clone());
@@ -354,6 +367,18 @@ impl Indexer {
     pub fn touch(&self, pkgs: Vec<String>) {
         if !pkgs.is_empty() {
             self.send(Msg::Touch(pkgs));
+        }
+    }
+
+    /// Sets the hook of [`Indexer::config_changed`] (once).
+    pub fn set_config_hook(&self, hook: ConfigHook) {
+        let _ = self.config_hook.set(hook);
+    }
+
+    /// An rc file or the lockfile of `root` changed.
+    pub fn config_changed(&self, root: &str) {
+        if let Some(h) = self.config_hook.get() {
+            h(root);
         }
     }
 

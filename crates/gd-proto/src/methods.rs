@@ -165,6 +165,12 @@ methods! {
     /// #47 "Configure Go" (DESIGN.md A22): `.bazelbsp/gopackagesdriver.sh` (mode 0755) and `GOPACKAGESDRIVER` +
     /// gopls `directoryFilters` in `.openidea/settings.toml`. Added after 0.1.1 (an older daemon answers `UnknownMethod`).
     ModelConfigureGo = "model.configure_go", Job, 16 * KIB, false, RootRef => WriteReport;
+    /// #48 Labels among a file's owning targets and their direct dependencies whose generated code is not built
+    /// (docs/DESIGN-v4-lsp.md §2.1 "Targeted build"). Added in 0.2 (an older daemon answers `UnknownMethod`).
+    GensrcCheck = "gensrc.check", Editor, 16 * KIB, false, RootPathParams => Vec<String>;
+    /// #49 "Build generated sources": builds exactly these labels' `gd-gensrc` (and, for annotation processing,
+    /// `intellij-build`) outputs with the recorded flags, then rewrites the language-server files.
+    BuildGenerated = "build.generated", Job, 4 * KIB, false, LabelsRootParams => JobId;
 }
 
 /// Calls `$m! { $crate::methods::HelloM, … }` with every method type in catalogue order (for generated dispatch tables
@@ -189,7 +195,8 @@ macro_rules! for_each_method {
             $crate::methods::RunBepPoll, $crate::methods::OutputRead, $crate::methods::ModelWriteM,
             $crate::methods::ModelIdeSettingsPreview, $crate::methods::ModelApplyIdeSettings,
             $crate::methods::ModelAddGitignore, $crate::methods::ModelFiles, $crate::methods::IndexRepo,
-            $crate::methods::DiagnosticsGet, $crate::methods::ScopeSuggest, $crate::methods::ModelConfigureGo
+            $crate::methods::DiagnosticsGet, $crate::methods::ScopeSuggest, $crate::methods::ModelConfigureGo,
+            $crate::methods::GensrcCheck, $crate::methods::BuildGenerated
         }
     };
 }
@@ -393,6 +400,26 @@ pub struct GraphEdgesParams {
     pub depth: u8,
     /// Page.
     pub page: PageReq,
+}
+
+/// `gensrc.check` parameters.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct RootPathParams {
+    /// Root.
+    pub root: String,
+    /// Root-relative file.
+    pub path: String,
+}
+
+/// `build.generated` parameters.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct LabelsRootParams {
+    /// Root.
+    pub root: String,
+    /// Labels (≤ 64).
+    pub labels: Vec<String>,
 }
 
 /// `sync.start` parameters.
@@ -630,7 +657,7 @@ mod tests {
 
     #[test]
     fn catalogue_is_complete_and_unique() {
-        assert_eq!(ALL.len(), 51);
+        assert_eq!(ALL.len(), 53);
         let names: BTreeSet<&str> = ALL.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), ALL.len(), "duplicate method name");
         let boot: Vec<&str> = ALL.iter().filter(|m| m.bootstrap).map(|m| m.name).collect();

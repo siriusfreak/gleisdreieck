@@ -27,6 +27,8 @@ pub mod cmd {
     pub const INDEX_REBUILD: &str = "index-rebuild";
     /// `scope.suggest`.
     pub const SUGGEST_SCOPE: &str = "suggest-scope";
+    /// `build.generated` (docs/DESIGN-v4-lsp.md §2.1 "Targeted build"; argument: the labels, space-separated).
+    pub const BUILD_GENERATED: &str = "build-generated";
     /// Opens the install instructions.
     pub const INSTALL_HELP: &str = "daemon-install-help";
     /// Keeps the in-IDE engine (silences the large-repository notification for the root).

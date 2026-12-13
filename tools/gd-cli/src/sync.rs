@@ -162,7 +162,8 @@ pub fn write_outputs(s: &mut Session, driven: &Driven, out: &Path) -> Result<(),
         shards.push(serde_json::from_str::<serde_json::Value>(&text).unwrap_or(serde_json::Value::Null));
     }
     let mut snap = serde_json::Value::Array(shards);
-    zero_keys(&mut snap, &["created_ms"]);
+    // `lock_hash`: the hash of the copy's MODULE.bazel.lock, which Bazel rewrites as the registries change.
+    zero_keys(&mut snap, &["created_ms", "lock_hash"]);
     let snap = serde_json::to_string(&snap).unwrap_or_default();
     write_out(out, "snapshot.json", &n.apply(&session::pretty_json(&snap)))?;
     write_out(out, "meta.json", &n.apply(&meta_json(meta.as_ref())))?;

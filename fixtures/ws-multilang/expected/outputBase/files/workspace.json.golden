@@ -228,6 +228,15 @@
       "type": null,
       "roots": [
         {
+          "path": "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/annotations-13.0.jar"
+        },
+        {
+          "path": "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk7.jar"
+        },
+        {
+          "path": "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk8.jar"
+        },
+        {
           "path": "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar"
         },
         {
@@ -273,6 +282,22 @@
       "externalSystemRunTasks": [],
       "version": 5,
       "flushNeeded": false
+    }
+  ],
+  "javaSettings": [
+    {
+      "module": "java",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": true,
+      "languageLevelId": "JDK_11",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "kotlin",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": true,
+      "languageLevelId": "JDK_11",
+      "manifestAttributes": {}
     }
   ]
 }

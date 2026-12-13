@@ -28,6 +28,7 @@ pub fn handles(p: &Gleisdreieck, root: Option<&str>, id: &str) -> bool {
             | cmd::ENABLE_ANALYSIS
             | cmd::INDEX_REBUILD
             | cmd::SUGGEST_SCOPE
+            | cmd::BUILD_GENERATED
             | cmd::INSTALL_HELP
             | cmd::KEEP_IN_IDE
     ) || (id == "sync-cancel" && root.is_some_and(|r| is_daemon(p, r)))
@@ -115,6 +116,19 @@ pub fn run(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) 
             &mut budget,
         ),
         cmd::SUGGEST_SCOPE => suggest_scope(p, &root, ctx, arg, &mut budget),
+        cmd::BUILD_GENERATED => {
+            let labels: Vec<String> = arg
+                .unwrap_or_default()
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|l| !l.is_empty())
+                .take(64)
+                .map(str::to_string)
+                .collect();
+            if labels.is_empty() {
+                return Err(Error::Invalid("no target to build generated sources for".into()));
+            }
+            job::<m::BuildGenerated>(p, &root, ctx, &m::LabelsRootParams { root: root.clone(), labels }, &mut budget)
+        }
         "sync-cancel" => cancel(p, &root, &mut budget),
         _ => Err(Error::NotFound(format!("command {id}"))),
     }
@@ -177,6 +191,15 @@ pub fn configure_go(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> Resul
         }
         Err(e) => Err(Error::Failed(e.to_string())),
     }
+}
+
+/// `gensrc.check` of a daemon-mode root (editor budget): the labels whose generated code is not built among the
+/// owners of a root-relative file and their direct dependencies; empty when the daemon cannot answer in time.
+pub fn gensrc_missing(p: &mut Gleisdreieck, root: &str, rel: &str) -> Vec<String> {
+    let Ok(client) = client_of(p, root) else { return Vec::new() };
+    let mut budget = IpcBudget::editor();
+    let params = m::RootPathParams { root: root.to_string(), path: rel.to_string() };
+    client.with(|c| c.call::<m::GensrcCheck>(&params, &mut budget)).unwrap_or_default()
 }
 
 /// `model.ide_settings_preview` of a daemon-mode root (the daemon's model, which the in-IDE engine does not have).

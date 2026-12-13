@@ -22,6 +22,14 @@ pub const BEP_UPLOAD_WAIT: &str = "--build_event_json_file_upload_mode=wait_for_
 /// Regex of aspect outputs kept on disk under `--remote_download_minimal` (Bazel ≥ 7, Appendix A).
 const INFO_DOWNLOAD_REGEX: &str = r"--remote_download_regex=.*\.intellij-info\.txt$";
 
+/// The same with the generated sources of the companion aspect's `gd-gensrc` output group (docs/DESIGN-v4-lsp.md
+/// §2.1): its records, source jars and generated `.java`/`.kt` files.
+const GENSRC_DOWNLOAD_REGEX: &str =
+    r"--remote_download_regex=.*\.intellij-info\.txt$|.*\.gd-gensrc\.json$|.*-src\.jar$|.*\.srcjar$|.*\.(java|kt)$";
+
+/// The companion aspect's output group (`gd_sync::gensrc::OUTPUT_GROUP`).
+pub const GENSRC_GROUP: &str = "gd-gensrc";
+
 /// The tag every IDE-excluded target carries.
 const NO_IDE_TAG: &str = "-no-ide";
 
@@ -204,6 +212,24 @@ pub fn sync_build(
     patterns: Targets,
     bep_json: &str,
 ) -> Result<Invocation, CliError> {
+    sync_build_with(c, eff, v, &[aspect_label], groups, allow_manual, patterns, bep_json)
+}
+
+/// [`sync_build`] with several aspects (`--aspects=a,b`: the IA aspect and the companion `gd_gensrc` aspect,
+/// docs/DESIGN-v4-lsp.md §2.1). With the [`GENSRC_GROUP`] output group, `--remote_download_regex` also keeps the
+/// generated sources on disk. Also the targeted "Build generated sources" build (§2.1, WP46): the same argv with the
+/// `gd-gensrc`/`intellij-build` groups and exactly the labels to build.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_build_with(
+    c: &Common,
+    eff: &EffectiveOptions,
+    v: &BazelVersion,
+    aspects: &[&str],
+    groups: &[&str],
+    allow_manual: bool,
+    patterns: Targets,
+    bep_json: &str,
+) -> Result<Invocation, CliError> {
     let existing = last_value(&c.build_flags, "build_tag_filters")
         .or_else(|| last_value(&c.sync_flags, "build_tag_filters"))
         .or_else(|| eff.build_tag_filters.clone())
@@ -219,7 +245,8 @@ pub fn sync_build(
     let build_flags = without(&c.build_flags, "build_tag_filters");
 
     let mut a = Args::new("build");
-    a.tool_tag(c).push(format!("--aspects={aspect_label}"));
+    let aspects: Vec<&str> = aspects.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    a.tool_tag(c).push(format!("--aspects={}", aspects.join(",")));
     if !groups.is_empty() {
         a.push(format!("--output_groups={}", groups.join(",")));
     }
@@ -229,7 +256,7 @@ pub fn sync_build(
     }
     a.extend(&sync_flags).push(tag_filters).ui(false).extend(&build_flags);
     if v.major >= 7 {
-        a.push(INFO_DOWNLOAD_REGEX);
+        a.push(if groups.contains(&GENSRC_GROUP) { GENSRC_DOWNLOAD_REGEX } else { INFO_DOWNLOAD_REGEX });
     }
     if download.as_deref() == Some("minimal") {
         a.push("--remote_download_outputs=toplevel");

@@ -92,6 +92,7 @@ pub(crate) fn snapshot(model: ProjectModel, outcome: Outcome) -> SyncSnapshot {
         model,
         summaries: Vec::new(),
         roots: Vec::new(),
+        config: None,
     }
 }
 
@@ -139,8 +140,8 @@ pub(crate) fn sample_model() -> ProjectModel {
     ProjectModel {
         java: Some(JvmModel {
             source_roots: vec![
-                SourceRoot { path: "app/src/main/java".into(), test: false, excluding: Vec::new() },
-                SourceRoot { path: "app/src/test/java".into(), test: true, excluding: Vec::new() },
+                SourceRoot { path: "app/src/main/java".into(), test: false, excluding: Vec::new(), generated: false },
+                SourceRoot { path: "app/src/test/java".into(), test: true, excluding: Vec::new(), generated: false },
             ],
             libraries: vec![JvmLibrary {
                 name: "guava".into(),

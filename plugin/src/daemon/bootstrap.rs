@@ -527,6 +527,7 @@ pub fn root_open_params(p: &mut Gleisdreieck, root: &str) -> gd_proto::RootOpen 
             max_run_configs: u32::try_from(settings.max_run_configs).unwrap_or(u32::MAX),
             project_view_file: settings.project_view_file.clone(),
             file_notes: settings.file_notes,
+            generated_sources: settings.generated_sources.clone(),
             engine: match v3.engine {
                 EngineSetting::Auto => "auto",
                 EngineSetting::Daemon => "daemon",

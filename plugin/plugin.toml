@@ -189,6 +189,9 @@ title = "Bazel: Apply Recommended IDE Settings…"
 id = "go-configure"
 title = "Bazel: Configure Go Packages Driver (gopls)"
 [[contributes.commands]]
+id = "build-generated"
+title = "Bazel: Build Generated Sources"
+[[contributes.commands]]
 id = "gitignore-add"
 title = "Bazel: Add Generated Files to .gitignore"
 [[contributes.commands]]

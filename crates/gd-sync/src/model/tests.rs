@@ -294,7 +294,12 @@ fn map(v: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn root(path: &str, test: bool, excluding: &[&str]) -> SourceRoot {
-    SourceRoot { path: path.into(), test, excluding: excluding.iter().map(|s| s.to_string()).collect() }
+    SourceRoot {
+        path: path.into(),
+        test,
+        excluding: excluding.iter().map(|s| s.to_string()).collect(),
+        generated: false,
+    }
 }
 
 fn packages_read() -> BTreeMap<String, String> {
@@ -494,7 +499,7 @@ fn package_prefix_maps_project_view_paths() {
     let mut f = Fixture::multilang();
     f.view.directories = vec![gd_projectview::Excludable { value: "legacy".into(), excluded: true }];
     f.view.test_sources = vec!["src/*".into()];
-    let opts = ModelOptions { package_prefix: "app/".into(), built: false };
+    let opts = ModelOptions { package_prefix: "app/".into(), built: false, ..Default::default() };
     let m = build_with(&f.inputs(), &packages_read(), &opts);
     assert_eq!(m.excluded_dirs, vec!["app/legacy"]);
     let j = m.java.unwrap();
@@ -1147,7 +1152,7 @@ fn a_module_outside_the_project_root_becomes_a_library() {
     let s = teamcity();
     let roots = workspace_roots(&s);
     let f = Fixture::new(s, roots, -1);
-    let opts = ModelOptions { package_prefix: "plugins/".into(), built: false };
+    let opts = ModelOptions { package_prefix: "plugins/".into(), built: false, ..Default::default() };
     let j = build_with(&f.inputs(), &BTreeMap::new(), &opts).java.unwrap();
     assert!(j.libraries.iter().any(|l| l.name == "//shared/spi:shared-spi" && l.origin == LibOrigin::Workspace));
     let names: Vec<&str> = j.modules.iter().map(|m| m.name.as_str()).collect();
@@ -1234,7 +1239,7 @@ fn kotlin_option_parsing() {
         plugin_options: vec!["plugin:org.jetbrains.kotlin.serialization:x=y".into()],
         ..Default::default()
     };
-    let o = kotlin_opts(&k);
+    let o = kotlin_opts(&k, (None, None));
     assert_eq!(o.jvm_target.as_deref(), Some("17"));
     assert_eq!(o.language_version.as_deref(), Some("1.9"));
     assert_eq!(o.api_version.as_deref(), Some("1.8"));

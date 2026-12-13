@@ -49,6 +49,11 @@ fn snap(n: usize) -> SyncSnapshot {
         model: model::ProjectModel { excluded_dirs: vec!["bazel-out".into()], ..Default::default() },
         summaries: (0..n).map(summary).collect(),
         roots: vec!["//pkg0:t0".into()],
+        config: Some(crate::config::EffectiveConfig {
+            cmd_line: vec!["--config=ci".into()],
+            lock_hash: Some(7),
+            ..Default::default()
+        }),
     }
 }
 

@@ -62,6 +62,8 @@ struct JvmUi {
     pending: BTreeMap<(String, &'static str), u64>,
     /// (root, server) pairs decided (running, reported or not checkable).
     decided: BTreeSet<(String, &'static str)>,
+    /// (root, labels) of the "Generated code … is not built" notifications shown.
+    gensrc_notified: BTreeSet<(String, String)>,
 }
 
 thread_local! {
@@ -238,7 +240,47 @@ pub fn on_editor_focused_at(p: &mut Gleisdreieck, path: &str, now: u64) {
         s.pending.entry((root.clone(), server)).or_insert(now);
     });
     unsynced_file(p, &root, path);
+    generated_check(p, &root, path);
     probe_servers(p, &root, now);
+}
+
+/// Title of the "Build generated sources" notification (`{}` = the labels).
+pub const GENSRC_TITLE: &str = "Generated code is not built";
+
+/// Daemon mode: asks whether the focused file's targets or their direct dependencies miss generated code
+/// (annotation processing, KSP, generated sources over the size cap; docs/DESIGN-v4-lsp.md §2.1 "Targeted build")
+/// and offers "Build generated sources" once per set of labels and session. A notification until the host has
+/// editor banners (H10, #8409).
+fn generated_check(p: &mut Gleisdreieck, root: &str, abs: &str) {
+    if !crate::daemon::is_daemon(p, root) {
+        return;
+    }
+    let Some(rel) = gd_core::paths::strip_root(root, abs).map(str::to_string) else { return };
+    let labels = crate::daemon::commands::gensrc_missing(p, root, &rel);
+    if labels.is_empty() {
+        return;
+    }
+    let key = labels.join(" ");
+    if !with(|s| s.gensrc_notified.insert((root.to_string(), key.clone()))) {
+        return;
+    }
+    let shown: Vec<&str> = labels.iter().take(3).map(String::as_str).collect();
+    let more = if labels.len() > 3 { format!(" and {} more", labels.len() - 3) } else { String::new() };
+    let mut action = UiAction::new("Build generated sources", crate::daemon::messages::cmd::BUILD_GENERATED);
+    action.arg = Some(key);
+    notify(
+        Some(root),
+        true,
+        Level::Info,
+        GENSRC_TITLE,
+        &format!(
+            "Generated code for {}{more} is not built, so the language servers cannot resolve it yet. \"Build \
+             generated sources\" builds exactly these targets' generated code (annotation processing, KSP, \
+             protoc output) with the flags of the last sync and updates the language-server files.",
+            shown.join(", ")
+        ),
+        &[action],
+    );
 }
 
 /// Why the language servers may not know a focused JVM file, from the index and the project view: the file's

@@ -2,17 +2,17 @@
 //! `TargetIndex` is persisted separately (`index-<h>.json`) and not duplicated here.
 //!
 //! Shard format (one JSON object per file `snap-<h>-<n>.json`, written by [`ShardWriter`], read by [`ShardReader`]):
-//! - shard 0: `{"kind":"header","header":{"version":2,"created_ms":…,"bazel":…,"repo_mapping":…,"rule_sets":…,
-//!   "scope":…,"outcome":…,"model":…,"roots":[…],"summary_count":N}}`;
+//! - shard 0: `{"kind":"header","header":{"version":3,"created_ms":…,"bazel":…,"repo_mapping":…,"rule_sets":…,
+//!   "scope":…,"outcome":…,"model":…,"roots":[…],"config":…,"summary_count":N}}`;
 //! - shards 1..: `{"kind":"summaries","start":i,"items":[InfoSummary…]}`, consecutive, in snapshot order.
 
-use crate::{aspect, model, reduce, scope};
+use crate::{aspect, config, model, reduce, scope};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The persisted result of a sync.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SyncSnapshot {
-    /// = 2.
+    /// = 3 ([`SNAPSHOT_VERSION`]).
     pub version: u32,
     /// Wall-clock time of the sync (ms since the Unix epoch).
     pub created_ms: u64,
@@ -34,10 +34,15 @@ pub struct SyncSnapshot {
     /// and the imported set over the merged summaries (HG merges `rootTargets` the same way).
     #[serde(default)]
     pub roots: Vec<String>,
+    /// The effective Bazel configuration the model was derived from (docs/DESIGN-v4-lsp.md §1.2, D29; v3). `None`
+    /// for a sync that ran no options probe (query only).
+    #[serde(default)]
+    pub config: Option<config::EffectiveConfig>,
 }
 
-/// Current snapshot format version.
-pub const SNAPSHOT_VERSION: u32 = 2;
+/// Current snapshot format version (3: the header carries the [`config::EffectiveConfig`]; a v2 snapshot is not
+/// loaded, so the project syncs again).
+pub const SNAPSHOT_VERSION: u32 = 3;
 
 /// Default maximum shard size (§3.5: ≤ 8 MiB per file).
 pub const MAX_SHARD_BYTES: usize = 8 * 1024 * 1024;
@@ -122,6 +127,7 @@ pub fn merge(prev: SyncSnapshot, partial: SyncSnapshot) -> SyncSnapshot {
         model,
         summaries: by_label.into_values().collect(),
         roots: roots.into_iter().collect(),
+        config: partial.config.or(prev.config),
     }
 }
 
@@ -136,6 +142,8 @@ struct HeaderOut<'a> {
     outcome: &'a Outcome,
     model: &'a model::ProjectModel,
     roots: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config: Option<&'a config::EffectiveConfig>,
     summary_count: usize,
 }
 
@@ -157,6 +165,8 @@ struct HeaderIn {
     model: model::ProjectModel,
     #[serde(default)]
     roots: Vec<String>,
+    #[serde(default)]
+    config: Option<config::EffectiveConfig>,
     summary_count: usize,
 }
 
@@ -205,6 +215,7 @@ impl ShardWriter {
                     outcome: &s.outcome,
                     model: &s.model,
                     roots: &s.roots,
+                    config: s.config.as_ref(),
                     summary_count: s.summaries.len(),
                 },
             };
@@ -279,6 +290,7 @@ impl ShardReader {
                     model: h.model,
                     summaries: Vec::with_capacity(h.summary_count.min(1 << 16)),
                     roots: h.roots,
+                    config: h.config,
                 });
                 Ok(())
             }

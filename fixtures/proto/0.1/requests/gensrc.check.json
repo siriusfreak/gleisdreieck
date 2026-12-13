@@ -1,0 +1,9 @@
+{
+  "d": 5,
+  "m": "gensrc.check",
+  "p": {
+    "path": "java/com/x/Client.java",
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

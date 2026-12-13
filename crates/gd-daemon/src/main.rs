@@ -56,6 +56,7 @@ impl Wiring {
         let access: Arc<dyn IndexAccess> = ix.indexer.clone();
         let s = sync::Wiring::for_daemon(cx, l.lanes.clone(), access)?;
         s.forward_t1_to(ix.indexer.clone());
+        s.watch_config_of(&ix.indexer);
         s.register(table);
         extensions.push(s.extension());
         *self.started.lock().unwrap_or_else(|e| e.into_inner()) = Some(Started { lanes: l, index: ix, sync: s });

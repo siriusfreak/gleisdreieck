@@ -25,6 +25,23 @@
         },
         "workspace": "$WORKSPACE"
       },
+      "config": {
+        "bazel_binary": null,
+        "bazel_release": "8.2.0",
+        "build_flags": [],
+        "cmd_line": [
+          "--tool_tag=gleisdreieck:<V>",
+          "--nobuild",
+          "--curses=no",
+          "--color=no",
+          "--noprogress_in_terminal_title",
+          "--build_event_json_file=$DATA/bep-probe-<h>.json",
+          "--build_event_json_file_upload_mode=wait_for_upload_complete"
+        ],
+        "lock_hash": 0,
+        "startup": [],
+        "sync_flags": []
+      },
       "created_ms": 0,
       "model": {
         "excluded_dirs": [],
@@ -68,7 +85,7 @@
         }
       },
       "summary_count": 7,
-      "version": 2
+      "version": 3
     },
     "kind": "header"
   },

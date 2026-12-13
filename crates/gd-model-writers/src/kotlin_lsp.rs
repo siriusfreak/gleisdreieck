@@ -10,7 +10,10 @@
 //!   and `scope`), `contentRoots` (`path`, `sourceRoots` with `path` and `type`);
 //! - `libraries`: `name`, `type` (`null`), `roots` (`path`, `type: "SOURCES"` for source jars);
 //! - `sdks`: `name`, `type`, `version`, `homePath`, `additionalData`;
-//! - `kotlinSettings`: every required key of `KotlinSettingsData` (version 5), only for modules with Kotlin targets.
+//! - `kotlinSettings`: every required key of `KotlinSettingsData` (version 5), only for modules with Kotlin targets;
+//! - `javaSettings`: `module`, `inheritedCompilerOutput`, `excludeOutput`, `languageLevelId` (`JDK_21`) and
+//!   `manifestAttributes`, one per module with a Java level (docs/DESIGN-v4-lsp.md §2.2 item 3);
+//! - `sourceRoots[].generated` for materialised generated sources (`.bazelbsp/gensrc/…`, §2.1).
 //!
 //! kotlin-lsp does not follow module dependencies transitively, so each module lists its whole closure
 //! ([`gd_sync::model::JvmModule`]). Paths inside the project use the server's `<WORKSPACE>/` macro; jars and the
@@ -61,6 +64,15 @@ fn jdk_version(home: &str) -> Option<String> {
     let digits: String =
         name.get(i + 3..)?.trim_start_matches(['-', '_']).chars().take_while(char::is_ascii_digit).collect();
     (!digits.is_empty()).then_some(digits)
+}
+
+/// IntelliJ's `LanguageLevel` id of a Java level: `"8"`/`"1.8"` → `JDK_1_8`, `"21"` → `JDK_21`; `None` for
+/// non-numeric levels.
+pub fn language_level_id(level: &str) -> Option<String> {
+    let l = level.trim();
+    let l = l.strip_prefix("1.").unwrap_or(l);
+    let n: u32 = l.parse().ok()?;
+    Some(if n <= 8 { format!("JDK_1_{n}") } else { format!("JDK_{n}") })
 }
 
 /// kotlinc arguments as kotlin-lsp reads them: `"J"` + JSON of `K2JVMCompilerArguments` fields.
@@ -148,8 +160,11 @@ pub fn workspace_json(m: &JvmModel) -> String {
         None => obj(vec![("type", s("inheritedSdk"))]),
     };
     let test_root: HashSet<&str> = m.source_roots.iter().filter(|r| r.test).map(|r| r.path.as_str()).collect();
+    let generated_root: HashSet<&str> =
+        m.source_roots.iter().filter(|r| r.generated).map(|r| r.path.as_str()).collect();
     let mut modules = Vec::new();
     let mut kotlin = Vec::new();
+    let mut java = Vec::new();
     for x in &m.modules {
         let mut deps = vec![obj(vec![("type", s("moduleSource"))]), sdk_dep.clone()];
         for d in x.module_deps.iter().filter(|d| module_names.contains(d.as_str()) && **d != x.name) {
@@ -163,10 +178,11 @@ pub fn workspace_json(m: &JvmModel) -> String {
             .iter()
             .map(|r| {
                 let kind = if test_root.contains(r.as_str()) { "java-test" } else { "java-source" };
-                obj(vec![
-                    ("path", s(&ws_path(r))),
-                    ("sourceRoots", Json::Array(vec![obj(vec![("path", s(&ws_path(r))), ("type", s(kind))])])),
-                ])
+                let mut root = vec![("path", s(&ws_path(r))), ("type", s(kind))];
+                if generated_root.contains(r.as_str()) {
+                    root.push(("generated", Json::Bool(true)));
+                }
+                obj(vec![("path", s(&ws_path(r))), ("sourceRoots", Json::Array(vec![obj(root)]))])
             })
             .collect();
         modules.push(obj(vec![
@@ -178,6 +194,15 @@ pub fn workspace_json(m: &JvmModel) -> String {
             let friends: Vec<String> =
                 x.friends.iter().filter(|f| module_names.contains(f.as_str())).cloned().collect();
             kotlin.push(kotlin_settings(&x.name, x.test, &friends, k));
+        }
+        if let Some(id) = x.java_level.as_deref().and_then(language_level_id) {
+            java.push(obj(vec![
+                ("module", s(&x.name)),
+                ("inheritedCompilerOutput", Json::Bool(false)),
+                ("excludeOutput", Json::Bool(true)),
+                ("languageLevelId", s(&id)),
+                ("manifestAttributes", Json::Object(Object::default())),
+            ]));
         }
     }
     let libs: Vec<Json> = libraries
@@ -205,6 +230,9 @@ pub fn workspace_json(m: &JvmModel) -> String {
     if !kotlin.is_empty() {
         top.push(("kotlinSettings", Json::Array(kotlin)));
     }
+    if !java.is_empty() {
+        top.push(("javaSettings", Json::Array(java)));
+    }
     obj(top).pretty()
 }
 
@@ -214,7 +242,7 @@ pub fn workspace_json(m: &JvmModel) -> String {
 /// (`version`, `projects`) or a hand-written model without those names is the user's.
 pub fn looks_generated(text: &str) -> bool {
     let Ok(Json::Object(o)) = crate::json::parse_jsonc(text) else { return false };
-    let ours = ["modules", "libraries", "sdks", "kotlinSettings"];
+    let ours = ["modules", "libraries", "sdks", "kotlinSettings", "javaSettings"];
     if o.get("modules").is_none() || o.keys().any(|k| !ours.contains(&k)) {
         return false;
     }

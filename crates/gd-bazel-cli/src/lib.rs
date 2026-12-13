@@ -27,10 +27,10 @@ mod status;
 
 pub use bazel_info::{FALLBACK_VERSION, editor_version, parse_info, unsupported_version_message};
 pub use builders::{
-    BEP_UPLOAD_WAIT, MAX_INLINE_TARGETS, SHOW_REPO_BATCH, aquery_cpp_compile, build, cquery_files, info,
+    BEP_UPLOAD_WAIT, GENSRC_GROUP, MAX_INLINE_TARGETS, SHOW_REPO_BATCH, aquery_cpp_compile, build, cquery_files, info,
     is_busy_lock_line, is_expected_bazelbsp_skip, mod_dump_repo_mapping, mod_graph_json, mod_show_repo,
     mod_show_repo_batches, options_probe, parse_effective_options, query, quick_sync_expression, quick_sync_query,
-    run_label, sync_build, validate, workspace_external_query,
+    run_label, sync_build, sync_build_with, validate, workspace_external_query,
 };
 pub use status::{is_usable, status_of};
 

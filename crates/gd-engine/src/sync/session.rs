@@ -41,7 +41,7 @@ pub(crate) struct CachedAspect {
 #[derive(Debug, Default)]
 pub(crate) struct SyncSession {
     /// S2b result keyed by a hash of `.bazelrc` and the project-view flags (re-probed when they change).
-    pub probe: Option<(u64, EffectiveOptions)>,
+    pub probe: Option<(u64, EffectiveOptions, Vec<String>)>,
     /// The last successful quick-sync query.
     pub last_query: Option<LastQuery>,
     /// The aspect configuration and repository mapping of the last full sync; a partial sync reuses both instead of

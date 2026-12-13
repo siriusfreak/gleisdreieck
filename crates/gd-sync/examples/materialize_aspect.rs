@@ -4,13 +4,15 @@
 //! ```text
 //! materialize_aspect --workspace DIR --bazel-version 8.2.0 [--dir .bazelbsp] [--package-prefix sub/]
 //!                    [--rules R,R] [--builtin R,R] [--map R=@@repo] [--attr-aspects a,b] [--drop-no-ide]
-//!                    [--os NAME] [--print-label]
+//!                    [--os NAME] [--print-label] [--gensrc]
 //! ```
 //! `R` are IA `Rules` names (`JAVA`, `KOTLIN`, `SCALA`, `PYTHON`, `GO`, `PROTO`, `LEGACY_RULES_PROTO`, `CC`,
 //! `FOREIGN_CC`; `PLATFORMS` is accepted and ignored). `--rules R` without `--map`/`--builtin` loads the rule set
 //! from its default repository (`@rules_java`, …). Files are written only when their content differs (IA
 //! `writeFileIfContentDiffers`, keeps Bazel's analysis cache); stale files in the generated sub-directories are
-//! removed. Exit 0 = ok, 2 = usage, 1 = I/O error.
+//! removed. `--gensrc` also writes the companion aspect `gd_gensrc.bzl` (`gd_sync::gensrc::materialize`,
+//! docs/DESIGN-v4-lsp.md §2.1) and, with `--print-label`, prints its label on a second line. Exit 0 = ok, 2 = usage,
+//! 1 = I/O error.
 
 #[cfg(target_family = "wasm")]
 compile_error!("native only");
@@ -24,6 +26,7 @@ struct Args {
     workspace: PathBuf,
     cfg: AspectConfig,
     print_label: bool,
+    gensrc: bool,
 }
 
 fn rule_sets(list: &str) -> Result<Vec<RuleSet>, String> {
@@ -51,6 +54,7 @@ fn parse_args() -> Result<Args, String> {
     let mut attr_aspects = None;
     let mut drop_no_ide = false;
     let mut print_label = false;
+    let mut gensrc = false;
     while let Some(a) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
@@ -89,13 +93,14 @@ fn parse_args() -> Result<Args, String> {
             }
             "--drop-no-ide" => drop_no_ide = true,
             "--print-label" => print_label = true,
+            "--gensrc" => gensrc = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
     let workspace = workspace.ok_or("--workspace is required")?;
     let bazel_version = version.ok_or("--bazel-version is required")?;
     let cfg = AspectConfig { dir, package_prefix: prefix, bazel_version, os, bindings, attr_aspects, drop_no_ide };
-    Ok(Args { workspace, cfg, print_label })
+    Ok(Args { workspace, cfg, print_label, gensrc })
 }
 
 /// Files below `dir` (recursively).
@@ -114,8 +119,11 @@ fn files_below(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_tree(workspace: &Path, cfg: &AspectConfig) -> std::io::Result<(usize, usize, usize)> {
-    let tree = materialize(cfg);
+fn write_tree(workspace: &Path, cfg: &AspectConfig, gensrc: bool) -> std::io::Result<(usize, usize, usize)> {
+    let mut tree = materialize(cfg);
+    if gensrc {
+        tree.extend(gd_sync::gensrc::materialize(cfg));
+    }
     let mut written = 0;
     let mut wanted: BTreeSet<PathBuf> = BTreeSet::new();
     for (rel, contents) in &tree {
@@ -165,9 +173,12 @@ fn main() -> ExitCode {
     };
     if args.print_label {
         println!("{}", aspect_label(&args.cfg));
+        if args.gensrc {
+            println!("{}", gd_sync::gensrc::aspect_label(&args.cfg));
+        }
         return ExitCode::SUCCESS;
     }
-    match write_tree(&args.workspace, &args.cfg) {
+    match write_tree(&args.workspace, &args.cfg, args.gensrc) {
         Ok((total, written, removed)) => {
             eprintln!(
                 "materialize_aspect: {total} files in {}/{} ({written} written, {removed} stale removed), bindings {:?}",
