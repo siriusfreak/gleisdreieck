@@ -645,11 +645,11 @@ fn gitignore_cases() {
     let all = GITIGNORE_ENTRIES;
     assert_eq!(
         gitignore_patch(None, &all).unwrap(),
-        "# gleisdreieck (Bazel)\n/.bazelbsp/\n/.project\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n/workspace.json\n"
+        "# gleisdreieck (Bazel)\n/.bazelbsp/\n/.project\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n/workspace.json\n/java-analyzer.toml\n"
     );
     assert_eq!(
         gitignore_patch(Some("/bazel-*\n.bazelbsp\n.project/\n# /.classpath\n!/pyrightconfig.json"), &all).unwrap(),
-        "/bazel-*\n.bazelbsp\n.project/\n# /.classpath\n!/pyrightconfig.json\n\n# gleisdreieck (Bazel)\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n/workspace.json\n"
+        "/bazel-*\n.bazelbsp\n.project/\n# /.classpath\n!/pyrightconfig.json\n\n# gleisdreieck (Bazel)\n/.classpath\n/bazel-ide-out/\n/pyrightconfig.json\n/workspace.json\n/java-analyzer.toml\n"
     );
     let full = gitignore_patch(None, &all).unwrap();
     assert_eq!(gitignore_patch(Some(&full), &all), None);

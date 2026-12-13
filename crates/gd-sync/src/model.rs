@@ -175,7 +175,8 @@ pub struct JvmModel {
     pub jdk_home: Option<String>,
     /// Some module is a Kotlin target or has Kotlin sources.
     pub kotlin_present: bool,
-    /// kotlin-lsp modules (only when [`JvmModel::kotlin_present`]; sorted by name). Absent in snapshots of 0.1.1.
+    /// Modules (kotlin-lsp `workspace.json` when [`JvmModel::kotlin_present`], java-analyzer worlds; sorted by
+    /// name). Absent in snapshots of 0.1.1; Java-only models have them since 0.1.4.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modules: Vec<JvmModule>,
 }
@@ -1205,7 +1206,8 @@ fn build_jvm(
         gensrc_libs.insert(m.label.clone(), names);
     }
     let toolchain_level = toolchain_source_level(g);
-    let modules_out = if kotlin_present {
+    // Per-module view: kotlin-lsp's workspace.json (Kotlin present) and java-analyzer's classpath worlds.
+    let modules_out = {
         let cx = LspCx {
             g,
             module_labels: &module_labels,
@@ -1214,8 +1216,6 @@ fn build_jvm(
             toolchain_level: toolchain_level.clone(),
         };
         lsp_modules(&cx, &modules, &source_roots, &libraries, prefix, warnings)
-    } else {
-        Vec::new()
     };
     Some(JvmModel {
         source_roots,

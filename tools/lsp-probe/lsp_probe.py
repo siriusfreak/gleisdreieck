@@ -16,7 +16,9 @@ A probe file lists probes per server:
 `at` is a text of the file (the `occurrence`-th match, 1-based); the position is its first character plus `offset`
 (default 1, inside the identifier). A definition probe passes when some returned location's URI matches
 `expect.uri`; a diagnostics probe when the file's error count (severity 1) after the server settled is at most
-`max_errors` (optionally only errors whose message matches `match`).
+`max_errors` (optionally only errors whose message matches `match`). A request probe
+(`"request": "java-analyzer/projectClasspath"`) sends `{"uri": <file>}` and passes when the JSON result matches
+`expect_json` (and not `reject_json`).
 
 Servers (environment):
   jdtls        JDTLS_HOME (extracted jdt-language-server), JDTLS_JAVA (a JDK >= 25; default: the JBR of
@@ -299,7 +301,7 @@ def start(name, ws, out):
     s.caps = s.request("initialize", {
         "processId": os.getpid(), "rootUri": uri_of(ws), "rootPath": ws,
         "workspaceFolders": [{"uri": uri_of(ws), "name": os.path.basename(ws)}],
-        "capabilities": CLIENT_CAPS, "initializationOptions": init,
+        "capabilities": CLIENT_CAPS, "initializationOptions": init, "locale": "en",
     }, timeout=180).get("capabilities", {})
     s.notify("initialized", {})
     if settings:
@@ -363,7 +365,22 @@ def run(args):
             path = os.path.join(ws, p["file"])
             uri = uri_of(path)
             text = open(path).read()
-            if "at" in p:
+            if "request" in p:
+                # A server request with {"uri": <file>} (e.g. java-analyzer/projectClasspath); its JSON must match.
+                want = re.compile(p["expect_json"])
+                got = ""
+                while True:
+                    try:
+                        got = json.dumps(s.request(p["request"], {"uri": uri}, timeout=120))
+                    except Exception as e:  # noqa: BLE001
+                        got = "<error: %s>" % e
+                    if want.search(got) or time.time() > deadline:
+                        break
+                    time.sleep(2)
+                bad = p.get("reject_json")
+                ok = bool(want.search(got)) and not (bad and re.search(bad, got))
+                results.append((name, p["name"], ok, got[:300]))
+            elif "at" in p:
                 pos = position(text, p["at"], p.get("occurrence", 1), p.get("offset", 1))
                 want = re.compile(p["expect"]["uri"])
                 got = []

@@ -26,6 +26,8 @@ pub const JDT_PREFS: &str = gd_model_writers::JDT_CORE_PREFS;
 pub const PYRIGHT: &str = "pyrightconfig.json";
 /// kotlin-lsp's project model (A23).
 pub const WORKSPACE_JSON: &str = gd_model_writers::kotlin_lsp::WORKSPACE_JSON;
+/// java-analyzer's project model.
+pub const JAVA_ANALYZER: &str = gd_model_writers::java_analyzer::FILE;
 /// The project settings file patched by `model.apply_ide_settings`.
 pub const SETTINGS_TOML: &str = ".openidea/settings.toml";
 /// The project's `.gitignore`.
@@ -271,6 +273,9 @@ pub fn wanted(model: &ProjectModel, want: Want) -> Vec<&'static str> {
         if j.kotlin_present && !j.modules.is_empty() {
             v.push(WORKSPACE_JSON);
         }
+        if !j.modules.is_empty() {
+            v.push(JAVA_ANALYZER);
+        }
     }
     if want.pyright && model.python.is_some() {
         v.push(PYRIGHT);
@@ -310,6 +315,19 @@ fn generate(
                 return Ok(None);
             }
             Ok(m.java.as_ref().map(gd_model_writers::kotlin_lsp::workspace_json))
+        }
+        JAVA_ANALYZER => {
+            let generated = current.is_some_and(gd_model_writers::java_analyzer::looks_generated);
+            if !(ours_or_absent || (explicit && generated)) {
+                return Ok(None);
+            }
+            let base = Path::new(root);
+            let exists = |p: &str| if p.starts_with('/') { Path::new(p).exists() } else { base.join(p).is_dir() };
+            // No source root on disk: a header-only file (java-analyzer then imports as if it were absent).
+            Ok(m.java.as_ref().map(|j| {
+                gd_model_writers::java_analyzer::java_analyzer_toml(j, &exists)
+                    .unwrap_or_else(|| format!("{}\n", gd_model_writers::java_analyzer::HEADER))
+            }))
         }
         _ => {
             let Some(py) = m.python.as_ref() else { return Ok(None) };

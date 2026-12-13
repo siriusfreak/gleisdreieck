@@ -26,6 +26,23 @@
     {"server": "kotlin-lsp", "name": "Kotlin → Java in the mixed module (JavaPart)", "file": "mixed/src/main/kotlin/com/example/mixed/KotlinPart.kt",
      "at": "JavaPart.describe", "expect": {"uri": "mixed/src/main/java/com/example/mixed/JavaPart\\.java$"}},
 
+    {"server": "java-analyzer", "name": "java-analyzer.toml imported (Client.java in the maven+maven_tc world)", "file": "java/com/example/client/Client.java",
+     "request": "java-analyzer/projectClasspath", "expect_json": "\"module\": \"maven\\+maven_tc\"", "reject_json": "\"classPaths\": \\[\\]"},
+    {"server": "java-analyzer", "name": "Java → protoc message (HelloRequest.newBuilder)", "file": "java/com/example/client/Client.java",
+     "at": "newBuilder", "expect": {"uri": "/\\.bazelbsp/gensrc/jvm/[0-9a-f]{16}/com/example/greeter/HelloRequest\\.java$"}},
+    {"server": "java-analyzer", "name": "Java → grpc-java stub (GreeterGrpc.newStub)", "file": "java/com/example/client/Client.java",
+     "at": "newStub", "expect": {"uri": "/\\.bazelbsp/gensrc/jvm/[0-9a-f]{16}/com/example/greeter/GreeterGrpc\\.java$"}},
+    {"server": "java-analyzer", "name": "Java → Maven library with sources (guava Strings)", "file": "java/com/example/client/Client.java",
+     "at": "Strings.nullToEmpty", "expect": {"uri": "/com/google/common/base/Strings\\.java$"}},
+    {"server": "java-analyzer", "name": "Client.java: 0 errors", "file": "java/com/example/client/Client.java",
+     "diagnostics": {"max_errors": 0}},
+    {"server": "java-analyzer", "name": "cross-package Java (UsesPoint → apt Point)", "file": "apt/user/com/example/user/UsesPoint.java",
+     "at": "Point.", "occurrence": 1, "expect": {"uri": "/apt/com/example/apt/Point\\.java$"}},
+    {"server": "java-analyzer", "name": "second Maven repo: JavaPart's world has guava -android, not -jre", "file": "mixed/src/main/java/com/example/mixed/JavaPart.java",
+     "request": "java-analyzer/projectClasspath", "expect_json": "guava-[0-9.]+-android\\.jar", "reject_json": "guava-[0-9.]+-jre\\.jar"},
+    {"server": "java-analyzer", "name": "JavaPart.java (Java 21 switch patterns, maven_tc guava): 0 errors",
+     "file": "mixed/src/main/java/com/example/mixed/JavaPart.java", "diagnostics": {"max_errors": 0}},
+
     {"server": "gopls", "name": "Go → //go:build fixture symbol (FixtureOnly)", "file": "go/app/app.go",
      "at": "FixtureOnly", "expect": {"uri": "go/tagged/fixture_only\\.go$"}},
     {"server": "gopls", "name": "app.go: 0 errors", "file": "go/app/app.go", "diagnostics": {"max_errors": 0}}
