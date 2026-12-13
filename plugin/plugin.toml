@@ -1,11 +1,11 @@
 id = "gleisdreieck.bazel"
 name = "Bazel (gleisdreieck)"
-version = "0.1.3"
+version = "0.1.4"
 description = "Bazel for OpenIDEA: project sync with the IntelliJ aspect, targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark/.bazelproject/.bazelrc/.bazelversion editing. A port of JetBrains' hirschgarten."
 authors = ["gleisdreieck contributors"]
 license = "Apache-2.0"
 homepage = "https://github.com/siriusfreak/gleisdreieck"
-change-notes = "0.1.3 — The language servers see the Bazel configuration of the sync. Generated code without a build (needs gleisdreieck-daemon): the sync builds protoc/gRPC and genrule output and lists it as generated source roots in .classpath and workspace.json (setting generatedSources); Build generated sources covers annotation-processor/KSP output. Every sync records its effective Bazel options; .bazelrc or lockfile changes mark the language-server files stale. Go: the packages driver runs Bazel with the sync's flags and GOTAGS, and Configure Go sets GOROOT to the Bazel Go SDK; reopen the project once after the first sync. Kotlin: compiler plugins, API/language version and the standard library come from the Bazel toolchain. Java: the language level falls back to the Java toolchain. Update gleisdreieck-daemon to 0.1.3 together with the plugin (brew upgrade or install.sh)."
+change-notes = "0.1.4 — Language support without extra steps: open the project, sync, and Go, Java and Kotlin navigation work. Go without Configure Go or a reopen: gleisdreieck-daemon ships a gopackagesdriver shim that gopls finds on PATH (a gopls that was already running needs one restart), and the \"packages.Load error: unexpected end of JSON input\" is fixed. Java: the sync writes java-analyzer.toml (OpenIDEA's default Java server on recent builds). New command Bazel: Run Self-Check tests the setup on the focused file and copies a short, privacy-safe report. Kotlin: a pom.xml or build.gradle above the sources makes OpenIDEA start kotlin-lsp there, without the Bazel model; the sync reports it. Packaging: two icons and the bazel_rdeps MCP tool were missing from 0.1.3. Update gleisdreieck-daemon to 0.1.4 together with the plugin (brew upgrade or install.sh)."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/bazel.svg"
 engines.openidea = "^1.21"

@@ -4,9 +4,24 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
-## Unreleased (0.1.4)
+## 0.1.4 — 2026-12-13
 
-Language support without extra steps: open the project, sync, and Go, Java and Kotlin navigation work.
+Plugin `gleisdreieck.bazel` 0.1.4 and gleisdreieck-daemon 0.1.4 (launcher-v1 unchanged): language support without
+extra steps: open the project, sync, and Go, Java and Kotlin navigation work.
+
+**Upgrade the plugin and the daemon together.** The daemon accepts only a plugin of its own version (proto 0.x build id
+check): plugin 0.1.4 with daemon 0.1.3 (or the reverse) falls back to the in-IDE engine with "This plugin needs a newer
+gleisdreieck-daemon". `brew upgrade gleisdreieck-daemon` or running `install.sh` again updates the daemon (and installs
+the `gopackagesdriver` shim); the launcher does not change, so OpenIDEA does not ask to approve
+`process:gleisdreieck-daemon` again.
+
+- **Go:** gopls looks for `gopackagesdriver` only when it starts: if gopls was already running when you updated,
+  **restart it once** (reopen the project). After that, no *Configure Go* and no reopen are needed.
+- **Kotlin, known host limitation:** a `pom.xml`/`build.gradle*` in a directory above the Kotlin sources (for example a
+  TeamCity plugin with its own `pom.xml`) makes OpenIDEA start kotlin-lsp there, where it does not see the Bazel model
+  (`workspace.json`). The sync reports it (state `blocked`); rename or remove those build files, or exclude their
+  directories, until OpenIDEA accepts `workspace.json` as a kotlin-lsp root marker
+  ([l0ng-ai/openidea#9997](https://github.com/l0ng-ai/openidea/issues/9997)).
 
 - **Go without Configure Go or a reopen** (gleisdreieck-daemon): the daemon release ships `gopackagesdriver`, a shim
   that gopls finds on `PATH` and that runs a synced workspace's `.bazelbsp/gopackagesdriver.sh` (other Go projects
