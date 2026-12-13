@@ -1,0 +1,6 @@
+# ws-proto-mini: the generated-sources companion aspect on every supported Bazel (7.5, 8.2, 9.3; WP43,
+# scripts/aspect-smoke.sh --gensrc): proto_library → java_proto_library, and a genrule-generated .java source.
+module(name = "ws_proto_mini", version = "0.0.0")
+
+bazel_dep(name = "rules_java", version = "8.15.2")
+bazel_dep(name = "protobuf", version = "31.1")

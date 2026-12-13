@@ -1,0 +1,7 @@
+# Project view of the ws-proto fixture (docs/DESIGN-v4-lsp.md WP40).
+derive_targets_from_directories: true
+directories:
+  .
+import_depth: -1
+build_flags:
+  --@rules_go//go/config:tags=fixture

@@ -1,0 +1,14 @@
+# scripts and tools/lsp-probe write .e2e.bazelrc (gitignored), e.g.
+#   startup --output_user_root=/tmp/gd-e2e-bazel
+try-import %workspace%/.e2e.bazelrc
+
+common --enable_platform_specific_config
+common --java_language_version=21
+common --tool_java_language_version=21
+common --java_runtime_version=remotejdk_21
+common --tool_java_runtime_version=remotejdk_21
+# java_proto_library compiles against protobuf-java from Maven instead of building protobuf's Java runtime from source.
+common --proto_toolchain_for_java=//proto:java_proto_toolchain
+
+# Per-user flags (the WP41 staleness check adds `common --config=…` here).
+try-import %workspace%/user.bazelrc

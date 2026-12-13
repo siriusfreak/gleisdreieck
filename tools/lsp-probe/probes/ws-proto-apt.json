@@ -1,0 +1,8 @@
+{
+  "probes": [
+    {"server": "jdtls", "name": "Java → annotation-processor output (AutoValue_Point) after \"Build generated sources\"",
+     "file": "apt/com/example/apt/Point.java", "at": "AutoValue_Point(x", "expect": {"uri": "AutoValue_Point"}},
+    {"server": "jdtls", "name": "Point.java: 0 errors", "file": "apt/com/example/apt/Point.java",
+     "diagnostics": {"max_errors": 0}}
+  ]
+}

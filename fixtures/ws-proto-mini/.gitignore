@@ -1,0 +1,4 @@
+/.e2e.bazelrc
+/bazel-*
+/.bazelbsp/
+/MODULE.bazel.lock

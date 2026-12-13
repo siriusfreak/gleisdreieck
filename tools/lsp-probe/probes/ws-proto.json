@@ -1,0 +1,33 @@
+{
+  "probes": [
+    {"server": "jdtls", "name": "Java → protoc message (HelloRequest.newBuilder)", "file": "java/com/example/client/Client.java",
+     "at": "newBuilder", "expect": {"uri": "/\\.bazelbsp/gensrc/jvm/[0-9a-f]{16}/com/example/greeter/HelloRequest\\.java$"}},
+    {"server": "jdtls", "name": "Java → grpc-java stub (GreeterGrpc.newStub)", "file": "java/com/example/client/Client.java",
+     "at": "newStub", "expect": {"uri": "/\\.bazelbsp/gensrc/jvm/[0-9a-f]{16}/com/example/greeter/GreeterGrpc\\.java$"}},
+    {"server": "jdtls", "name": "Java → Maven library (guava Strings)", "file": "java/com/example/client/Client.java",
+     "at": "Strings.nullToEmpty", "expect": {"uri": "guava"}},
+    {"server": "jdtls", "name": "Client.java: 0 errors", "file": "java/com/example/client/Client.java",
+     "diagnostics": {"max_errors": 0}},
+    {"server": "jdtls", "name": "JavaPart.java (Java 21 switch patterns): 0 errors",
+     "file": "mixed/src/main/java/com/example/mixed/JavaPart.java", "diagnostics": {"max_errors": 0}},
+
+    {"server": "kotlin-lsp", "name": "Kotlin → protoc message (HelloRequest.newBuilder)", "file": "kotlin/com/example/app/App.kt",
+     "at": "newBuilder", "expect": {"uri": "/\\.bazelbsp/gensrc/jvm/[0-9a-f]{16}/com/example/greeter/HelloRequest\\.java$"}},
+    {"server": "kotlin-lsp", "name": "Kotlin → grpc-kotlin stub (GreeterCoroutineStub)", "file": "kotlin/com/example/app/App.kt",
+     "at": "GreeterCoroutineStub(channel)", "expect": {"uri": "/\\.bazelbsp/gensrc/jvm/[0-9a-f]{16}/com/example/greeter/GreeterProtoGrpcKt\\.kt$"}},
+    {"server": "kotlin-lsp", "name": "App.kt: 0 errors", "file": "kotlin/com/example/app/App.kt",
+     "diagnostics": {"max_errors": 0}},
+    {"server": "kotlin-lsp", "name": "second Maven repo: Json.encodeToString → kotlinx-serialization-json", "file": "kotlin/com/example/app/Settings.kt",
+     "at": "encodeToString", "expect": {"uri": "kotlinx-serialization-json"}},
+    {"server": "kotlin-lsp", "name": "Settings.kt (@Serializable, Settings.serializer() via the Maven plugin): 0 errors", "file": "kotlin/com/example/app/Settings.kt",
+     "diagnostics": {"max_errors": 0}},
+    {"server": "kotlin-lsp", "name": "second Maven repo: ImmutableList → maven_tc guava (-android)", "file": "mixed/src/main/kotlin/com/example/mixed/KotlinPart.kt",
+     "at": "ImmutableList.of", "expect": {"uri": "maven_tc/.*/guava-[0-9.]+-android"}},
+    {"server": "kotlin-lsp", "name": "Kotlin → Java in the mixed module (JavaPart)", "file": "mixed/src/main/kotlin/com/example/mixed/KotlinPart.kt",
+     "at": "JavaPart.describe", "expect": {"uri": "mixed/src/main/java/com/example/mixed/JavaPart\\.java$"}},
+
+    {"server": "gopls", "name": "Go → //go:build fixture symbol (FixtureOnly)", "file": "go/app/app.go",
+     "at": "FixtureOnly", "expect": {"uri": "go/tagged/fixture_only\\.go$"}},
+    {"server": "gopls", "name": "app.go: 0 errors", "file": "go/app/app.go", "diagnostics": {"max_errors": 0}}
+  ]
+}
