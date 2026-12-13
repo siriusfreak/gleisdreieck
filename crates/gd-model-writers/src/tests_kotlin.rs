@@ -298,3 +298,14 @@ fn gitignore_negations_make_the_files_visible() {
     assert_eq!(gitignore_unignore_patch(&patched, &WATCHED_MODEL_FILES), None);
     assert_eq!(gitignore_unignore_patch("/bazel-*\n", &WATCHED_MODEL_FILES), None);
 }
+
+#[test]
+fn kotlin_lsp_root_follows_the_outermost_build_marker() {
+    use crate::kotlin_lsp::kotlin_lsp_root;
+    let files = ["plugins/a/pom.xml", "plugins/a/sub/build.gradle.kts"];
+    let exists = |p: &str| files.contains(&p);
+    assert_eq!(kotlin_lsp_root("plugins/a/sub/src/A.kt", &exists), ("plugins/a".to_string(), Some("pom.xml")));
+    assert_eq!(kotlin_lsp_root("shared/src/B.kt", &exists), (String::new(), None));
+    let root_too = |p: &str| p == "pom.xml" || files.contains(&p);
+    assert_eq!(kotlin_lsp_root("plugins/a/src/A.kt", &root_too), (String::new(), Some("pom.xml")));
+}

@@ -171,6 +171,10 @@ methods! {
     /// #49 "Build generated sources": builds exactly these labels' `gd-gensrc` (and, for annotation processing,
     /// `intellij-build`) outputs with the recorded flags, then rewrites the language-server files.
     BuildGenerated = "build.generated", Job, 4 * KIB, false, LabelsRootParams => JobId;
+    /// #50 "Bazel: Run Self-Check": active checks of the language-server setup of a root (model files, coverage of a
+    /// file, the Go packages driver run like gopls, headless java-analyzer/kotlin-lsp). Writes
+    /// `.bazelbsp/self-check.md` and the redacted `.bazelbsp/self-check.txt`, then notifies. Added in 0.1.4.
+    SelfCheckStart = "selfcheck.start", Job, 4 * KIB, false, SelfCheckParams => JobId;
 }
 
 /// Calls `$m! { $crate::methods::HelloM, … }` with every method type in catalogue order (for generated dispatch tables
@@ -196,7 +200,7 @@ macro_rules! for_each_method {
             $crate::methods::ModelIdeSettingsPreview, $crate::methods::ModelApplyIdeSettings,
             $crate::methods::ModelAddGitignore, $crate::methods::ModelFiles, $crate::methods::IndexRepo,
             $crate::methods::DiagnosticsGet, $crate::methods::ScopeSuggest, $crate::methods::ModelConfigureGo,
-            $crate::methods::GensrcCheck, $crate::methods::BuildGenerated
+            $crate::methods::GensrcCheck, $crate::methods::BuildGenerated, $crate::methods::SelfCheckStart
         }
     };
 }
@@ -420,6 +424,30 @@ pub struct LabelsRootParams {
     pub root: String,
     /// Labels (≤ 64).
     pub labels: Vec<String>,
+}
+
+/// `selfcheck.start` parameters: what only the plugin knows, plus the file to check.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct SelfCheckParams {
+    /// Root.
+    pub root: String,
+    /// Root-relative file to check (the focused editor's), if any.
+    pub file: Option<String>,
+    /// Active probes (Go driver run, headless servers); `false` = only what is on disk ("Language Support Status").
+    pub active: bool,
+    /// Show paths, labels and names in the copied report (default: hashed).
+    pub reveal: bool,
+    /// Plugin version.
+    pub plugin_version: String,
+    /// IDE API version / host.
+    pub host: String,
+    /// Optional capabilities granted (`name`), and missing (`!name`).
+    pub grants: Vec<String>,
+    /// Language servers as the plugin sees them (`gopls=running`, `jdtls=not running`, `kotlin-lsp=no grant`).
+    pub servers: Vec<String>,
+    /// The plugin's last nudge results (`kotlin-lsp intellij/reloadWorkspace: ok`).
+    pub nudges: Vec<String>,
 }
 
 /// `sync.start` parameters.
@@ -657,7 +685,7 @@ mod tests {
 
     #[test]
     fn catalogue_is_complete_and_unique() {
-        assert_eq!(ALL.len(), 53);
+        assert_eq!(ALL.len(), 54);
         let names: BTreeSet<&str> = ALL.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), ALL.len(), "duplicate method name");
         let boot: Vec<&str> = ALL.iter().filter(|m| m.bootstrap).map(|m| m.name).collect();

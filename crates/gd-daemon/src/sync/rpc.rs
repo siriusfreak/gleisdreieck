@@ -206,6 +206,17 @@ impl Wiring {
             t2::start(&c, req).map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))
         });
         let c = self.ctx.clone();
+        table.register::<m::SelfCheckStart, _>(move |cx, p| {
+            let consent = root_consent(cx, &p.root)?;
+            if !consent.may_write_project() {
+                return Err(RpcError::new(ErrorCode::Denied, "project.write is not granted (the report is a file)"));
+            }
+            if let Some(f) = p.file.as_deref() {
+                validate::ws_rel(f).map_err(|e| bad_params(e.0))?;
+            }
+            super::selfcheck::start(&c, p).map_err(|e| RpcError::new(ErrorCode::Internal, e))
+        });
+        let c = self.ctx.clone();
         table.register::<m::AnalysisHint, _>(move |cx, p| {
             let consent = root_consent(cx, &p.root)?;
             // Git-ignored rc files (`user.bazelrc`) send no change events: the focus also checks the cheap key.

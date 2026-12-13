@@ -9,6 +9,8 @@
 //!                           stale(options); counts the Bazel commands run meanwhile (`$ bazel …` output lines)
 //!   check=<file>            gensrc.check of a root-relative file
 //!   build=<label>[+<label>] build.generated, waits for the job
+//!   selfcheck[=<file>]  selfcheck.start (active), waits; .bazelbsp/self-check.{md,txt} written, txt ≤ 20 KB
+//!   selfcheck-quick[=<file>]  the same without the active probes
 //!   noop                    sync again; lists the language-server and generated files whose mtime changed
 //!   go                      model.configure_go (the driver script and GOPACKAGESDRIVER/GOROOT in settings.toml)
 //!   expect-stale / expect-fresh   asserts status.lsp.state
@@ -188,6 +190,26 @@ pub fn lsp(args: &[String]) -> Result<i32, String> {
                 let removed: Vec<&String> = before.keys().filter(|k| !after.contains_key(*k)).collect();
                 ok &= changed.is_empty() && removed.is_empty();
                 json!({"sync": v, "files": after.len(), "rewritten": changed, "removed": removed})
+            }
+            "selfcheck" | "selfcheck-quick" => {
+                // selfcheck[=<root-relative file>]: selfcheck.start, wait for the job, report the summary line and
+                // the failed checks of .bazelbsp/self-check.md; the report must exist and stay under 20 KB.
+                let file = (!rest.is_empty()).then(|| rest.to_string());
+                let params = m::SelfCheckParams {
+                    root: ws.clone(),
+                    file,
+                    active: name == "selfcheck",
+                    plugin_version: "daemon-e2e".into(),
+                    ..Default::default()
+                };
+                let job = s.call::<m::SelfCheckStart>(&params)?;
+                let fin = s.wait_job(job, timeout)?;
+                let md = std::fs::read_to_string(Path::new(&ws).join(".bazelbsp/self-check.md")).unwrap_or_default();
+                let txt = std::fs::read_to_string(Path::new(&ws).join(".bazelbsp/self-check.txt")).unwrap_or_default();
+                let summary = md.lines().find(|l| l.contains(" passed, ")).unwrap_or("").to_string();
+                let failed: Vec<&str> = md.lines().filter(|l| l.starts_with("## FAIL")).collect();
+                ok &= fin.ok && !md.is_empty() && txt.len() <= 20 * 1024;
+                json!({"summary": summary, "failed": failed, "txt_bytes": txt.len()})
             }
             "go" => {
                 let rep = s.call::<m::ModelConfigureGo>(&m::RootRef { root: ws.clone() })?;

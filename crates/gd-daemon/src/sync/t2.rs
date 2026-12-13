@@ -1541,6 +1541,23 @@ pub fn finish_sync(
             &mut log,
         ));
     }
+    if let Some(ch) = kotlin_root_check(f.root, &m, &f.prepared.prefix) {
+        log.push(format!("kotlin-lsp: {}", ch.reason));
+        if !ctx.meta(f.root).onboarding.get("once:kotlin-blocked").copied().unwrap_or(false) {
+            let _ = ctx.update_meta(f.root, |mm| {
+                mm.onboarding.insert("once:kotlin-blocked".into(), true);
+            });
+            ctx.notify(
+                Audience::Root(f.root.to_string()),
+                Level::Warning,
+                "Kotlin: some modules are outside kotlin-lsp's Bazel model",
+                &ch.reason,
+                vec![action("Run Self-Check", "self-check")],
+                Some("kotlin-blocked"),
+            );
+        }
+        extra_channels.push(ch);
+    }
     let st = super::lsp_state::after_sync(
         ctx,
         f.root,
@@ -1557,6 +1574,51 @@ pub fn finish_sync(
     log.push(st.status_line());
     let _ = (f.job, f.session);
     Ok(Finished { log, model: m, targets, model_note, lsp_line })
+}
+
+/// kotlin-lsp reads the root `workspace.json` only where OpenIDEA roots it at the project root: a nested
+/// Gradle/Maven build file between the root and a module's sources roots it there instead
+/// (`gd_model_writers::kotlin_lsp::kotlin_lsp_root`). `Some(blocked channel)` naming those directories.
+fn kotlin_root_check(
+    root: &str,
+    m: &gd_sync::model::ProjectModel,
+    prefix: &str,
+) -> Option<gd_sync::config::ChannelStatus> {
+    let j = m.java.as_ref().filter(|j| j.kotlin_present)?;
+    let rebased = gd_model_writers::rebase_model(
+        &gd_sync::model::ProjectModel { java: Some(j.clone()), ..Default::default() },
+        prefix,
+    );
+    let j = rebased.java?;
+    let exists = |rel: &str| Path::new(root).join(rel).is_file();
+    let mut blocked: std::collections::BTreeMap<String, (&'static str, usize)> = Default::default();
+    let mut total = 0usize;
+    for x in j.modules.iter().filter(|x| x.kotlin.is_some() && !x.generated) {
+        total += 1;
+        let Some(r) = x.roots.first() else { continue };
+        if let (dir, Some(marker)) = gd_model_writers::kotlin_lsp::kotlin_lsp_root(&format!("{r}/x.kt"), &exists)
+            && !dir.is_empty()
+        {
+            blocked.entry(dir).or_insert((marker, 0)).1 += 1;
+        }
+    }
+    if blocked.is_empty() {
+        return None;
+    }
+    let n: usize = blocked.values().map(|(_, c)| c).sum();
+    let dirs: Vec<String> = blocked.iter().take(3).map(|(d, (mk, _))| format!("{d} ({mk})")).collect();
+    Some(gd_sync::config::ChannelStatus {
+        file: gd_model_writers::kotlin_lsp::WORKSPACE_JSON.into(),
+        hash: 0,
+        state: gd_sync::config::ChannelState::Blocked,
+        reason: format!(
+            "{n} of {total} Kotlin modules lie below a Gradle/Maven build file ({}{}): OpenIDEA starts kotlin-lsp there, \
+             where it imports that build instead of workspace.json. Remove or rename those build files (or exclude \
+             their directories); otherwise this needs a host change (workspace.json as a kotlin-lsp root marker)",
+            dirs.join(", "),
+            if blocked.len() > 3 { ", …" } else { "" }
+        ),
+    })
 }
 
 /// Title of the one notification when gopls cannot find the driver without a setting.

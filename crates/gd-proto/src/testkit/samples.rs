@@ -547,6 +547,20 @@ pub fn requests() -> Vec<Sample> {
             "",
             m::LabelsRootParams { root: s("/src/mono/app"), labels: vec![s("//proto:greeter_java_proto")] },
         ),
+        p::<m::SelfCheckStart>(
+            "",
+            m::SelfCheckParams {
+                root: s("/src/mono/app"),
+                file: Some(s("go/app/app.go")),
+                active: true,
+                reveal: false,
+                plugin_version: s("0.1.4"),
+                host: s("1.21"),
+                grants: vec![s("lsp:gopls"), s("!lsp:java-analyzer")],
+                servers: vec![s("gopls=running")],
+                nudges: vec![],
+            },
+        ),
         p::<m::IndexRepo>("", m::IndexRepoParams { root: s("/src/mono/app"), repo: s("@rules_java") }),
         p::<m::DiagnosticsGet>(
             "",
@@ -886,6 +900,7 @@ pub fn replies() -> Vec<Sample> {
         r::<m::ModelConfigureGo>("", report),
         r::<m::GensrcCheck>("", vec![s("//java/apt:values")]),
         r::<m::BuildGenerated>("", 21),
+        r::<m::SelfCheckStart>("", 22),
         r::<m::ModelFiles>(
             "",
             vec![

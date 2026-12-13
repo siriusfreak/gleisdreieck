@@ -73,6 +73,10 @@ pub fn core(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>)
         "show-log" => return host::output_reveal(CHANNEL_BAZEL).map(|()| None),
         _ => {}
     }
+    if crate::selfcheck::handles(id) {
+        let root = bazel_root(p, ctx)?;
+        return crate::selfcheck::run(p, ctx, &root, id);
+    }
     if id == crate::jvm::UNIGNORE_CMD {
         let root = bazel_root(p, ctx)?;
         return crate::jvm::run_command(p, ctx, &root);
@@ -537,6 +541,10 @@ mod tests {
             ("apply-ide-settings", Owner::Core),
             ("gitignore-add", Owner::Core),
             ("go-configure", Owner::Core),
+            ("self-check", Owner::Core),
+            ("lsp-status", Owner::Core),
+            ("self-check-open", Owner::Core),
+            ("self-check-copy", Owner::Core),
             ("gitignore-unignore", Owner::Core),
             ("show-log", Owner::Core),
             ("open-permissions", Owner::Core),

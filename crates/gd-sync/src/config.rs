@@ -178,6 +178,9 @@ pub enum ChannelState {
     NeedsReopen,
     /// The in-IDE engine cannot produce it (generated sources, D33).
     DaemonRequired,
+    /// Written, but the server does not read it for part of the project (`reason` says where and why; for example a
+    /// nested Gradle/Maven build that roots kotlin-lsp elsewhere).
+    Blocked,
 }
 
 impl ChannelState {
@@ -190,6 +193,7 @@ impl ChannelState {
             ChannelState::IncompleteGensrc => "incomplete(gensrc)",
             ChannelState::NeedsReopen => "needs-reopen",
             ChannelState::DaemonRequired => "daemon-required",
+            ChannelState::Blocked => "blocked",
         }
     }
 }

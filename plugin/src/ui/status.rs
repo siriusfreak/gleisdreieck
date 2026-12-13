@@ -44,13 +44,44 @@ pub fn bazel_menu(p: &Gleisdreieck, root: &str) -> Vec<StatusMenuEntry> {
 /// view badge: "!" while out of date or after a failed sync, cleared after a successful sync (§4.6).
 /// In daemon mode the tooltip always ends with the §7.4 index-server line ([`with_index_line`]).
 pub fn show_status(p: &Gleisdreieck, root: &str, text: &str, tooltip: &str) -> Result<(), Error> {
-    let tooltip = with_index_line(p, root, tooltip);
+    let mut tooltip = with_index_line(p, root, tooltip);
+    if let Some(line) = go_driver_status(root) {
+        tooltip = if tooltip.is_empty() { line } else { format!("{tooltip}\n{line}") };
+    }
     let item = StatusItem { text: text.to_string(), tooltip: (!tooltip.is_empty()).then_some(tooltip), command: None };
     host::set_window_status_item_menu(BAZEL_ITEM, &item, &bazel_menu(p, root))?;
     if let Some(badge) = badge_for(text) {
         host::set_view_badge(crate::ui::targets::VIEW, badge)?;
     }
     Ok(())
+}
+
+/// The Go packages driver's last run (`.bazelbsp/gopackagesdriver.state`, written by the driver script each time
+/// gopls runs it) as a tooltip line; `None` without Go.
+pub fn go_driver_status(root: &str) -> Option<String> {
+    use gd_engine::gd_model_writers::go;
+    let project = host::project_of(root)?;
+    let text = project.read_file(&gd_core::paths::join(root, go::STATE_REL)).ok()?;
+    let st = go::DriverState::parse(&text)?;
+    Some(driver_line(&st, crate::hostio::now_ms() / 1000))
+}
+
+/// [`go_driver_status`] for a parsed state at `now` (epoch seconds).
+pub fn driver_line(st: &gd_engine::gd_model_writers::go::DriverState, now: u64) -> String {
+    let age = now.saturating_sub(st.end.unwrap_or(st.start));
+    let ago = if age < 120 { format!("{age} s ago") } else { format!("{} min ago", age / 60) };
+    match (st.end, st.exit) {
+        (None, _) if now.saturating_sub(st.start) < 900 => format!(
+            "Go: gopls is loading packages through Bazel ({} s so far; the first load builds the driver)",
+            now.saturating_sub(st.start)
+        ),
+        (None, _) => "Go: the last packages-driver run did not finish (cancelled by gopls)".to_string(),
+        (Some(_), Some(c)) if c != 0 => {
+            let e: String = st.error.chars().take(240).collect();
+            format!("Go: the packages driver failed {ago}: {e} (Bazel: Run Self-Check)")
+        }
+        _ => format!("Go: packages driver OK, {ago} ({} s)", st.duration().unwrap_or(0)),
+    }
 }
 
 /// The Bazel server the daemon runs the index queries on (`queryServer` as the daemon resolved it, §5.3.6, §3.8).

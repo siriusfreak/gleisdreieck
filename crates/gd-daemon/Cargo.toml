@@ -28,6 +28,7 @@ gd-engine = { workspace = true }
 gd-core = { workspace = true }
 gd-label = { workspace = true }
 gd-index = { workspace = true }
+toml_edit = { workspace = true }
 gd-bazel-cli = { workspace = true }
 gd-bazelrc = { workspace = true }
 gd-bep = { workspace = true }

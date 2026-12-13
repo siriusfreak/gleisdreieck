@@ -16,7 +16,7 @@ activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", 
 required = ["project.read", "events", "storage"]
 optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.write",
             "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls",
-            "lsp:kotlin-lsp",
+            "lsp:kotlin-lsp", "lsp:java-analyzer", "lsp:gopls",
             "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon",
             "process:/bin/chmod"]
 
@@ -31,6 +31,8 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "clipboard" = "Copies Bazel target labels."
 "editor.read" = "Finds the Bazel target under the caret for Copy Label, Jump to BUILD and Build/Target actions."
 "lsp:jdtls" = "Asks the Java language server to reload the generated .classpath after a sync, and checks whether it is running when you open a Java file."
+"lsp:java-analyzer" = "Checks whether java-analyzer (the Java language server of recent OpenIDEA builds) is running and which java-analyzer.toml module it gave a file, for Bazel: Language Support Status and the self-check. java-analyzer re-reads java-analyzer.toml by itself."
+"lsp:gopls" = "Checks whether gopls is running, so that the plugin can tell you when it started without the Bazel packages driver (then it needs one restart)."
 "lsp:kotlin-lsp" = "Asks the Kotlin language server (kotlin-lsp) to re-read the generated workspace.json after the first sync, and checks whether it is running when you open a Kotlin file."
 "ipc:~/.cache/gleisdreieck/run/*" = "Talks to gleisdreieck-daemon, a background helper you install separately that indexes large Bazel repositories, runs syncs and builds, and answers target searches."
 "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
@@ -68,7 +70,6 @@ extensions = ["bzl", "bazel", "bzlmod", "star"]
 [[contributes.markerIcons]]
 id = "bazel-build"
 icon = "icons/build.svg"
-
 # The Bazel view's test and package nodes use these icons (ui/targets.rs). The package contains only the files the
 # manifest declares, so they are declared here too (0.1.3 shipped without them).
 [[contributes.markerIcons]]
@@ -198,6 +199,18 @@ title = "Bazel: Apply Recommended IDE Settings…"
 id = "go-configure"
 title = "Bazel: Configure Go Packages Driver (gopls)"
 [[contributes.commands]]
+id = "self-check"
+title = "Bazel: Run Self-Check"
+[[contributes.commands]]
+id = "lsp-status"
+title = "Bazel: Language Support Status"
+[[contributes.commands]]
+id = "self-check-open"
+title = "Bazel: Open Self-Check Report"
+[[contributes.commands]]
+id = "self-check-copy"
+title = "Bazel: Copy Self-Check Report"
+[[contributes.commands]]
 id = "build-generated"
 title = "Bazel: Build Generated Sources"
 [[contributes.commands]]
@@ -269,6 +282,12 @@ command = "apply-ide-settings"
 [[contributes.menus]]
 menu = "tools"
 command = "go-configure"
+[[contributes.menus]]
+menu = "tools"
+command = "lsp-status"
+[[contributes.menus]]
+menu = "tools"
+command = "self-check"
 [[contributes.menus]]
 menu = "tools"
 command = "write-model"

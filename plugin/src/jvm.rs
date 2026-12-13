@@ -30,6 +30,8 @@ pub const UNIGNORE_CMD: &str = "gitignore-unignore";
 pub const KOTLIN_LSP: &str = "kotlin-lsp";
 /// jdtls' name in `languages/java.toml`.
 pub const JDTLS: &str = "jdtls";
+/// gopls' name in `languages/go.toml`.
+pub const GOPLS: &str = "gopls";
 /// kotlin-lsp's re-import request (params: the initialization options, none in OpenIDEA).
 pub const RELOAD_METHOD: &str = "intellij/reloadWorkspace";
 /// A notification no server implements: `not-found` means the server is not running (servers ignore it otherwise).
@@ -104,16 +106,28 @@ pub fn after_model_job(p: &Gleisdreieck, root: &str) {
 /// `intellij/reloadWorkspace` once per session (kotlin-lsp re-imports a changed file by itself, but not one created
 /// after it started without a build model; docs/research/jvm-spike.md §3).
 fn reload_kotlin_lsp(p: &Gleisdreieck, root: &str) {
-    if !p.caps.has(&format!("lsp:{KOTLIN_LSP}")) || with(|s| s.reloaded.contains(root)) {
+    if !p.caps.has(&format!("lsp:{KOTLIN_LSP}")) {
+        crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: not sent (no lsp:kotlin-lsp grant)"));
+        return;
+    }
+    if with(|s| s.reloaded.contains(root)) {
         return;
     }
     let Some(project) = host::project_of(root) else { return };
     match project.language_server_request(KOTLIN_LSP, RELOAD_METHOD, Some(r#"{"initializationOptions":{}}"#)) {
-        // Not running: it reads workspace.json when it starts.
-        Ok(_) | Err(Error::NotFound(_)) => {
+        Ok(_) => {
+            crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: acknowledged"));
             with(|s| s.reloaded.insert(root.to_string()));
         }
-        Err(e) => host::log(LogLevel::Debug, &format!("gleisdreieck: kotlin-lsp reload: {e}")),
+        // Not running: it reads workspace.json when it starts.
+        Err(Error::NotFound(_)) => {
+            crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: not running (reads it at start)"));
+            with(|s| s.reloaded.insert(root.to_string()));
+        }
+        Err(e) => {
+            crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: {e}"));
+            host::log(LogLevel::Debug, &format!("gleisdreieck: kotlin-lsp reload: {e}"))
+        }
     }
 }
 
@@ -220,6 +234,7 @@ fn server_of(path: &str) -> Option<&'static str> {
     match gd_core::paths::file_name(path).rsplit_once('.').map(|(_, e)| e) {
         Some("java") => Some(JDTLS),
         Some("kt") => Some(KOTLIN_LSP),
+        Some("go") => Some(GOPLS),
         _ => None,
     }
 }
@@ -424,10 +439,46 @@ fn probe_servers(p: &Gleisdreieck, root: &str, now: u64) {
             continue; // cannot tell; the user guide's troubleshooting covers it
         }
         let Some(project) = host::project_of(root) else { continue };
-        if let Err(Error::NotFound(_)) = project.language_server_notify(server, PROBE_METHOD, None) {
+        let running = !matches!(project.language_server_notify(server, PROBE_METHOD, None), Err(Error::NotFound(_)));
+        if server == GOPLS {
+            // gopls runs the packages driver on its first load; none since the Go file was focused means it started
+            // without it (before the shim or the script existed).
+            let focused_s = with(|s| s.pending.get(&(root.to_string(), server)).copied()).unwrap_or(now) / 1000;
+            if running && gopls_without_driver(&project, root, focused_s) {
+                notify(
+                    Some(root),
+                    true,
+                    Level::Warning,
+                    GOPLS_NO_DRIVER_TITLE,
+                    "gopls has not used the Bazel packages driver since this Go file was opened, so imports from \
+                     other Bazel packages stay red. It started before the driver was set up: restart gopls once \
+                     (language-server status in the status bar) or reopen the project. Bazel: Run Self-Check tells \
+                     more.",
+                    &[UiAction::new("Run Self-Check", crate::selfcheck::CMD)],
+                );
+            }
+            continue;
+        }
+        if !running {
             let (title, body) = not_running(server);
             notify(Some(root), true, Level::Warning, title, body, &[]);
         }
+    }
+}
+
+/// Title of the "gopls runs without the driver" warning.
+pub const GOPLS_NO_DRIVER_TITLE: &str = "gopls is running without the Bazel packages driver";
+
+/// Whether the driver script has not run since `since_s` − 2 min (epoch seconds) although the project has one.
+fn gopls_without_driver(project: &openidea_plugin::Project, root: &str, since_s: u64) -> bool {
+    use gd_engine::gd_model_writers::go;
+    if !matches!(project.exists(&gd_core::paths::join(root, go::DRIVER_REL)), Ok(true)) {
+        return false;
+    }
+    let state = project.read_file(&gd_core::paths::join(root, go::STATE_REL)).ok();
+    match state.as_deref().and_then(go::DriverState::parse) {
+        Some(st) => st.start + 120 < since_s,
+        None => true,
     }
 }
 

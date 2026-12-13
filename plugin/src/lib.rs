@@ -20,6 +20,7 @@ pub mod jvm;
 mod manifest_lint;
 pub mod prof;
 pub mod run;
+pub mod selfcheck;
 pub mod state;
 pub mod ui;
 pub mod world;

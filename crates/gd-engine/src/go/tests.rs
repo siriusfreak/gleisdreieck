@@ -102,9 +102,11 @@ fn configure_plan_cases() {
     io.add_project_file(ROOT, SETTINGS, "[languageServers.gopls.settings]\ndirectoryFilters = [\"-vendor\"]\n");
     let e = synced_engine(&mut io);
     let plan = e.go_configure_plan(&mut io, ROOT).unwrap();
-    assert!(plan.script.contains(
-        "\"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
-    ));
+    assert!(
+        plan.script.contains(
+            "\"$bazel\" run \"${flags[@]}\" --tool_tag=gleisdreieck:gopackagesdriver -- @io_bazel_rules_go//"
+        )
+    );
     let at = |w: &str| plan.settings.find(w).unwrap_or_else(|| panic!("{w} in {}", plan.settings));
     assert!(at("\"-vendor\"") < at("\"-bazel-bin\"") && at("\"-bazel-bin\"") < at("\"-.bazelbsp\""), "merged");
     assert_eq!(plan.settings.matches("directoryFilters").count(), 1, "{}", plan.settings);

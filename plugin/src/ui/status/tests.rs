@@ -172,3 +172,16 @@ fn daemon_mode_status_tooltip_always_carries_the_index_line() {
     show_status(&p, ROOT, "Bazel: synced", "x").unwrap();
     assert_eq!(host.status_items()[BAZEL_ITEM].tooltip.as_deref(), Some("x"));
 }
+
+#[test]
+fn go_driver_tooltip_lines() {
+    use gd_engine::gd_model_writers::go::DriverState;
+    let run = DriverState { pid: 1, start: 1000, ..DriverState::default() };
+    assert!(super::driver_line(&run, 1042).contains("loading packages through Bazel (42 s so far"));
+    assert!(super::driver_line(&run, 5000).contains("did not finish"));
+    let ok = DriverState { end: Some(1012), exit: Some(0), ..run.clone() };
+    assert_eq!(super::driver_line(&ok, 1072), "Go: packages driver OK, 60 s ago (12 s)");
+    let bad = DriverState { end: Some(1012), exit: Some(1), error: "found no labels".into(), ..run };
+    let l = super::driver_line(&bad, 1012);
+    assert!(l.contains("failed 0 s ago: found no labels") && l.contains("Self-Check"), "{l}");
+}

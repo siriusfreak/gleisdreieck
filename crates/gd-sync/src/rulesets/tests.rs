@@ -570,9 +570,16 @@ fn go_driver_needs_go_and_resolves_bazel_binary() {
 #[test]
 fn go_load_dirs_from_the_project_view() {
     let ex = |v: &str, excluded: bool| gd_projectview::Excludable { value: v.to_string(), excluded };
-    let mut view = gd_projectview::ProjectView::default();
-    view.directories =
-        vec![ex("svc/b/", false), ex("svc", false), ex("lib", false), ex("svc/x", true), ex("../up", false)];
+    let mut view = gd_projectview::ProjectView {
+        directories: vec![
+            ex("svc/b/", false),
+            ex("svc", false),
+            ex("lib", false),
+            ex("svc/x", true),
+            ex("../up", false),
+        ],
+        ..Default::default()
+    };
     assert_eq!(go_load_dirs(&view), ["lib", "svc"], "sorted, nested dirs folded, excluded and outside dirs dropped");
     view.directories.push(ex(".", false));
     assert!(go_load_dirs(&view).is_empty(), "the whole project: ./... unchanged");

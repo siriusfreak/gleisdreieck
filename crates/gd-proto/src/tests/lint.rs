@@ -364,6 +364,7 @@ fn every_wire_type_tolerates_unknown_and_missing_fields() {
         ScopeSuggestParams,
         RootPathParams,
         LabelsRootParams,
+        SelfCheckParams,
         EnsureLine,
     ];
     let strings = string_enums![

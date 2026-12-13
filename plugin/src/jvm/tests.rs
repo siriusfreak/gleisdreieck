@@ -290,3 +290,30 @@ fn jdtls_text_names_the_java_requirement() {
     assert_eq!(title, "Java language server is not running");
     assert!(body.contains("JDK 25") && body.contains("No language server available"));
 }
+
+#[test]
+fn gopls_running_without_the_packages_driver_is_reported_once() {
+    let c = caps(&["lsp:gopls"]);
+    let h = host(&c);
+    h.set_language_server_response(GOPLS, "x/ping", "null"); // gopls runs
+    h.add_file("/project/.bazelbsp/gopackagesdriver.sh", "#!/bin/sh\n");
+    let mut p = plugin(&c);
+    let t0 = 2_000_000_000u64; // ms
+    on_editor_focused_at(&mut p, &abs("go/app/app.go"), t0);
+    on_editor_focused_at(&mut p, &abs("go/app/app.go"), t0 + PROBE_GRACE_MS);
+    on_editor_focused_at(&mut p, &abs("go/app/app.go"), t0 + 2 * PROBE_GRACE_MS);
+    assert_eq!(titled(&h, GOPLS_NO_DRIVER_TITLE).len(), 1, "no driver run at all: once");
+
+    // The driver ran after the file was focused: nothing to say.
+    let h = host(&c);
+    h.set_language_server_response(GOPLS, "x/ping", "null");
+    h.add_file("/project/.bazelbsp/gopackagesdriver.sh", "#!/bin/sh\n");
+    h.add_file(
+        "/project/.bazelbsp/gopackagesdriver.state",
+        &format!("pid=1\nstart={}\nend={}\nexit=0\nargs=./...\nerror=\n", t0 / 1000 + 3, t0 / 1000 + 40),
+    );
+    let mut p = plugin(&c);
+    on_editor_focused_at(&mut p, &abs("go/app/app.go"), t0);
+    on_editor_focused_at(&mut p, &abs("go/app/app.go"), t0 + PROBE_GRACE_MS);
+    assert!(titled(&h, GOPLS_NO_DRIVER_TITLE).is_empty());
+}

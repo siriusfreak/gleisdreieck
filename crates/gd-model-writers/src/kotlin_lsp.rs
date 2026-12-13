@@ -248,3 +248,33 @@ pub fn looks_generated(text: &str) -> bool {
     }
     text.contains(&format!("\"{SDK_NAME}\"")) || text.contains(&format!("\"{KOTLIN_STDLIB_LIBRARY_NAME}\""))
 }
+
+/// OpenIDEA's root markers of kotlin-lsp (`languages/kotlin.toml`): the server of a file is rooted at the
+/// **outermost** directory between the project root and the file that holds one (`ide-lsp/src/launch.rs`
+/// `find_root`), else at the project root. `workspace.json` is not among them, and a built-in server's markers cannot
+/// be changed in settings, so a nested Gradle/Maven build file roots kotlin-lsp at its directory, where it imports
+/// that build and never sees the root `workspace.json`.
+pub const KOTLIN_LSP_ROOT_MARKERS: [&str; 5] =
+    ["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle", "pom.xml"];
+
+/// The directory kotlin-lsp is rooted at for the root-relative `file` (`""` = the project root) and the marker that
+/// put it there; `exists(dir/marker)` tells whether a root-relative file exists.
+pub fn kotlin_lsp_root(file: &str, exists: &dyn Fn(&str) -> bool) -> (String, Option<&'static str>) {
+    let mut dirs: Vec<&str> = Vec::new();
+    let mut d = file;
+    while let Some(i) = d.rfind('/') {
+        d = d.get(..i).unwrap_or_default();
+        dirs.push(d);
+    }
+    dirs.push("");
+    // Outermost first.
+    for dir in dirs.iter().rev() {
+        for m in KOTLIN_LSP_ROOT_MARKERS {
+            let rel = if dir.is_empty() { m.to_string() } else { format!("{dir}/{m}") };
+            if exists(&rel) {
+                return (dir.to_string(), Some(m));
+            }
+        }
+    }
+    (String::new(), None)
+}

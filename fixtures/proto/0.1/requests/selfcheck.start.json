@@ -1,0 +1,21 @@
+{
+  "d": 500,
+  "m": "selfcheck.start",
+  "p": {
+    "active": true,
+    "file": "go/app/app.go",
+    "grants": [
+      "lsp:gopls",
+      "!lsp:java-analyzer"
+    ],
+    "host": "1.21",
+    "nudges": [],
+    "plugin_version": "0.1.4",
+    "reveal": false,
+    "root": "/src/mono/app",
+    "servers": [
+      "gopls=running"
+    ]
+  },
+  "x": 0
+}

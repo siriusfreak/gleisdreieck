@@ -498,8 +498,12 @@ fn nudge_jdtls(p: &Gleisdreieck, root: &str) {
     }
     let Some(project) = host::project_of(root) else { return };
     let params = serde_json::json!({ "uri": file_uri(&gd_core::paths::join(root, ".project")) }).to_string();
-    if let Err(e) = project.language_server_notify("jdtls", "java/projectConfigurationUpdate", Some(&params)) {
-        host::log(LogLevel::Debug, &format!("gleisdreieck: jdtls nudge: {e}"));
+    match project.language_server_notify("jdtls", "java/projectConfigurationUpdate", Some(&params)) {
+        Ok(()) => crate::selfcheck::record_nudge("jdtls java/projectConfigurationUpdate: sent".into()),
+        Err(e) => {
+            crate::selfcheck::record_nudge(format!("jdtls java/projectConfigurationUpdate: {e}"));
+            host::log(LogLevel::Debug, &format!("gleisdreieck: jdtls nudge: {e}"));
+        }
     }
 }
 

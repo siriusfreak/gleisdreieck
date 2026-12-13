@@ -193,6 +193,40 @@ pub fn configure_go(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> Resul
     }
 }
 
+/// `selfcheck.start` of a daemon-mode root ("Bazel: Run Self-Check"); an older daemon gets an update hint.
+pub fn self_check(
+    p: &mut Gleisdreieck,
+    ctx: &Invocation,
+    root: &str,
+    params: &m::SelfCheckParams,
+) -> Result<Option<String>, Error> {
+    use gd_engine::{Level, UiAction};
+    let mut budget = IpcBudget::command();
+    let client = client_of(p, root)?;
+    let r = client.with(|c| c.call::<m::SelfCheckStart>(params, &mut budget));
+    want_tick(p, root, ctx, super::TICK_FAST_MS);
+    match r {
+        Ok(job) => Ok(Some(job.to_string())),
+        Err(super::client::CallError::Rpc(e)) => {
+            let (body, actions) = match e.code {
+                gd_proto::ErrorCode::UnknownMethod => (
+                    "This gleisdreieck-daemon is older than the plugin and has no self-check. Update \
+                     gleisdreieck-daemon to the plugin's version."
+                        .to_string(),
+                    vec![UiAction::new("How to install", cmd::INSTALL_HELP)],
+                ),
+                gd_proto::ErrorCode::Denied | gd_proto::ErrorCode::Untrusted => {
+                    (format!("{}.", e.msg), vec![UiAction::new("Grant access", cmd::OPEN_PERMISSIONS)])
+                }
+                _ => (e.msg.clone(), Vec::new()),
+            };
+            crate::effects::notify(Some(root), true, Level::Warning, "Self-check not started", &body, &actions);
+            Ok(None)
+        }
+        Err(e) => Err(Error::Failed(e.to_string())),
+    }
+}
+
 /// `gensrc.check` of a daemon-mode root (editor budget): the labels whose generated code is not built among the
 /// owners of a root-relative file and their direct dependencies; empty when the daemon cannot answer in time.
 pub fn gensrc_missing(p: &mut Gleisdreieck, root: &str, rel: &str) -> Vec<String> {
