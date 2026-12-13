@@ -1,0 +1,3 @@
+# scripts and tools/lsp-probe write .e2e.bazelrc (gitignored), e.g.
+#   startup --output_user_root=/tmp/gd-e2e-bazel
+try-import %workspace%/.e2e.bazelrc
