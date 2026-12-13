@@ -62,7 +62,6 @@
           ]
         },
         "go_driver": {
-          "query_scope": "//... - //broken/...",
           "rules_go": "rules_go"
         },
         "java": {
