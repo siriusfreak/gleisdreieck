@@ -74,6 +74,9 @@ pub struct World {
 /// Groups the model's modules into classpath worlds (see the module docs). `exists` filters roots and jars that are
 /// not on disk (a missing entry is a popup in java-analyzer).
 pub fn worlds(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Vec<World> {
+    if m.modules.is_empty() {
+        return flat_world(m, exists).into_iter().collect();
+    }
     let libs: HashMap<&str, &JvmLibrary> = m.libraries.iter().map(|l| (l.name.as_str(), l)).collect();
     let default_level = m.java_level.as_deref().and_then(level_number);
     let key_of = |x: &JvmModule| -> (BTreeSet<String>, Option<u32>) {
@@ -158,6 +161,30 @@ pub fn worlds(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Vec<World> {
         w.dependencies = deps.into_iter().collect();
     }
     out
+}
+
+/// One world of the flat model (no modules: a very large Java-only model): every source root, every library in
+/// `.classpath` order except module output jars.
+fn flat_world(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Option<World> {
+    let mut w = World {
+        name: "bazel".into(),
+        level: m.java_level.as_deref().and_then(level_number),
+        members: 1,
+        ..World::default()
+    };
+    for r in &m.source_roots {
+        let p = if r.path.is_empty() { "." } else { r.path.as_str() };
+        if exists(p) {
+            if r.test { w.test_sources.push(p.to_string()) } else { w.sources.push(p.to_string()) }
+        }
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for l in m.libraries.iter().filter(|l| l.origin != LibOrigin::Module) {
+        if l.class_jar.ends_with(".jar") && exists(&l.class_jar) && seen.insert(&l.class_jar) {
+            w.classpath.push(l.class_jar.clone());
+        }
+    }
+    (!w.sources.is_empty() || !w.test_sources.is_empty()).then_some(w)
 }
 
 fn q(s: &str) -> String {
@@ -351,6 +378,24 @@ mod tests {
         // No source roots at all: no file.
         let empty = JvmModel { modules: vec![module("x", &["gone"], &[], &[])], ..JvmModel::default() };
         assert!(java_analyzer_toml(&empty, &|p| p != "gone").is_none());
+    }
+
+    #[test]
+    fn a_model_without_modules_is_one_flat_world() {
+        use gd_sync::model::SourceRoot;
+        let mut m = model();
+        m.modules.clear();
+        m.source_roots = vec![
+            SourceRoot { path: "java".into(), ..SourceRoot::default() },
+            SourceRoot { path: "javatests".into(), test: true, ..SourceRoot::default() },
+        ];
+        let ws = worlds(&m, &|_| true);
+        assert_eq!(ws.len(), 1);
+        assert_eq!(
+            (ws[0].sources.as_slice(), ws[0].test_sources.as_slice()),
+            (&["java".to_string()][..], &["javatests".to_string()][..])
+        );
+        assert_eq!(ws[0].classpath.len(), 4);
     }
 
     #[test]

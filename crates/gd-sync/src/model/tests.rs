@@ -1217,9 +1217,11 @@ fn targets_sharing_a_directory_are_one_module() {
     );
     let java = j.modules.iter().find(|m| m.name == "java").expect("java module");
     assert!(java.kotlin.is_none());
-    // no modules without Kotlin in the project
+    // Java only: modules too (java-analyzer's classpath worlds), without Kotlin settings; no workspace.json
     let f = Fixture::new(ws_multilang(), vec!["//java:binary".into()], -1);
-    assert!(build(&f.inputs(), &BTreeMap::new()).java.unwrap().modules.is_empty());
+    let j = build(&f.inputs(), &BTreeMap::new()).java.unwrap();
+    assert!(!j.kotlin_present && !j.modules.is_empty());
+    assert!(j.modules.iter().all(|m| m.kotlin.is_none()));
 }
 
 #[test]

@@ -1206,8 +1206,12 @@ fn build_jvm(
         gensrc_libs.insert(m.label.clone(), names);
     }
     let toolchain_level = toolchain_source_level(g);
-    // Per-module view: kotlin-lsp's workspace.json (Kotlin present) and java-analyzer's classpath worlds.
-    let modules_out = {
+    // Per-module view: kotlin-lsp's workspace.json (Kotlin present) and java-analyzer's classpath worlds. A Java-only
+    // model above [`JAVA_ONLY_MODULES_MAX`] module targets skips it (the per-module closures cost tens of MiB at 50k
+    // targets, D12); java-analyzer then gets one flat world.
+    let modules_out = if !kotlin_present && modules.len() > JAVA_ONLY_MODULES_MAX {
+        Vec::new()
+    } else {
         let cx = LspCx {
             g,
             module_labels: &module_labels,
@@ -1226,6 +1230,9 @@ fn build_jvm(
         modules: modules_out,
     })
 }
+
+/// Above this many module targets a Java-only model has no [`JvmModel::modules`].
+pub const JAVA_ONLY_MODULES_MAX: usize = 5_000;
 
 /// The source root of a workspace-relative file: its nearest ancestor directory among `roots`.
 fn root_of<'a>(roots: &HashSet<&'a str>, file: &str) -> Option<&'a str> {
