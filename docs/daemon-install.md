@@ -20,12 +20,13 @@ Contents: [What gets installed](#what-gets-installed) · [Install](#install) · 
 
 ## What gets installed
 
-Two files, always in the **same directory**:
+Three files, always in the **same directory**:
 
 | File | What it is | Changes |
 |---|---|---|
 | `gleisdreieck-daemon` | The small **launcher**. This is the program OpenIDEA starts and pins by hash. It finds `gleisdreieckd` next to itself and runs it. | Practically never. It is released once as `launcher-v1`. Every release ships the same bytes. |
 | `gleisdreieckd` | The **engine**: index, Bazel orchestration, RPC server. | Every release. Replacing it never requires approving anything again. |
+| `gopackagesdriver` (since 0.1.4) | A 30-line shell script. gopls runs a program of this name found on `PATH` when `GOPACKAGESDRIVER` is not set; in a Bazel workspace synced by gleisdreieck it runs that workspace's `.bazelbsp/gopackagesdriver.sh`, elsewhere it answers "not handled" and gopls uses `go list` ([user guide › Go](user-guide.md#go-gopls-and-rules_go)). | When its text changes. An existing `gopackagesdriver` that is not gleisdreieck's is never replaced. The daemon also installs it into `~/.local/bin` after a Go sync if gopls would not find it; `gleisdreieck-daemon install-gopackagesdriver [--bin-dir D]` does it by hand; `GLEISDREIECK_GOPACKAGESDRIVER=off` turns it off. |
 
 Supported platforms:
 

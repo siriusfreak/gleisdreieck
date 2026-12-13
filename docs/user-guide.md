@@ -126,6 +126,13 @@ Frameworks › Language Servers:
   jdtls 1.63 and later needs a **JDK 25** to start (the project can still target an older Java); with an older JDK
   its status in Language Servers says "jdtls needs JDK 25 or newer" and Java files report "No language server
   available". Install a JDK 25, or pick one in Settings › Languages & Frameworks › Java › Language Server › JDK.
+- **java-analyzer** (OpenIDEA's own Java server, the default on recent builds; jdtls is then only a fallback) reads the
+  generated `java-analyzer.toml` (gleisdreieck-daemon only). It holds one module per *classpath world*: the targets
+  grouped by the `rules_jvm_external` repositories of their libraries (`maven`, `maven_teamcity`, …) and Java level,
+  so each world resolves its own artifact versions. Source roots include `.bazelbsp/gensrc`; Maven jars get their
+  `-sources.jar` (rules_jvm_external keeps it next to the jar); the JDK is the Bazel Java toolchain's. java-analyzer
+  re-imports the file by itself after every sync. It does not read `.kt` files: Java code sees Kotlin classes only
+  through their jars after *Build and Sync*.
 - **kotlin-lsp** (JetBrains Kotlin LSP) reads the generated `workspace.json`, written when the project has Kotlin
   targets. Other Kotlin servers (kotlin-language-server, kmp-lsp) cannot read it.
 
@@ -154,7 +161,11 @@ Notes:
   the old model; the plugin warns and *Stop ignoring them* adds `!/…` lines. `workspace.json` may stay ignored:
   kotlin-lsp watches it itself.
 - A `pom.xml`, `build.gradle*`, `settings.gradle*` or `.idea/modules.xml` makes the servers import that build instead,
-  for its directory (at the root: for everything). The plugin warns about them.
+  for its directory (at the root: for everything). The plugin warns about them. For kotlin-lsp this also holds for a
+  build file **in a subdirectory** (a TeamCity plugin with its own `pom.xml`): OpenIDEA starts kotlin-lsp for files
+  below it in that directory, where it never sees the root `workspace.json`. The sync reports it once ("Kotlin: some
+  modules are outside kotlin-lsp's Bazel model", state `blocked`); rename or remove those build files, or exclude
+  their directories. A setting cannot change this (OpenIDEA ignores `rootMarkers` for built-in servers).
 - kotlin-lsp keeps its index under `~/Library/Caches/JetBrains/IntelliJServer` (macOS); the first import of a large
   project takes a while and several GB of memory.
 
@@ -203,74 +214,51 @@ differ, the status says *Bazel: language servers out of date* with the changed f
 
 ## Go (gopls and rules_go)
 
-In a rules_go workspace gopls cannot load packages on its own (there is usually no `go.mod` for the Bazel targets), so
-*Go to Declaration* across packages fails ("Cannot find declaration to go to") and Go files show unresolved imports.
-gopls needs rules_go's **packages driver**, set through `GOPACKAGESDRIVER`.
+In a rules_go workspace gopls cannot load packages on its own: import paths need not match directories and external
+modules come from Bazel, so without help every non-stdlib import is red. gopls needs rules_go's **packages driver**.
+With gleisdreieck-daemon 0.1.4 this needs **no click, no setting and no reopen**:
 
-What the plugin does:
+1. install.sh and Homebrew install `gopackagesdriver` next to the daemon (`~/.local/bin` or `$(brew --prefix)/bin`),
+   and every sync of a Go workspace installs or refreshes it in `~/.local/bin` when gopls would not find it. gopls (all
+   go/packages tools) runs a program of that name found on `PATH` when `GOPACKAGESDRIVER` is unset, and OpenIDEA starts
+   language servers with `~/.local/bin` and `/opt/homebrew/bin` on the search path.
+2. That shim looks for a Bazel workspace synced by gleisdreieck from the directory gopls runs it in (walking up to the
+   nearest `MODULE.bazel`/`WORKSPACE`). There it runs the workspace's `.bazelbsp/gopackagesdriver.sh`; anywhere else it
+   answers "not handled" and gopls uses `go list` as before (your other Go projects are unaffected;
+   `GLEISDREIECK_GOPACKAGESDRIVER=off` turns it off).
+3. Every sync of a Go workspace writes `.bazelbsp/gopackagesdriver.sh` (executable) and `.bazelbsp/go-packages` (the
+   synced Go packages). The script runs `bazel run <the sync's flags> @rules_go//go/tools/gopackagesdriver` (with
+   `bazel_binary` of the project view when set), reading `.bazelbsp/flags` each time, so gopls sees the sync's
+   configuration (`//go:build` tags via `GOTAGS`, `select()`) and Bazel keeps its analysis cache.
+4. gopls' first load (`./...` from the project root) is answered for the synced Go packages only: rules_go would
+   otherwise query every package below the root, which fails as a whole on one package that does not load. Above 3000
+   packages it loads only `builtin`, and gopls loads each file's package when you open it. The first load also builds
+   the driver: about a minute; the Bazel status tooltip shows "gopls is loading packages through Bazel".
 
-1. The sync detects Go: rules_go found by the rule-set detection, or `go_*` targets in the index. It also determines
-   rules_go's repository name as the root module sees it: the `bazel_dep(name = "rules_go")` in `MODULE.bazel` (or its
-   `repo_name`, e.g. `io_bazel_rules_go`), else the repository mapping; `io_bazel_rules_go` in a `WORKSPACE` setup.
-2. While `GOPACKAGESDRIVER` is not configured, the first such sync shows **one** notification, *Go navigation needs
-   the rules_go packages driver*, with [Configure Go]. It is not shown again for the project once it was shown, or
-   once a driver is configured; the command *Bazel: Configure Go Packages Driver (gopls)* (Tools menu) does the same
-   at any time.
-3. *Configure Go* writes `.bazelbsp/gopackagesdriver.sh`:
+When something fails, the script logs Bazel's output to `.bazelbsp/gopackagesdriver.log` (rotated at 1 MB), records
+the last run in `.bazelbsp/gopackagesdriver.state`, and gives gopls the driver's own error instead of an empty answer
+(gopls used to show only "packages.Load error: unexpected end of JSON input"). The status tooltip shows the last
+error; *Bazel: Run Self-Check* runs the driver exactly like gopls and reports it.
 
-   ```bash
-   #!/usr/bin/env bash
-   # …reads .bazelbsp/flags (the sync's sync_flags + build_flags, one per line) into flags=(…)…
-   exec bazel run "${flags[@]}" --tool_tag=gleisdreieck:gopackagesdriver -- @rules_go//go/tools/gopackagesdriver "$@"
-   ```
+**When a setting is still needed.** If another program named `gopackagesdriver` comes first on `PATH`, the plugin
+never replaces it; the sync then sets `GOPACKAGESDRIVER` (and `GOROOT`, the Bazel Go SDK) in `.openidea/settings.toml`
+itself and shows **one** "reopen the project once" notice: OpenIDEA reads that file only when a project opens. A
+`GOPACKAGESDRIVER` of your own (in `[languages.go.modules.env]` or `[languageServers.gopls.env]`) is always kept.
+*Bazel: Configure Go Packages Driver (gopls)* writes the same settings by hand.
 
-   (with `bazel_binary` of the project view instead of `bazel` when it is set), makes it executable, and adds to
-   `.openidea/settings.toml`:
+**gopls started before the driver existed** (a project opened before the first sync, or before the daemon update)
+keeps the packages it loaded with `go list`: restart gopls once from the language-server status (or reopen the
+project). Later syncs need no restart; a changed `build_flags` reaches already loaded packages after a restart.
 
-   ```toml
-   [languages.go.modules.env]
-   GOPACKAGESDRIVER = "/absolute/path/to/project/.bazelbsp/gopackagesdriver.sh"
-   GOROOT = "<output base>/external/rules_go++go_sdk+…"   # the Go SDK of the sync
+rules_go's own variables pass through unchanged (set them in `[languages.go.modules.env]` or the IDE's environment):
+`GOPACKAGESDRIVER_BAZEL`, `GOPACKAGESDRIVER_BAZEL_FLAGS` (startup flags), `GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS`,
+`GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS`. `GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` is ignored: with it rules_go turns `./...`
+and `builtin` into queries that match nothing. Every gopls request runs Bazel, so it waits while a sync or build
+holds Bazel's lock.
 
-   [languageServers.gopls.settings]
-   directoryFilters = ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-<workspace dir>", "-.bazelbsp"]
-   ```
-
-   Your other settings, comments and own `directoryFilters` entries are kept; a `GOPACKAGESDRIVER` of your own (also in
-   `[languageServers.gopls.env]`) is never replaced. *Bazel: Apply Recommended IDE Settings…* includes the same keys.
-   The script reads `.bazelbsp/flags` every time gopls runs it: the driver's `bazel run`, its build
-   (`GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS`), its query (starlark flags only) and its build tags (`GOTAGS` from
-   `--@rules_go//go/config:tags=`) follow the project view's `build_flags`, so gopls sees the files of the sync's
-   configuration (`//go:build` tags, `select()`) and Bazel keeps its analysis cache. Changing `build_flags` needs no
-   reopen; restart gopls to drop the packages it already loaded. `GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` comes from the
-   project view's `directories:`.
-4. **Reopen the project** (close it and open it again). OpenIDEA reads `.openidea/settings.toml` only when a project
-   opens ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)), and a plugin cannot reopen it for you.
-
-Making the script executable: with gleisdreieck-daemon the daemon writes it with mode 0755. In the in-IDE engine the
-plugin runs `/bin/chmod 755 .bazelbsp/gopackagesdriver.sh` in the project root when you granted the optional
-`process:/bin/chmod` permission; otherwise the notification shows the command to run in a terminal, for example
-`chmod 755 /path/to/project/.bazelbsp/gopackagesdriver.sh`. (OpenIDEA pins `/bin/chmod` by its content; after an OS
-update that replaces it, approve the permission again or run the command yourself.)
-
-Later syncs keep the script current: when rules_go's repository name or `bazel_binary` changes, or when `.bazelbsp/`
-was deleted while the settings still point at the script. A sync never creates the script before you configured it.
-
-The driver passes rules_go's own variables through unchanged; set them next to `GOPACKAGESDRIVER` in
-`[languages.go.modules.env]` (or in the environment the IDE starts with): `GOPACKAGESDRIVER_BAZEL` (Bazel program of the
-driver's own query and build), `GOPACKAGESDRIVER_BAZEL_FLAGS` (startup flags), `GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS`,
-`GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` (limits the packages it considers; useful in big monorepos) and
-`GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS`. Every gopls request runs Bazel, so it waits while a sync or build holds Bazel's
-lock.
-
-*Add Generated Files to .gitignore* lists `/.bazelbsp/` and, once it holds this machine's driver path,
-`/.openidea/settings.toml`. If your team commits `.openidea/settings.toml`, remove that line again and keep
-`GOPACKAGESDRIVER` out of the shared file (the value must be an absolute path, so it differs per machine).
-
-**Manual setup** (without the plugin's action): create an executable script with the `exec bazel run …` line above
-(use `@io_bazel_rules_go//…` when that is rules_go's name in your workspace), then put its absolute path into
-`[languages.go.modules.env] GOPACKAGESDRIVER` of `.openidea/settings.toml` (or Settings › Language Servers › gopls ›
-Environment) and reopen the project. rules_go must be visible to the root module (a direct `bazel_dep`).
+Without gleisdreieck-daemon (in-IDE engine) the old flow applies: one notification with [Configure Go], which writes
+the script and the settings (making the script executable needs the optional `process:/bin/chmod` grant, or the
+`chmod 755 …` command it shows), then reopen the project.
 
 ## Editing Bazel files
 
@@ -397,16 +385,41 @@ Most limitations need changes in OpenIDEA's plugin API. They are filed upstream;
 - The daemon binaries are **not signed by Apple**; use `install.sh` or Homebrew on macOS (see
   [`daemon-install.md`](daemon-install.md)).
 
+## Self-check and Language Support Status
+
+*Bazel: Run Self-Check* (Tools menu; needs gleisdreieck-daemon) tests the setup with what is installed, on the file in
+the focused editor. Each check says PASS, FAIL, SKIP or INFO, how long it took, and what to do:
+
+- environment: plugin and daemon versions, Bazel, the grants, which language servers run (with `lsp:<server>`);
+- the last sync and every language-server file (`.classpath`, `workspace.json`, `java-analyzer.toml`, the Go files):
+  size, age, counts (modules, libraries, source roots);
+- the focused file: its Bazel targets, which `.classpath` source folder, `workspace.json` module and
+  `java-analyzer.toml` module contain it, where OpenIDEA starts kotlin-lsp for it, and for Go whether its package was
+  synced;
+- Go: which `gopackagesdriver` gopls finds, its last run, and the driver run exactly like gopls (`./... builtin` and
+  `file=<the file>`): exit code, answer size, packages, error;
+- java-analyzer and kotlin-lsp from the IDE's tools directory, started headless on the project (kotlin-lsp with its
+  own state directory, so the IDE's server is not disturbed): errors in the file, Go to Definition of its first
+  non-JDK import, problems the server reported while importing;
+- the plugin's reload requests (kotlin-lsp `reloadWorkspace`, jdtls) and their answers.
+
+The result is a notification with *Open report* (`.bazelbsp/self-check.md`, with names) and *Copy report*: a short text
+(at most 20 KB) for a bug report. It contains no source code and no environment values, and paths, labels and names
+are replaced by short hashes (`<root>/#1a2b3c4d.java`). Run it again after a fix to confirm it.
+
+*Bazel: Language Support Status* is the quick form: only the files and their state, no Bazel run and no servers.
+
 ## Troubleshooting
+
+- **First**: run *Bazel: Run Self-Check* with the problem file focused, and attach *Copy report* to a bug report.
 
 - **Nothing happens on open**: check that the project root has `MODULE.bazel`/`WORKSPACE`, and that `process:bazel` or
   `process:bazelisk` is granted (*Bazel: Grant Permissions…*). *Bazel: Status…* shows the state.
 - **"bazel not found"**: the IDE's `PATH` may differ from your shell's (an IDE started from the Dock on macOS). Choose
   the program file for the permission in Settings › Plugins.
-- **Go: "Cannot find declaration to go to", Go files red**: run *Bazel: Configure Go Packages Driver (gopls)* and
-  reopen the project ([Go](#go-gopls-and-rules_go)). Still failing: run `.bazelbsp/gopackagesdriver.sh` in a terminal
-  with an empty JSON request (`echo '{}' | .bazelbsp/gopackagesdriver.sh file=main.go`) to see Bazel's error, e.g. an
-  unknown `@rules_go` repository.
+- **Go: "Cannot find declaration to go to", Go files red**: sync, then restart gopls once if it was running before
+  ([Go](#go-gopls-and-rules_go)). "Error loading workspace": the status tooltip and `.bazelbsp/gopackagesdriver.log`
+  have the driver's error; the self-check runs the driver like gopls.
 - **Java/Kotlin: Go to Definition does nothing, or "No language server available"**: check, in order: the status
   tooltip (query-only sync? which grant is missing, [above](#which-fsread-grant)); Settings › Languages & Frameworks ›
   Language Servers (is jdtls or kotlin-lsp installed and running? jdtls needs JDK 25); *Bazel: Regenerate Language

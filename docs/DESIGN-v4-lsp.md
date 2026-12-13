@@ -374,6 +374,25 @@ Host changes for M-A: **none required.** N7 makes GOROOT live. Until then: "Conf
 - Only main-repository targets are materialised; external generated JVM code keeps its jar. The caps are the defaults
   of §2.1 (not yet settings).
 
+**Zero-touch follow-up (0.1.4, 2026-12-13).** User feedback on 0.1.3: after a sync every non-stdlib Go import was red
+(gopls running, no driver), java-analyzer, not jdtls, served Java, and kotlin-lsp resolved nothing. Changes:
+- **Go needs no setting** (research/go-zero-touch.md): gopls runs a `gopackagesdriver` found on `PATH` when
+  `GOPACKAGESDRIVER` is unset, and OpenIDEA's server `PATH` always includes `~/.local/bin` and `/opt/homebrew/bin`. A
+  global shim (`packaging/shim/gopackagesdriver`; tarball, install.sh, Homebrew; the daemon installs or refreshes it
+  after a Go sync; `gleisdreieckd install-gopackagesdriver`) runs a synced workspace's `.bazelbsp/gopackagesdriver.sh`
+  and answers `NotHandled` elsewhere. Every Go sync writes the script and `.bazelbsp/go-packages`; Configure Go stays
+  for the in-IDE engine and for manual use. Only when another `gopackagesdriver` comes first does the sync write
+  `GOPACKAGESDRIVER` into settings.toml itself, with one "reopen once" notice.
+- **§2.4 item 2 is reverted:** `GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE` made rules_go answer gopls' initial `./... builtin`
+  with an empty stdout ("unexpected end of JSON input"). The script translates `./...` into the synced Go packages,
+  logs to `.bazelbsp/gopackagesdriver.log`, records `.bazelbsp/gopackagesdriver.state` (status tooltip, self-check) and
+  turns an empty answer into exit 1 with the driver's own error.
+- **WP48 java-analyzer** landed in 0.1.4 (research/java-analyzer.md): `java-analyzer.toml` with classpath worlds; no
+  reload method exists, the server watches the file. JVM modules are computed for Java-only models too.
+- **Observability:** *Bazel: Run Self-Check* (`selfcheck.start`) and *Bazel: Language Support Status*; channel state
+  `blocked` for kotlin-lsp modules below a nested Gradle/Maven file (host requests N8/N9 in UPSTREAM.md); a
+  "gopls runs without the driver" notice with `lsp:gopls`.
+
 ### M-B: Java per module (both servers), proto, Python
 
 | WP | Scope | Owns | Acceptance |

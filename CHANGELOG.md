@@ -4,6 +4,28 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## Unreleased (0.1.4)
+
+Language support without extra steps: open the project, sync, and Go, Java and Kotlin navigation work.
+
+- **Go without Configure Go or a reopen** (gleisdreieck-daemon): the daemon release ships `gopackagesdriver`, a shim
+  that gopls finds on `PATH` and that runs a synced workspace's `.bazelbsp/gopackagesdriver.sh` (other Go projects
+  fall back to `go list`). Every sync writes the script; the daemon installs the shim into `~/.local/bin` if gopls
+  would not find it. A gopls started before the first sync needs one restart (a notice says so with `lsp:gopls`).
+- **Go: "packages.Load error: unexpected end of JSON input" fixed.** The driver no longer sets a query scope (rules_go
+  then answered gopls' first load with nothing), loads the synced Go packages instead of every package below the root,
+  logs to `.bazelbsp/gopackagesdriver.log` and reports the driver's real error to gopls and in the status tooltip.
+- **Java on java-analyzer** (OpenIDEA's default Java server on recent builds): the sync writes `java-analyzer.toml`
+  with one module per classpath world (per `rules_jvm_external` repository set and Java level), generated sources,
+  Maven sources and the Bazel JDK. `.classpath` stays for jdtls.
+- **Bazel: Run Self-Check** tests the setup on the focused file (model coverage, the Go driver run like gopls,
+  java-analyzer/kotlin-lsp started headless) and copies a short, privacy-safe report. **Bazel: Language Support
+  Status** is the quick form.
+- **Kotlin:** a `pom.xml`/`build.gradle*` in a subdirectory makes OpenIDEA start kotlin-lsp there, without
+  `workspace.json`; the sync now reports it (state `blocked`).
+- Packaging: `icons/test.svg`, `icons/package.svg` and the `bazel_rdeps` MCP tool were missing from the 0.1.3 package.
+- New optional grants `lsp:java-analyzer` and `lsp:gopls` (status checks only).
+
 ## 0.1.3 — 2026-12-13
 
 Plugin `gleisdreieck.bazel` 0.1.3 and gleisdreieck-daemon 0.1.3 (launcher-v1 unchanged): milestone M-A of
