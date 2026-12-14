@@ -968,6 +968,23 @@ directoryFilters = [\"-node_modules\", \"-bazel-bin\"]
     assert!(settings_toml_patch(Some(blank), &r).unwrap().contains("/ws/.bazelbsp/gopackagesdriver.sh"));
     assert_eq!(go::configured_driver(None), None);
     assert_eq!(go::configured_driver(Some("not [toml")), None);
+
+    // GOROOT goes with our driver; a GOROOT of the user's own is never replaced, a Bazel SDK of an earlier sync is.
+    let mut with_root = r.go_only();
+    with_root.go_root = Some("/ob/external/rules_go++go_sdk+go_sdk".into());
+    let out = settings_toml_patch(None, &with_root).unwrap();
+    assert!(out.contains("GOROOT = \"/ob/external/rules_go++go_sdk+go_sdk\""), "{out}");
+    for own in [
+        "[languages.go.modules.env]\nGOROOT = \"/usr/local/go\"\n",
+        "[languageServers.gopls]\nenv = { GOROOT = \"/usr/local/go\" }\n",
+    ] {
+        let out = settings_toml_patch(Some(own), &with_root).unwrap();
+        assert!(!out.contains("go_sdk") && out.contains("/usr/local/go"), "{out}");
+        assert!(out.contains("/ws/.bazelbsp/gopackagesdriver.sh"), "{out}");
+    }
+    let ours = "[languages.go.modules.env]\nGOROOT = \"/old/external/go_sdk\"\n";
+    let out = settings_toml_patch(Some(ours), &with_root).unwrap();
+    assert!(out.contains("GOROOT = \"/ob/external/rules_go++go_sdk+go_sdk\""), "{out}");
 }
 
 #[test]

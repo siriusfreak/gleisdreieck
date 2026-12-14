@@ -1,6 +1,6 @@
 //! "Bazel: Run Self-Check" (`selfcheck.start`): active checks of a root's language-server setup, run with what is
 //! installed (the daemon, the generated files, the IDE's language servers), each PASS/FAIL/SKIP/INFO with its time,
-//! the reason and a fix hint.
+//! a fixed status code and a fix hint.
 //!
 //! 1. Environment: versions, grants and the servers the plugin sees running (from the plugin).
 //! 2. Sync and model files: the language-server state, each generated file (size, counts) and which of them cover
@@ -13,21 +13,28 @@
 //!    first non-JDK import, import problems the server reported.
 //! 5. The plugin's nudge results.
 //!
-//! Output: `.bazelbsp/self-check.md` (local, with names) and `.bazelbsp/self-check.txt` (to paste into a bug report:
-//! ≤ 20 KB, no source text, no environment values, paths/labels/symbols hashed unless `reveal`).
+//! Two reports, built from different fields of a [`Check`]:
+//! - `.bazelbsp/self-check.md` ("Open report", stays local): everything, with real names, raw diagnostics, server
+//!   messages and stderr lines ([`Check::detail`]).
+//! - `.bazelbsp/self-check.txt` ("Copy report", meant for a public bug report): an allow-list. It is rendered only
+//!   from fields that cannot carry a project's names: the fixed title and hint (`&'static str` from this file), the
+//!   status code (a fixed `&'static str`), and [`Fact`]s, whose values are numbers, yes/no, fixed words chosen in
+//!   code, public tool versions reduced to digits and dots ([`Version`]) and paths reduced to a hash ([`Hashed`]).
+//!   No free text reaches it: module, symbol, target, repository and file names and diagnostics are never facts.
 
 use super::{Ctx, action};
 use crate::lanes::Audience;
 use gd_model_writers::{go, java_analyzer, kotlin_lsp};
-use gd_proto::methods::SelfCheckParams;
+use gd_proto::methods::{SELF_CHECK_GRANTS, SELF_CHECK_SERVERS, SelfCheckParams};
 use gd_proto::{JobKind, Level, Priority};
+use gd_sync::config::{ChannelState, LspState};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Report files (root-relative).
 pub const REPORT_MD: &str = ".bazelbsp/self-check.md";
-/// The redacted text to copy.
+/// The shareable text to copy.
 pub const REPORT_TXT: &str = ".bazelbsp/self-check.txt";
 /// Upper bound of the copied text.
 pub const MAX_TXT: usize = 20 * 1024;
@@ -56,34 +63,103 @@ impl Status {
     }
 }
 
+/// A public tool's version reduced to its leading `digits.digits…` (≤ 24 characters); anything else is dropped, so a
+/// custom build string cannot carry a name. Empty = unknown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version(String);
+
+impl Version {
+    /// The first run of digits and dots in `s` that starts with a digit.
+    pub fn of(s: &str) -> Version {
+        let start = s.find(|c: char| c.is_ascii_digit());
+        let v: String = start
+            .map(|i| s.get(i..).unwrap_or_default().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect())
+            .unwrap_or_default();
+        Version(v.trim_end_matches('.').chars().take(24).collect())
+    }
+}
+
+/// A path reduced to `#<8 hex digits>` (plus the extension when it is a well-known source or build file type).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hashed(String);
+
+impl Hashed {
+    /// Extensions kept after the hash (fixed; anything else is dropped).
+    const EXTENSIONS: [&'static str; 16] = [
+        "java", "kt", "kts", "go", "py", "proto", "bzl", "bazel", "toml", "json", "sh", "xml", "jar", "srcjar",
+        "scala", "md",
+    ];
+
+    /// Hashes `path` (`fnv1a64`, low 32 bits): stable, so two facts about one path match.
+    pub fn of(path: &str) -> Hashed {
+        let name = gd_core::paths::file_name(path);
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e)
+            .and_then(|e| Self::EXTENSIONS.iter().find(|k| k.eq_ignore_ascii_case(e)).copied());
+        let h = format!("#{:08x}", gd_core::fnv1a64(path.as_bytes()) as u32);
+        Hashed(match ext {
+            Some(e) => format!("{h}.{e}"),
+            None => h,
+        })
+    }
+}
+
+/// One shareable fact. Keys and [`Fact::Code`] values are fixed strings from code; nothing here is free text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fact {
+    /// Starts a new line in the copied report with a fixed label (`.classpath`, `gopls`).
+    Line(&'static str),
+    /// A count, size, duration or exit code.
+    Num(&'static str, i64),
+    /// Yes/no.
+    Flag(&'static str, bool),
+    /// One of a fixed set of words.
+    Code(&'static str, &'static str),
+    /// A public tool's version.
+    Version(&'static str, Version),
+    /// A path, hashed.
+    Path(&'static str, Hashed),
+}
+
+fn num<T: TryInto<i64>>(key: &'static str, v: T) -> Fact {
+    Fact::Num(key, v.try_into().unwrap_or(i64::MAX))
+}
+
 /// One check.
 #[derive(Debug, Clone)]
 pub struct Check {
-    /// Title.
-    pub title: String,
+    /// Fixed title.
+    pub title: &'static str,
+    /// Fixed status code (`GO_DRIVER_EMPTY_OUTPUT`, `KT_FILE_NOT_IN_MODULE`).
+    pub code: &'static str,
     /// Outcome.
     pub status: Status,
     /// Time taken.
     pub ms: u128,
-    /// Facts (with real names; redacted for the text report).
+    /// Shareable facts (the copied report).
+    pub facts: Vec<Fact>,
+    /// Details with real names, diagnostics and server output (the opened report only).
     pub detail: Vec<String>,
-    /// What to do when it failed.
-    pub hint: String,
+    /// Fixed fix hint.
+    pub hint: &'static str,
 }
 
-struct Run {
-    checks: Vec<Check>,
-}
-
-impl Run {
-    fn add(&mut self, title: &str, t0: Instant, status: Status, detail: Vec<String>, hint: &str) {
-        self.checks.push(Check {
-            title: title.to_string(),
-            status,
-            ms: t0.elapsed().as_millis(),
-            detail,
-            hint: hint.to_string(),
-        });
+impl Check {
+    fn new(title: &'static str, status: Status, code: &'static str, t0: Instant) -> Check {
+        Check { title, code, status, ms: t0.elapsed().as_millis(), facts: Vec::new(), detail: Vec::new(), hint: "" }
+    }
+    fn fact(mut self, f: Fact) -> Check {
+        self.facts.push(f);
+        self
+    }
+    fn detail(mut self, d: impl Into<String>) -> Check {
+        self.detail.push(d.into());
+        self
+    }
+    fn hint(mut self, h: &'static str) -> Check {
+        self.hint = h;
+        self
     }
 }
 
@@ -120,9 +196,9 @@ pub fn start(ctx: &std::sync::Arc<Ctx>, p: SelfCheckParams) -> Result<u64, Strin
                 if fail > 0 { Level::Warning } else { Level::Info },
                 "Bazel self-check finished",
                 &format!(
-                    "{pass} passed, {fail} failed. \"Open report\" shows the details; \"Copy report\" copies a short \
-                     version without source code{} for a bug report.",
-                    if p.reveal { "" } else { " or names (paths and labels are hashed)" }
+                    "{pass} passed, {fail} failed. \"Open report\" shows the details (stays on this machine). \"Copy \
+                     report\" copies a short version for a bug report: check names, status codes, counts, tool \
+                     versions and hashed paths only, without diagnostics or module, symbol, target or file names."
                 ),
                 vec![action("Open report", "self-check-open"), action("Copy report", "self-check-copy")],
                 Some("self-check"),
@@ -135,72 +211,139 @@ pub fn start(ctx: &std::sync::Arc<Ctx>, p: SelfCheckParams) -> Result<u64, Strin
 /// Runs every check and writes the reports; returns (passed, failed).
 pub fn run(ctx: &Ctx, p: &SelfCheckParams) -> (usize, usize) {
     let root = p.root.trim_end_matches('/').to_string();
-    let mut r = Run { checks: Vec::new() };
-    environment(ctx, p, &mut r);
+    let mut checks = Vec::new();
+    let meta = ctx.meta(&p.root);
+    checks.push(environment(&EnvInputs {
+        plugin_version: p.plugin_version.clone(),
+        host: p.host.clone(),
+        bazel_program: ctx.cfg.program.display().to_string(),
+        bazel_release: meta.config.as_ref().map(|c| c.bazel_release.clone().unwrap_or_default()),
+        grants: p.grants.clone(),
+        servers: p.servers.clone(),
+    }));
     let file = p.file.as_deref().map(|f| f.trim_start_matches('/').to_string()).filter(|f| !f.is_empty());
-    model_files(ctx, &root, &mut r);
+    checks.push(last_sync(&meta.lsp));
+    checks.push(model_files(&root));
     if let Some(f) = &file {
-        coverage(ctx, &root, f, &mut r);
+        let owners = ctx.index.snapshot().map(|snap| {
+            let ws_rel = ctx.consent(&root).map(|c| c.workspace_rel.clone()).unwrap_or_default();
+            let t = gd_store::CancelToken::new();
+            snap.owners(&format!("{ws_rel}{f}"), &t)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|id| snap.label(id))
+                .map(|l| gd_index::display_label(&l))
+                .take(5)
+                .collect()
+        });
+        checks.push(coverage(&root, f, owners));
     }
-    go_checks(ctx, &root, file.as_deref(), p.active, &mut r);
+    go_checks(ctx, &root, file.as_deref(), p.active, &mut checks);
     if p.active {
-        jvm_servers(&root, file.as_deref(), &mut r);
+        jvm_servers(&root, file.as_deref(), &mut checks);
     }
-    let t0 = Instant::now();
-    if p.nudges.is_empty() {
-        r.add("Language-server nudges", t0, Status::Skip, vec!["none sent in this session".into()], "");
-    } else {
-        r.add("Language-server nudges", t0, Status::Info, p.nudges.clone(), "");
-    }
-    let md = render(&r.checks, p, &root, true);
-    let txt = render(&r.checks, p, &root, p.reveal);
-    let txt = if txt.len() > MAX_TXT {
-        let mut cut = MAX_TXT - 64;
-        while !txt.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        format!("{}\n… (truncated to {} KB)\n", txt.get(..cut).unwrap_or_default(), MAX_TXT / 1024)
-    } else {
-        txt
-    };
+    checks.push(nudges(&p.nudges));
+    let md = render_full(&checks, p, &root);
+    let txt = render_shareable(&checks, p);
     let _ = super::model::write_rel(Path::new(&root), REPORT_MD, &md);
     let _ = super::model::write_rel(Path::new(&root), REPORT_TXT, &txt);
-    let pass = r.checks.iter().filter(|c| c.status == Status::Pass).count();
-    let fail = r.checks.iter().filter(|c| c.status == Status::Fail).count();
+    let pass = checks.iter().filter(|c| c.status == Status::Pass).count();
+    let fail = checks.iter().filter(|c| c.status == Status::Fail).count();
     (pass, fail)
 }
 
-fn environment(ctx: &Ctx, p: &SelfCheckParams, r: &mut Run) {
+/// What [`environment`] reports (from the plugin and the daemon's configuration).
+#[derive(Debug, Clone, Default)]
+pub struct EnvInputs {
+    /// The plugin's version (from the plugin).
+    pub plugin_version: String,
+    /// The host description (from the plugin).
+    pub host: String,
+    /// The Bazel program path.
+    pub bazel_program: String,
+    /// `bazel info release` of the last sync, if there was one.
+    pub bazel_release: Option<String>,
+    /// Grants (`name` granted, `!name` missing).
+    pub grants: Vec<String>,
+    /// Servers as the plugin sees them (`gopls=running`).
+    pub servers: Vec<String>,
+}
+
+/// The fixed form of a server state the plugin reported (`running`, `not running`, `unknown (no lsp:x grant)`).
+fn server_state_code(state: &str) -> &'static str {
+    if state.starts_with("running") {
+        "running"
+    } else if state.starts_with("not running") {
+        "not_running"
+    } else if state.contains("grant") {
+        "no_grant"
+    } else {
+        "unknown"
+    }
+}
+
+/// 1. Environment.
+pub fn environment(e: &EnvInputs) -> Check {
     let t0 = Instant::now();
-    let mut d = vec![
-        format!(
+    let missing = e.grants.iter().any(|g| g.starts_with('!'));
+    let mut c = Check::new("Environment", Status::Info, if missing { "ENV_GRANTS_MISSING" } else { "ENV_OK" }, t0)
+        .fact(Fact::Line("versions"))
+        .fact(Fact::Version("plugin", Version::of(&e.plugin_version)))
+        .fact(Fact::Version("daemon", Version::of(crate::config::VERSION)))
+        .fact(Fact::Code("build", if crate::config::BUILD_ID == crate::config::VERSION { "release" } else { "custom" }))
+        .fact(Fact::Version("plugin_api", Version::of(&e.host)))
+        .fact(Fact::Code("os", std::env::consts::OS))
+        .fact(Fact::Code("arch", std::env::consts::ARCH))
+        .fact(Fact::Line("bazel"))
+        .fact(Fact::Code(
+            "program",
+            match gd_core::paths::file_name(&e.bazel_program) {
+                "bazel" => "bazel",
+                "bazelisk" => "bazelisk",
+                _ => "other",
+            },
+        ))
+        .fact(Fact::Path("path", Hashed::of(&e.bazel_program)))
+        .detail(format!(
             "plugin {} | daemon {} (build {}) | host API {}",
-            p.plugin_version,
+            e.plugin_version,
             crate::config::VERSION,
             crate::config::BUILD_ID,
-            p.host
-        ),
-        format!("os {} {}", std::env::consts::OS, std::env::consts::ARCH),
-        format!("bazel program {}", ctx.cfg.program.display()),
-    ];
-    if let Some(c) = ctx.meta(&p.root).config.as_ref() {
-        d.push(format!("bazel release {}", c.bazel_release.as_deref().unwrap_or("?")));
+            e.host
+        ))
+        .detail(format!("os {} {}", std::env::consts::OS, std::env::consts::ARCH))
+        .detail(format!("bazel program {}", e.bazel_program));
+    if let Some(r) = &e.bazel_release {
+        c = c.fact(Fact::Version("release", Version::of(r))).detail(format!("bazel release {r}"));
     }
-    if !p.grants.is_empty() {
-        d.push(format!("grants: {}", p.grants.join(" ")));
+    // Only the grants and servers this daemon knows by name; anything else the plugin sent stays in the details.
+    if !e.grants.is_empty() {
+        c = c.fact(Fact::Line("grants"));
+        for g in SELF_CHECK_GRANTS {
+            if e.grants.iter().any(|x| x == g) {
+                c = c.fact(Fact::Flag(g, true));
+            } else if e.grants.iter().any(|x| x.strip_prefix('!') == Some(g)) {
+                c = c.fact(Fact::Flag(g, false));
+            }
+        }
+        c = c.detail(format!("grants: {}", e.grants.join(" ")));
     }
-    if !p.servers.is_empty() {
-        d.push(format!("servers: {}", p.servers.join(", ")));
+    if !e.servers.is_empty() {
+        c = c.fact(Fact::Line("servers"));
+        for s in SELF_CHECK_SERVERS {
+            if let Some(state) = e.servers.iter().find_map(|x| x.strip_prefix(s).and_then(|r| r.strip_prefix('='))) {
+                c = c.fact(Fact::Code(s, server_state_code(state)));
+            }
+        }
+        c = c.detail(format!("servers: {}", e.servers.join(", ")));
     }
-    let missing: Vec<&String> = p.grants.iter().filter(|g| g.starts_with('!')).collect();
-    let hint = if missing.is_empty() {
-        String::new()
-    } else {
-        "Settings › Plugins › Bazel (gleisdreieck): grant what is marked with ! to let the plugin reload and check \
-         those servers"
-            .to_string()
-    };
-    r.add("Environment", t0, Status::Info, d, &hint);
+    if missing {
+        c = c.hint(
+            "Settings › Plugins › Bazel (gleisdreieck): grant the missing ones (=no here, ! in Open report) to let the \
+             plugin reload and check those servers",
+        );
+    }
+    c
 }
 
 fn file_info(root: &str, rel: &str) -> Option<(u64, u64)> {
@@ -241,7 +384,7 @@ fn attr(s: &str, name: &str) -> Option<String> {
     Some(s.get(i..j)?.replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">"))
 }
 
-/// workspace.json: (module name, content root paths, source root paths, libraries count) per module.
+/// workspace.json: (module name, content root paths, dependencies count) per module.
 fn ws_modules(v: &Value) -> Vec<(String, Vec<String>, usize)> {
     let mut out = Vec::new();
     for m in v.get("modules").and_then(Value::as_array).into_iter().flatten() {
@@ -263,40 +406,65 @@ fn within(dir: &str, file: &str) -> bool {
     d.is_empty() || d == "." || file == d || file.starts_with(&format!("{d}/"))
 }
 
-fn model_files(ctx: &Ctx, root: &str, r: &mut Run) {
+/// The files the sync writes, by their fixed names.
+const MODEL_FILES: [&str; 7] = [
+    ".classpath",
+    kotlin_lsp::WORKSPACE_JSON,
+    java_analyzer::FILE,
+    "pyrightconfig.json",
+    gd_sync::config::FLAGS_REL,
+    go::DRIVER_REL,
+    go::PACKAGES_REL,
+];
+
+/// A channel's file as a fixed word when it is one of ours (`gensrc`, `.classpath`), else `None`.
+fn known_channel(file: &str) -> Option<&'static str> {
+    MODEL_FILES
+        .iter()
+        .chain(["gensrc", "proto", "go", "jvm", "python", "kotlin", "java"].iter())
+        .find(|k| **k == file)
+        .copied()
+}
+
+/// 2a. The language-server state of the last sync.
+pub fn last_sync(lsp: &LspState) -> Check {
     let t0 = Instant::now();
-    let meta = ctx.meta(root);
-    let mut d = vec![meta.lsp.status_line()];
-    for c in &meta.lsp.channels {
-        if !c.reason.is_empty() || c.state != gd_sync::config::ChannelState::Fresh {
-            d.push(format!("  {} [{}] {}", c.file, c.state.label(), c.reason));
+    let (status, code, hint) = if lsp.generation == 0 {
+        (Status::Fail, "SYNC_NEVER_RAN", "Run Bazel: Sync Project; the language-server files are written by a sync")
+    } else if lsp.state != ChannelState::Fresh || lsp.channels.iter().any(|c| c.state != ChannelState::Fresh) {
+        (Status::Info, "SYNC_NOT_FRESH", "")
+    } else {
+        (Status::Info, "SYNC_FRESH", "")
+    };
+    let mut c = Check::new("Last sync", status, code, t0)
+        .fact(num("generation", lsp.generation))
+        .fact(Fact::Code("state", lsp.state.label()))
+        .detail(lsp.status_line());
+    for ch in &lsp.channels {
+        if !ch.reason.is_empty() || ch.state != ChannelState::Fresh {
+            c = match known_channel(&ch.file) {
+                Some(k) => c.fact(Fact::Line(k)),
+                None => c.fact(Fact::Line("channel")).fact(Fact::Path("file", Hashed::of(&ch.file))),
+            };
+            c = c
+                .fact(Fact::Code("state", ch.state.label()))
+                .fact(Fact::Flag("reason_given", !ch.reason.is_empty()))
+                .detail(format!("  {} [{}] {}", ch.file, ch.state.label(), ch.reason));
         }
     }
-    let status = if meta.lsp.generation == 0 { Status::Fail } else { Status::Info };
-    r.add(
-        "Last sync",
-        t0,
-        status,
-        d,
-        if status == Status::Fail {
-            "Run Bazel: Sync Project; the language-server files are written by a sync"
-        } else {
-            ""
-        },
-    );
+    c.hint(hint)
+}
+
+/// 2b. The generated model files: size, age, counts.
+pub fn model_files(root: &str) -> Check {
     let t0 = Instant::now();
+    let mut facts = Vec::new();
     let mut d = Vec::new();
     let mut missing_java = false;
+    let mut user_java_analyzer = false;
+    let mut invalid_json = false;
     let has_java = read(root, ".classpath").is_some() || read(root, kotlin_lsp::WORKSPACE_JSON).is_some();
-    for rel in [
-        ".classpath",
-        kotlin_lsp::WORKSPACE_JSON,
-        java_analyzer::FILE,
-        "pyrightconfig.json",
-        gd_sync::config::FLAGS_REL,
-        go::DRIVER_REL,
-        go::PACKAGES_REL,
-    ] {
+    for rel in MODEL_FILES {
         let Some((size, age)) = file_info(root, rel) else {
             if rel == java_analyzer::FILE && has_java {
                 missing_java = true;
@@ -304,72 +472,103 @@ fn model_files(ctx: &Ctx, root: &str, r: &mut Run) {
             continue;
         };
         let text = read(root, rel).unwrap_or_default();
+        facts.push(Fact::Line(rel));
+        facts.push(num("bytes", size));
+        facts.push(num("age_s", age));
         let counts = match rel {
-            ".classpath" => format!(
-                "{} source folders, {} libraries",
-                classpath_srcs(&text).len(),
-                text.matches("kind=\"lib\"").count()
-            ),
+            ".classpath" => {
+                let (s, l) = (classpath_srcs(&text).len(), text.matches("kind=\"lib\"").count());
+                facts.push(num("source_folders", s));
+                facts.push(num("libraries", l));
+                format!("{s} source folders, {l} libraries")
+            }
             r if r == kotlin_lsp::WORKSPACE_JSON => match serde_json::from_str::<Value>(&text) {
-                Ok(v) => format!(
-                    "{} modules, {} libraries, {} content roots",
-                    v.get("modules").and_then(Value::as_array).map_or(0, Vec::len),
-                    v.get("libraries").and_then(Value::as_array).map_or(0, Vec::len),
-                    ws_modules(&v).iter().map(|m| m.1.len()).sum::<usize>()
-                ),
-                Err(e) => format!("NOT VALID JSON: {e}"),
+                Ok(v) => {
+                    let m = v.get("modules").and_then(Value::as_array).map_or(0, Vec::len);
+                    let l = v.get("libraries").and_then(Value::as_array).map_or(0, Vec::len);
+                    let c = ws_modules(&v).iter().map(|m| m.1.len()).sum::<usize>();
+                    facts.push(num("modules", m));
+                    facts.push(num("libraries", l));
+                    facts.push(num("content_roots", c));
+                    format!("{m} modules, {l} libraries, {c} content roots")
+                }
+                Err(e) => {
+                    invalid_json = true;
+                    facts.push(Fact::Flag("valid_json", false));
+                    format!("NOT VALID JSON: {e}")
+                }
             },
             r if r == java_analyzer::FILE => {
                 let (m, s, j) = java_analyzer::summary(&text);
                 if java_analyzer::looks_generated(&text) {
+                    facts.push(num("modules", m));
+                    facts.push(num("source_roots", s));
+                    facts.push(num("jars", j));
                     format!("{m} modules (classpath worlds), {s} source roots, {j} jars")
                 } else {
+                    user_java_analyzer = true;
+                    facts.push(Fact::Code("owner", "user"));
                     "the user's own file (not ours)".to_string()
                 }
             }
-            r if r == go::PACKAGES_REL => format!("{} Go packages", text.lines().filter(|l| !l.is_empty()).count()),
-            r if r == gd_sync::config::FLAGS_REL => format!("{} flags", text.lines().filter(|l| !l.is_empty()).count()),
+            r if r == go::PACKAGES_REL => {
+                let n = text.lines().filter(|l| !l.is_empty()).count();
+                facts.push(num("go_packages", n));
+                format!("{n} Go packages")
+            }
+            r if r == gd_sync::config::FLAGS_REL => {
+                let n = text.lines().filter(|l| !l.is_empty()).count();
+                facts.push(num("flags", n));
+                format!("{n} flags")
+            }
             _ => String::new(),
         };
         d.push(format!("{rel}: {size} bytes, written {}; {counts}", ago(age)));
     }
     for f in gd_model_writers::COMPETING_ROOT_FILES {
         if Path::new(root).join(f).exists() {
+            facts.push(Fact::Line("competing build file at the root"));
+            facts.push(Fact::Code("file", f));
             d.push(format!("competing build file at the root: {f}"));
         }
     }
-    let status = if d.is_empty() || missing_java { Status::Fail } else { Status::Pass };
-    let hint = if missing_java {
-        "java-analyzer.toml is missing although the project has Java: sync again with this daemon version"
+    let (status, code, hint) = if missing_java {
+        (
+            Status::Fail,
+            "JAVA_ANALYZER_TOML_MISSING",
+            "java-analyzer.toml is missing although the project has Java: sync again with this daemon version",
+        )
     } else if d.is_empty() {
-        "No language-server files: grant 'project.write' and sync"
+        (Status::Fail, "MODEL_FILES_NONE", "No language-server files: grant 'project.write' and sync")
+    } else if invalid_json {
+        (Status::Fail, "WORKSPACE_JSON_INVALID", "workspace.json is not valid JSON: sync again")
+    } else if user_java_analyzer {
+        (Status::Pass, "JAVA_ANALYZER_TOML_USER_OWNED", "")
     } else {
-        ""
+        (Status::Pass, "MODEL_FILES_OK", "")
     };
-    r.add("Model files", t0, status, d, hint);
+    let mut c = Check::new("Model files", status, code, t0).hint(hint);
+    c.facts = facts;
+    c.detail = d;
+    c
 }
 
-fn coverage(ctx: &Ctx, root: &str, file: &str, r: &mut Run) {
+/// 2c. Which model covers the checked file; `owners` = its owning Bazel targets (`None` = no index).
+pub fn coverage(root: &str, file: &str, owners: Option<Vec<String>>) -> Check {
     let t0 = Instant::now();
+    let mut facts = vec![Fact::Path("file", Hashed::of(file))];
     let mut d = vec![format!("file {file}")];
     let mut covered_any = false;
-    let mut problems = Vec::new();
+    // (code, text)
+    let mut problems: Vec<(&'static str, String)> = Vec::new();
     let ext = file.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    // Owning targets.
-    if let Some(snap) = ctx.index.snapshot() {
-        let consent = ctx.consent(root);
-        let ws_rel = consent.map(|c| c.workspace_rel.clone()).unwrap_or_default();
-        let t = gd_store::CancelToken::new();
-        let owners: Vec<String> = snap
-            .owners(&format!("{ws_rel}{file}"), &t)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|id| snap.label(id))
-            .map(|l| gd_index::display_label(&l))
-            .take(5)
-            .collect();
+    if let Some(owners) = owners {
+        facts.push(num("owning_targets", owners.len()));
         if owners.is_empty() {
-            problems.push("no Bazel target has this file in its srcs (add it to a BUILD target)".to_string());
+            problems.push((
+                "NO_OWNING_TARGET",
+                "no Bazel target has this file in its srcs (add it to a BUILD target)".to_string(),
+            ));
         } else {
             d.push(format!("owning targets: {}", owners.join(", ")));
         }
@@ -377,6 +576,7 @@ fn coverage(ctx: &Ctx, root: &str, file: &str, r: &mut Run) {
     if matches!(ext, "java" | "kt") {
         if let Some(cp) = read(root, ".classpath") {
             let hits: Vec<String> = classpath_srcs(&cp).into_iter().filter(|s| within(s, file)).collect();
+            facts.push(num("classpath_source_folders", hits.len()));
             if hits.is_empty() {
                 d.push(".classpath: no source folder contains it".into());
             } else {
@@ -390,10 +590,14 @@ fn coverage(ctx: &Ctx, root: &str, file: &str, r: &mut Run) {
                 .filter(|(_, roots, _)| roots.iter().any(|c| within(c, file)))
                 .map(|(n, _, deps)| format!("{n} ({deps} dependencies)"))
                 .collect();
+            facts.push(num("workspace_json_modules", hits.len()));
             if hits.is_empty() {
                 d.push("workspace.json: no module content root contains it".into());
                 if ext == "kt" {
-                    problems.push("kotlin-lsp has no module for this file: it gets no resolution".into());
+                    problems.push((
+                        "KT_FILE_NOT_IN_MODULE",
+                        "kotlin-lsp has no module for this file: it gets no resolution".into(),
+                    ));
                 }
             } else {
                 covered_any = true;
@@ -403,14 +607,29 @@ fn coverage(ctx: &Ctx, root: &str, file: &str, r: &mut Run) {
         if ext == "kt" {
             let exists = |rel: &str| Path::new(root).join(rel).is_file();
             match kotlin_lsp::kotlin_lsp_root(file, &exists) {
-                (dir, Some(marker)) if !dir.is_empty() => problems.push(format!(
-                    "OpenIDEA starts kotlin-lsp for this file in {dir} (because of {dir}/{marker}): there it imports \
-                     that build, not workspace.json"
-                )),
-                (_, Some(marker)) => problems.push(format!(
-                    "the project root has {marker}: kotlin-lsp imports that build and its JSON importer steps aside"
-                )),
-                _ => d.push("kotlin-lsp root: the project root (reads workspace.json)".into()),
+                (dir, Some(marker)) if !dir.is_empty() => {
+                    facts.push(Fact::Code("kotlin_lsp_root_marker", marker));
+                    facts.push(Fact::Path("kotlin_lsp_root", Hashed::of(&dir)));
+                    problems.push((
+                        "KT_NESTED_BUILD_ROOT",
+                        format!(
+                            "OpenIDEA starts kotlin-lsp for this file in {dir} (because of {dir}/{marker}): there it \
+                             imports that build, not workspace.json"
+                        ),
+                    ));
+                }
+                (_, Some(marker)) => {
+                    facts.push(Fact::Code("kotlin_lsp_root_marker", marker));
+                    facts.push(Fact::Code("kotlin_lsp_root", "project root"));
+                    problems.push((
+                        "KT_ROOT_BUILD_FILE",
+                        format!("the project root has {marker}: kotlin-lsp imports that build and its JSON importer steps aside"),
+                    ));
+                }
+                _ => {
+                    facts.push(Fact::Code("kotlin_lsp_root", "project root"));
+                    d.push("kotlin-lsp root: the project root (reads workspace.json)".into());
+                }
             }
         }
         if ext == "java"
@@ -428,44 +647,80 @@ fn coverage(ctx: &Ctx, root: &str, file: &str, r: &mut Run) {
                     hits.push(m.get("name").and_then(|x| x.as_str()).unwrap_or("?").to_string());
                 }
             }
+            facts.push(num("java_analyzer_modules", hits.len()));
             if hits.is_empty() {
                 d.push("java-analyzer.toml: no module source root contains it".into());
-                problems.push("java-analyzer has no module for this file".into());
+                problems.push(("JAVA_FILE_NOT_IN_MODULE", "java-analyzer has no module for this file".into()));
             } else {
                 covered_any = true;
                 d.push(format!("java-analyzer.toml module: {}", hits.join(", ")));
             }
         }
         if !covered_any {
-            problems.push("no language-server model covers this file".into());
+            problems.push(("FILE_NOT_IN_ANY_MODEL", "no language-server model covers this file".into()));
         }
     } else if ext == "go" {
         let dir = gd_core::paths::parent(file).unwrap_or_default().to_string();
         match read(root, go::PACKAGES_REL) {
-            Some(t) if t.lines().any(|l| l == dir) => d.push(format!("{}: lists {dir}", go::PACKAGES_REL)),
-            Some(_) => problems.push(format!("{} does not list {dir}: its package is not synced", go::PACKAGES_REL)),
-            None => problems.push(format!("{} is missing (sync with this daemon version)", go::PACKAGES_REL)),
+            Some(t) if t.lines().any(|l| l == dir) => {
+                facts.push(Fact::Flag("go_package_listed", true));
+                d.push(format!("{}: lists {dir}", go::PACKAGES_REL));
+            }
+            Some(_) => {
+                facts.push(Fact::Flag("go_package_listed", false));
+                problems.push((
+                    "GO_PACKAGE_NOT_SYNCED",
+                    format!("{} does not list {dir}: its package is not synced", go::PACKAGES_REL),
+                ));
+            }
+            None => problems.push((
+                "GO_PACKAGES_MISSING",
+                format!("{} is missing (sync with this daemon version)", go::PACKAGES_REL),
+            )),
         }
+    } else {
+        facts.push(Fact::Code("language", "not checked"));
     }
-    let status = if problems.is_empty() { Status::Pass } else { Status::Fail };
-    d.extend(problems.iter().map(|p| format!("problem: {p}")));
-    r.add(
-        "Coverage of the checked file",
-        t0,
-        status,
-        d,
-        if status == Status::Fail {
-            "Add the file's directory to the project view (directories:) and sync, or give it a Bazel target"
-        } else {
-            ""
-        },
-    );
+    let (status, code) = match problems.first() {
+        Some((code, _)) => (Status::Fail, *code),
+        None => (Status::Pass, "COVERAGE_OK"),
+    };
+    for (code, text) in &problems {
+        facts.push(Fact::Code("problem", code));
+        d.push(format!("problem: {text}"));
+    }
+    let mut c = Check::new("Coverage of the checked file", status, code, t0);
+    if status == Status::Fail {
+        c = c.hint("Add the file's directory to the project view (directories:) and sync, or give it a Bazel target");
+    }
+    c.facts = facts;
+    c.detail = d;
+    c
 }
 
 /// The Go load mode gopls asks for (name, files, compiled files, imports, deps, sizes, module, embed files).
 const GOPLS_MODE: u32 = 1 | 2 | 4 | 8 | 16 | 512 | 2048 | 4096;
 
-fn run_driver(root: &str, args: &[&str], timeout: Duration) -> (Option<i32>, usize, usize, String, u128) {
+/// One run of the driver script.
+#[derive(Debug, Clone, Default)]
+pub struct DriverRun {
+    /// The script did not start (the reason).
+    pub not_started: Option<String>,
+    /// Killed after this many seconds.
+    pub timed_out: Option<u64>,
+    /// Exit code (`None` = signal).
+    pub code: Option<i32>,
+    /// Stdout size.
+    pub bytes: usize,
+    /// `Packages` in the response.
+    pub packages: usize,
+    /// The last stderr lines.
+    pub stderr: String,
+    /// Duration.
+    pub ms: u128,
+}
+
+fn run_driver(root: &str, args: &[&str], timeout: Duration) -> DriverRun {
     let t0 = Instant::now();
     let script = Path::new(root).join(go::DRIVER_REL);
     let mut cmd = std::process::Command::new(&script);
@@ -475,7 +730,10 @@ fn run_driver(root: &str, args: &[&str], timeout: Duration) -> (Option<i32>, usi
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let Ok(mut child) = cmd.spawn() else { return (None, 0, 0, "cannot start the driver script".into(), 0) };
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return DriverRun { not_started: Some(e.to_string()), ..Default::default() },
+    };
     if let Some(mut i) = child.stdin.take() {
         use std::io::Write;
         let _ = i.write_all(json!({"mode": GOPLS_MODE, "tests": true}).to_string().as_bytes());
@@ -500,118 +758,213 @@ fn run_driver(root: &str, args: &[&str], timeout: Duration) -> (Option<i32>, usi
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
-            return (None, 0, 0, format!("timed out after {} s", timeout.as_secs()), t0.elapsed().as_millis());
+            return DriverRun {
+                timed_out: Some(timeout.as_secs()),
+                ms: t0.elapsed().as_millis(),
+                ..Default::default()
+            };
         }
     };
     let code = child.wait().ok().and_then(|s| s.code());
-    let pkgs = serde_json::from_slice::<Value>(&o)
+    let packages = serde_json::from_slice::<Value>(&o)
         .ok()
         .and_then(|v| v.get("Packages").and_then(Value::as_array).map(Vec::len))
         .unwrap_or(0);
     let stderr = String::from_utf8_lossy(&e);
     let tail: Vec<&str> = stderr.lines().rev().take(3).collect();
-    let tail = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
-    (code, o.len(), pkgs, tail, t0.elapsed().as_millis())
+    let stderr = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+    DriverRun {
+        not_started: None,
+        timed_out: None,
+        code,
+        bytes: o.len(),
+        packages,
+        stderr,
+        ms: t0.elapsed().as_millis(),
+    }
 }
 
-fn go_checks(ctx: &Ctx, root: &str, file: Option<&str>, active: bool, r: &mut Run) {
+/// Where gopls would find a packages driver.
+#[derive(Debug, Clone)]
+pub enum ShimLookup {
+    /// The daemon does not know the language servers' PATH.
+    NotChecked,
+    /// Our shim.
+    Ours(PathBuf),
+    /// Another program named `gopackagesdriver`.
+    Other(PathBuf),
+    /// None on the PATH.
+    Missing,
+}
+
+/// 3a. The packages driver gopls finds: `configured` = `GOPACKAGESDRIVER` in `.openidea/settings.toml`.
+pub fn go_driver_lookup(configured: Option<&str>, shim: &ShimLookup) -> Check {
+    let t0 = Instant::now();
+    const TITLE: &str = "Go: gopls finds the packages driver";
+    match (configured, shim) {
+        (Some(v), _) => Check::new(TITLE, Status::Pass, "GO_DRIVER_CONFIGURED", t0)
+            .fact(Fact::Path("GOPACKAGESDRIVER", Hashed::of(v)))
+            .detail(format!("GOPACKAGESDRIVER = {v} (.openidea/settings.toml)")),
+        (None, ShimLookup::Ours(p)) => Check::new(TITLE, Status::Pass, "GO_SHIM_FOUND", t0)
+            .fact(Fact::Path("shim", Hashed::of(&p.display().to_string())))
+            .detail(format!("gopls finds the gleisdreieck shim: {}", p.display())),
+        (None, ShimLookup::Other(p)) => Check::new(TITLE, Status::Fail, "GO_OTHER_DRIVER_FIRST", t0)
+            .fact(Fact::Path("other_driver", Hashed::of(&p.display().to_string())))
+            .detail(format!("another gopackagesdriver comes first: {}", p.display()))
+            .hint("Remove or rename that program, or let the sync set GOPACKAGESDRIVER (then reopen the project once)"),
+        (None, ShimLookup::Missing) => Check::new(TITLE, Status::Fail, "GO_NO_DRIVER_ON_PATH", t0)
+            .detail("no gopackagesdriver on the language servers' PATH")
+            .hint("Run `gleisdreieck-daemon install-gopackagesdriver`, then restart gopls (or reopen the project)"),
+        (None, ShimLookup::NotChecked) => {
+            Check::new(TITLE, Status::Skip, "GO_DRIVER_NOT_CHECKED", t0).detail("not checked")
+        }
+    }
+}
+
+/// 3b. The last driver run gopls made (`.bazelbsp/gopackagesdriver.state`); `now` = epoch seconds.
+pub fn go_last_run(state: Option<&go::DriverState>, now: u64) -> Check {
+    let t0 = Instant::now();
+    const TITLE: &str = "Go: last driver run by gopls";
+    let Some(s) = state else {
+        return Check::new(TITLE, Status::Info, "GO_NO_RUN_YET", t0)
+            .detail("gopls has not run the driver (no Go file opened yet, or gopls started without it)")
+            .hint("If a Go file is open and imports are red: restart gopls (status bar) or reopen the project once");
+    };
+    let code = if s.failed() {
+        "GO_LAST_RUN_FAILED"
+    } else if s.exit.is_none() {
+        "GO_LAST_RUN_UNFINISHED"
+    } else {
+        "GO_LAST_RUN_OK"
+    };
+    let mut c = Check::new(TITLE, if s.failed() { Status::Fail } else { Status::Pass }, code, t0)
+        .fact(num("age_s", now.saturating_sub(s.start)))
+        .fact(match s.exit {
+            Some(e) => num("exit", e),
+            None => Fact::Code("exit", "none"),
+        })
+        .fact(match s.duration() {
+            Some(x) => num("duration_s", x),
+            None => Fact::Code("duration_s", "running or killed"),
+        })
+        .fact(Fact::Flag("error_reported", !s.error.is_empty()))
+        .detail(format!(
+            "last request '{}' {}: exit {}, {}",
+            s.args,
+            ago(now.saturating_sub(s.start)),
+            s.exit.map_or_else(|| "none".to_string(), |e| e.to_string()),
+            s.duration().map_or("still running or killed".into(), |x| format!("{x} s"))
+        ));
+    if !s.error.is_empty() {
+        c = c.detail(format!("error: {}", s.error));
+    }
+    if s.failed() {
+        c = c.hint("See .bazelbsp/gopackagesdriver.log and the error in Open report; it is what gopls shows");
+    }
+    c
+}
+
+/// Which query [`go_driver_run`] made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoQuery {
+    /// `./... builtin` in the root.
+    Workspace,
+    /// `file=<the checked .go file>`.
+    File,
+}
+
+/// 3c. One driver run made like gopls.
+pub fn go_driver_run(q: GoQuery, r: &DriverRun) -> Check {
+    let t0 = Instant::now();
+    let title = match q {
+        GoQuery::Workspace => "Go: driver run like gopls (./... builtin)",
+        GoQuery::File => "Go: driver run like gopls (file= the checked file)",
+    };
+    let (status, code) = if r.not_started.is_some() {
+        (Status::Fail, "GO_DRIVER_NOT_STARTED")
+    } else if r.timed_out.is_some() {
+        (Status::Fail, "GO_DRIVER_TIMEOUT")
+    } else {
+        match r.code {
+            None => (Status::Fail, "GO_DRIVER_SIGNAL"),
+            Some(c) if c != 0 => (Status::Fail, "GO_DRIVER_EXIT_NONZERO"),
+            Some(_) if r.bytes == 0 => (Status::Fail, "GO_DRIVER_EMPTY_OUTPUT"),
+            Some(_) if r.packages == 0 => (Status::Pass, "GO_DRIVER_NO_PACKAGES"),
+            Some(_) => (Status::Pass, "GO_DRIVER_OK"),
+        }
+    };
+    let mut c = Check::new(title, status, code, t0);
+    c.ms = r.ms;
+    if let Some(e) = &r.not_started {
+        return c.detail(format!("cannot start the driver script: {e}")).hint("Sync again: the sync writes the script");
+    }
+    if let Some(s) = r.timed_out {
+        return c
+            .fact(num("timeout_s", s))
+            .detail(format!("timed out after {s} s"))
+            .hint(".bazelbsp/gopackagesdriver.log has the Bazel output");
+    }
+    c = c
+        .fact(match r.code {
+            Some(e) => num("exit", e),
+            None => Fact::Code("exit", "signal"),
+        })
+        .fact(num("stdout_bytes", r.bytes))
+        .fact(num("packages", r.packages))
+        .fact(num("seconds", r.ms / 1000))
+        .fact(Fact::Flag("stderr", !r.stderr.is_empty()))
+        .detail(format!(
+            "exit {}, {} bytes, {} packages, {} s",
+            r.code.map_or_else(|| "signal".to_string(), |c| c.to_string()),
+            r.bytes,
+            r.packages,
+            r.ms / 1000
+        ));
+    if status == Status::Fail {
+        if !r.stderr.is_empty() {
+            c = c.detail(format!("stderr: {}", r.stderr));
+        }
+        c = c.hint(
+            "The stderr line in Open report is the driver's own error; .bazelbsp/gopackagesdriver.log has the Bazel \
+             output",
+        );
+    }
+    c
+}
+
+fn go_checks(ctx: &Ctx, root: &str, file: Option<&str>, active: bool, out: &mut Vec<Check>) {
     let script = Path::new(root).join(go::DRIVER_REL);
     if !script.exists() {
-        let t0 = Instant::now();
-        r.add(
-            "Go packages driver",
-            t0,
-            Status::Skip,
-            vec!["no .bazelbsp/gopackagesdriver.sh (no Go in the last sync)".into()],
-            "",
+        out.push(
+            Check::new("Go packages driver", Status::Skip, "GO_NO_DRIVER_SCRIPT", Instant::now())
+                .detail("no .bazelbsp/gopackagesdriver.sh (no Go in the last sync)"),
         );
         return;
     }
-    // The shim gopls finds.
-    let t0 = Instant::now();
     let settings = read(root, ".openidea/settings.toml");
     let configured = go::configured_driver(settings.as_deref());
-    let (status, d, hint) = match (&configured, &ctx.cfg.go_shim) {
-        (Some(v), _) => (Status::Pass, vec![format!("GOPACKAGESDRIVER = {v} (.openidea/settings.toml)")], ""),
-        (None, Some((dirs, _))) => match crate::go_shim::find(dirs) {
-            Some(p) if std::fs::read_to_string(&p).is_ok_and(|t| go::is_our_shim(&t)) => {
-                (Status::Pass, vec![format!("gopls finds the gleisdreieck shim: {}", p.display())], "")
-            }
-            Some(p) => (
-                Status::Fail,
-                vec![format!("another gopackagesdriver comes first: {}", p.display())],
-                "Remove or rename that program, or let the sync set GOPACKAGESDRIVER (then reopen the project once)",
-            ),
-            None => (
-                Status::Fail,
-                vec!["no gopackagesdriver on the language servers' PATH".into()],
-                "Run `gleisdreieck-daemon install-gopackagesdriver`, then restart gopls (or reopen the project)",
-            ),
+    let shim = match &ctx.cfg.go_shim {
+        Some((dirs, _)) => match crate::go_shim::find(dirs) {
+            Some(p) if std::fs::read_to_string(&p).is_ok_and(|t| go::is_our_shim(&t)) => ShimLookup::Ours(p),
+            Some(p) => ShimLookup::Other(p),
+            None => ShimLookup::Missing,
         },
-        (None, None) => (Status::Skip, vec!["not checked".into()], ""),
+        None => ShimLookup::NotChecked,
     };
-    r.add("Go: gopls finds the packages driver", t0, status, d, hint);
-    // The last run gopls made.
-    let t0 = Instant::now();
-    match read(root, go::STATE_REL).as_deref().and_then(go::DriverState::parse) {
-        Some(s) => {
-            let mut d = vec![format!(
-                "last request '{}' {}: exit {:?}, {}",
-                s.args,
-                ago(std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |n| n.as_secs())
-                    .saturating_sub(s.start)),
-                s.exit,
-                s.duration().map_or("still running or killed".into(), |x| format!("{x} s"))
-            )];
-            if !s.error.is_empty() {
-                d.push(format!("error: {}", s.error));
-            }
-            r.add(
-                "Go: last driver run by gopls",
-                t0,
-                if s.failed() { Status::Fail } else { Status::Pass },
-                d,
-                if s.failed() { "See .bazelbsp/gopackagesdriver.log; the error above is what gopls shows" } else { "" },
-            );
-        }
-        None => r.add(
-            "Go: last driver run by gopls",
-            t0,
-            Status::Info,
-            vec!["gopls has not run the driver (no Go file opened yet, or gopls started without it)".into()],
-            "If a Go file is open and imports are red: restart gopls (status bar) or reopen the project once",
-        ),
-    }
+    out.push(go_driver_lookup(configured.as_deref(), &shim));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |n| n.as_secs());
+    let state = read(root, go::STATE_REL).as_deref().and_then(go::DriverState::parse);
+    out.push(go_last_run(state.as_ref(), now));
     if !active {
         return;
     }
-    let mut runs: Vec<(String, Vec<String>)> = vec![("./... builtin".into(), vec!["./...".into(), "builtin".into()])];
+    let mut runs: Vec<(GoQuery, Vec<String>)> = vec![(GoQuery::Workspace, vec!["./...".into(), "builtin".into()])];
     if let Some(f) = file.filter(|f| f.ends_with(".go")) {
-        runs.push((format!("file={f}"), vec![format!("file={root}/{f}")]));
+        runs.push((GoQuery::File, vec![format!("file={root}/{f}")]));
     }
-    for (title, args) in runs {
-        let t0 = Instant::now();
+    for (q, args) in runs {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (code, bytes, pkgs, tail, ms) = run_driver(root, &a, Duration::from_secs(600));
-        let ok = code == Some(0) && bytes > 0;
-        let code_s = code.map_or_else(|| "signal".to_string(), |c| c.to_string());
-        let mut d = vec![format!("exit {code_s}, {bytes} bytes, {pkgs} packages, {} s", ms / 1000)];
-        if !ok && !tail.is_empty() {
-            d.push(format!("stderr: {tail}"));
-        }
-        r.add(
-            &format!("Go: driver run like gopls ({title})"),
-            t0,
-            if ok { Status::Pass } else { Status::Fail },
-            d,
-            if ok {
-                ""
-            } else {
-                "The stderr line is the driver's own error; .bazelbsp/gopackagesdriver.log has the Bazel output"
-            },
-        );
+        out.push(go_driver_run(q, &run_driver(root, &a, Duration::from_secs(600))));
     }
 }
 
@@ -658,7 +1011,7 @@ fn find_tool(candidates: &[&str]) -> Option<PathBuf> {
 }
 
 /// The position of the first use of the first non-JDK import's simple name (0-based line, character), and the name.
-fn probe_position(text: &str, kotlin: bool) -> Option<(u32, u32, String)> {
+fn probe_position(text: &str) -> Option<(u32, u32, String)> {
     let mut name = None;
     let mut after = 0usize;
     for (i, l) in text.lines().enumerate() {
@@ -683,7 +1036,6 @@ fn probe_position(text: &str, kotlin: bool) -> Option<(u32, u32, String)> {
         }
     }
     let name = name?;
-    let _ = kotlin;
     for (i, l) in text.lines().enumerate().skip(after) {
         let mut from = 0;
         while let Some(at) = l.get(from..).and_then(|s| s.find(&name)).map(|x| x + from) {
@@ -700,51 +1052,250 @@ fn probe_position(text: &str, kotlin: bool) -> Option<(u32, u32, String)> {
     None
 }
 
-fn classify(uri: &str, root: &str) -> String {
+/// Where a definition landed: a fixed code and the text for the opened report.
+fn classify(uri: &str, root: &str) -> (&'static str, String) {
     match super::lsp_client::uri_path(uri) {
-        Some(p) if p.starts_with(&format!("{root}/.bazelbsp/gensrc/")) => "generated sources (.bazelbsp/gensrc)".into(),
-        Some(p) if p.starts_with(&format!("{root}/")) => {
-            format!("workspace {}", p.get(root.len() + 1..).unwrap_or_default())
+        Some(p) if p.starts_with(&format!("{root}/.bazelbsp/gensrc/")) => {
+            ("generated_sources", "generated sources (.bazelbsp/gensrc)".into())
         }
-        Some(p) if p.contains("/external/") => "an external repository (Bazel output base)".into(),
-        Some(p) if p.contains("src.zip") || p.contains("/jdk") => "the JDK".into(),
-        Some(_) => "library sources (server cache)".into(),
-        None => format!("a non-file location ({})", uri.split(':').next().unwrap_or("")),
+        Some(p) if p.starts_with(&format!("{root}/")) => {
+            ("workspace", format!("workspace {}", p.get(root.len() + 1..).unwrap_or_default()))
+        }
+        Some(p) if p.contains("/external/") => ("external_repository", format!("an external repository: {p}")),
+        Some(p) if p.contains("src.zip") || p.contains("/jdk") => ("jdk", "the JDK".into()),
+        Some(p) => ("library_sources", format!("library sources (server cache): {p}")),
+        None => ("non_file", format!("a non-file location ({uri})")),
     }
 }
 
-fn jvm_servers(root: &str, file: Option<&str>, r: &mut Run) {
+/// Which headless server [`server_check`] reports on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Server {
+    /// java-analyzer.
+    JavaAnalyzer,
+    /// kotlin-lsp.
+    KotlinLsp,
+}
+
+impl Server {
+    fn title(self) -> &'static str {
+        match self {
+            Server::JavaAnalyzer => "java-analyzer (headless)",
+            Server::KotlinLsp => "kotlin-lsp (headless)",
+        }
+    }
+}
+
+/// What a headless server run gave, raw (names, messages); [`server_check`] decides what is shareable.
+#[derive(Debug, Clone, Default)]
+pub struct Probe {
+    /// The server did not start (why).
+    pub start_error: Option<String>,
+    /// Start time.
+    pub started_ms: u128,
+    /// The checked file, if one of this server's language.
+    pub file: Option<String>,
+    /// The checked file could not be read.
+    pub unreadable: bool,
+    /// java-analyzer's `projectClasspath`: Ok(module, classpath entries, JDK, language level) or the error.
+    pub classpath: Option<Result<(String, usize, String, String), String>>,
+    /// Errors (line, message) once diagnostics settled; `None` = no diagnostics published.
+    pub errors: Option<Vec<(u64, String)>>,
+    /// The definition probe: (symbol, 0-based line, Ok(first location URI, if any) or the error).
+    pub definition: Option<(String, u32, Result<Option<String>, String>)>,
+    /// `window/showMessage`/`logMessage` (type, text).
+    pub messages: Vec<(u64, String)>,
+    /// Total duration.
+    pub ms: u128,
+}
+
+fn run_probe(root: &str, file: Option<&str>, cmd: std::process::Command, init: Value, java_analyzer: bool) -> Probe {
+    let t0 = Instant::now();
+    let mut pr = Probe { file: file.map(str::to_string), ..Default::default() };
+    let mut c = match super::lsp_client::Client::start(cmd, root, init, Duration::from_secs(180)) {
+        Ok(c) => c,
+        Err(e) => {
+            pr.start_error = Some(e);
+            pr.ms = t0.elapsed().as_millis();
+            return pr;
+        }
+    };
+    pr.started_ms = t0.elapsed().as_millis();
+    let Some(f) = file else {
+        c.pump(Duration::from_secs(20));
+        pr.messages = c.messages.iter().take(5).cloned().collect();
+        c.stop();
+        pr.ms = t0.elapsed().as_millis();
+        return pr;
+    };
+    let abs = format!("{root}/{f}");
+    let Ok(text) = std::fs::read_to_string(&abs) else {
+        c.stop();
+        pr.unreadable = true;
+        pr.ms = t0.elapsed().as_millis();
+        return pr;
+    };
+    let lang = if f.ends_with(".kt") { "kotlin" } else { "java" };
+    let uri = c.open(&abs, lang, &text);
+    if java_analyzer {
+        pr.classpath =
+            Some(c.request("java-analyzer/projectClasspath", json!({"uri": uri}), Duration::from_secs(180)).map(|v| {
+                (
+                    v.get("module").and_then(Value::as_str).unwrap_or("?").to_string(),
+                    v.get("classPaths").and_then(Value::as_array).map_or(0, Vec::len),
+                    v.get("jdkVersion").map(|x| x.to_string()).unwrap_or_default(),
+                    v.get("languageLevel").map(|x| x.to_string()).unwrap_or_default(),
+                )
+            }));
+    }
+    let wait = if java_analyzer { Duration::from_secs(120) } else { Duration::from_secs(420) };
+    pr.errors = c.settled_errors(&uri, Duration::from_secs(8), wait).map(|errs| {
+        errs.iter()
+            .map(|e| {
+                (
+                    e.pointer("/range/start/line").and_then(Value::as_u64).unwrap_or(0) + 1,
+                    e.get("message").and_then(Value::as_str).unwrap_or("").chars().take(160).collect(),
+                )
+            })
+            .collect()
+    });
+    if let Some((line, ch, name)) = probe_position(&text) {
+        let res = c.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}),
+            Duration::from_secs(120),
+        );
+        pr.definition = Some((name, line, res.map(|v| super::lsp_client::locations(&v).into_iter().next())));
+    }
+    pr.messages = c.messages.iter().take(5).cloned().collect();
+    c.stop();
+    pr.ms = t0.elapsed().as_millis();
+    pr
+}
+
+/// 4. A headless server's result.
+pub fn server_check(server: Server, pr: &Probe, root: &str) -> Check {
+    let t0 = Instant::now();
+    let title = server.title();
+    let finish = |mut c: Check| {
+        c.ms = pr.ms;
+        let (errs, warns) =
+            pr.messages.iter().fold((0, 0), |(e, w), (ty, _)| if *ty == 1 { (e + 1, w) } else { (e, w + 1) });
+        if !pr.messages.is_empty() {
+            c = c.fact(num("server_error_messages", errs)).fact(num("server_warning_messages", warns));
+        }
+        for (ty, m) in &pr.messages {
+            c = c.detail(format!("server {}: {m}", if *ty == 1 { "error" } else { "warning" }));
+        }
+        c
+    };
+    if let Some(e) = &pr.start_error {
+        return Check::new(title, Status::Fail, "SERVER_DID_NOT_START", t0)
+            .detail(format!("did not start: {e}"))
+            .hint("Reinstall the server from the IDE's language-server status");
+    }
+    let base = |status, code| {
+        Check::new(title, status, code, t0)
+            .fact(num("started_ms", pr.started_ms))
+            .detail(format!("started in {} ms", pr.started_ms))
+    };
+    let Some(file) = &pr.file else {
+        return finish(
+            base(Status::Info, "SERVER_STARTED_NO_FILE")
+                .hint("Focus a file of this language and run the self-check again to probe it"),
+        );
+    };
+    if pr.unreadable {
+        return finish(base(Status::Skip, "SERVER_FILE_UNREADABLE").detail(format!("cannot read {file}")));
+    }
+    let mut c = base(Status::Pass, "SERVER_OK").fact(Fact::Path("file", Hashed::of(file)));
+    let mut codes: Vec<&'static str> = Vec::new();
+    match &pr.classpath {
+        Some(Ok((module, cp, jdk, level))) => {
+            c = c
+                .fact(num("classpath_entries", *cp))
+                .fact(Fact::Version("jdk", Version::of(jdk)))
+                .fact(Fact::Version("language_level", Version::of(level)))
+                .detail(format!("module {module}: {cp} classpath entries, JDK {jdk} (level {level})"));
+            if *cp == 0 {
+                codes.push("JAVA_ANALYZER_NO_CLASSPATH");
+                c = c.detail("problem: the file's module has no classpath: java-analyzer.toml was not used");
+            }
+        }
+        Some(Err(e)) => {
+            c = c.fact(Fact::Code("project_classpath", "request failed")).detail(format!("projectClasspath: {e}"));
+        }
+        None => {}
+    }
+    match &pr.errors {
+        Some(errs) => {
+            c = c.fact(num("errors", errs.len())).detail(format!("{} errors in the file", errs.len()));
+            for (line, msg) in errs.iter().take(3) {
+                c = c.detail(format!("  line {line}: {msg}"));
+            }
+            if !errs.is_empty() {
+                codes.push("SERVER_FILE_HAS_ERRORS");
+            }
+        }
+        None => c = c.fact(Fact::Flag("diagnostics_published", false)).detail("no diagnostics published"),
+    }
+    match &pr.definition {
+        Some((name, line, Ok(Some(uri)))) => {
+            let (code, text) = classify(uri, root);
+            c = c
+                .fact(Fact::Code("definition", code))
+                .detail(format!("definition of {name} (line {}): {text}", line + 1));
+        }
+        Some((name, line, Ok(None))) => {
+            codes.push("SERVER_DEFINITION_NOT_FOUND");
+            c = c
+                .fact(Fact::Code("definition", "not found"))
+                .detail(format!("definition of {name} (line {}): not found", line + 1));
+        }
+        Some((name, _, Err(e))) => {
+            codes.push("SERVER_DEFINITION_FAILED");
+            c = c.fact(Fact::Code("definition", "request failed")).detail(format!("definition of {name}: {e}"));
+        }
+        None => c = c.fact(Fact::Code("definition", "no non-JDK import to probe")),
+    }
+    if let Some(code) = codes.first() {
+        c.status = Status::Fail;
+        c.code = *code;
+        for code in &codes {
+            c = c.fact(Fact::Code("problem", code));
+        }
+        c = c.hint(
+            "Compare with the coverage check above; a module without the file or its libraries gives red imports",
+        );
+    }
+    finish(c)
+}
+
+fn jvm_servers(root: &str, file: Option<&str>, out: &mut Vec<Check>) {
     let ext = file.and_then(|f| f.rsplit_once('.')).map(|(_, e)| e).unwrap_or("");
     let java_present = Path::new(root).join(java_analyzer::FILE).exists();
     let kotlin_present = Path::new(root).join(kotlin_lsp::WORKSPACE_JSON).exists();
-    // java-analyzer.
     let t0 = Instant::now();
     if !java_present {
-        r.add("java-analyzer (headless)", t0, Status::Skip, vec!["no java-analyzer.toml".into()], "");
+        out.push(
+            Check::new(Server::JavaAnalyzer.title(), Status::Skip, "SERVER_NO_MODEL", t0)
+                .detail("no java-analyzer.toml"),
+        );
     } else if let Some(bin) = find_tool(&["java-analyzer/bin/java-analyzer", "java-analyzer/java-analyzer"]) {
         let f = file.filter(|_| ext == "java");
-        server_probe(
-            r,
-            "java-analyzer (headless)",
-            root,
-            f,
-            std::process::Command::new(&bin),
-            json!({"newFileTemplate": false}),
-            true,
-        );
+        let pr = run_probe(root, f, std::process::Command::new(&bin), json!({"newFileTemplate": false}), true);
+        out.push(server_check(Server::JavaAnalyzer, &pr, root));
     } else {
-        r.add(
-            "java-analyzer (headless)",
-            t0,
-            Status::Skip,
-            vec!["java-analyzer is not installed in the IDE's tools".into()],
-            "",
+        out.push(
+            Check::new(Server::JavaAnalyzer.title(), Status::Skip, "SERVER_NOT_INSTALLED", t0)
+                .detail("java-analyzer is not installed in the IDE's tools"),
         );
     }
-    // kotlin-lsp.
     let t0 = Instant::now();
     if !kotlin_present {
-        r.add("kotlin-lsp (headless)", t0, Status::Skip, vec!["no workspace.json".into()], "");
+        out.push(
+            Check::new(Server::KotlinLsp.title(), Status::Skip, "SERVER_NO_MODEL", t0).detail("no workspace.json"),
+        );
     } else if let Some(bin) =
         find_tool(&["kotlin-lsp/*/bin/intellij-server", "kotlin-lsp/bin/intellij-server", "kotlin-lsp/kotlin-lsp.sh"])
     {
@@ -752,215 +1303,126 @@ fn jvm_servers(root: &str, file: Option<&str>, r: &mut Run) {
         let mut cmd = std::process::Command::new(&bin);
         cmd.arg("--stdio").arg(format!("--system-path={}", sys.display()));
         let f = file.filter(|_| ext == "kt");
-        server_probe(r, "kotlin-lsp (headless)", root, f, cmd, Value::Null, false);
+        let pr = run_probe(root, f, cmd, Value::Null, false);
+        out.push(server_check(Server::KotlinLsp, &pr, root));
     } else {
-        r.add(
-            "kotlin-lsp (headless)",
-            t0,
-            Status::Skip,
-            vec!["kotlin-lsp is not installed in the IDE's tools".into()],
-            "",
+        out.push(
+            Check::new(Server::KotlinLsp.title(), Status::Skip, "SERVER_NOT_INSTALLED", t0)
+                .detail("kotlin-lsp is not installed in the IDE's tools"),
         );
     }
 }
 
-fn server_probe(
-    r: &mut Run,
-    title: &str,
-    root: &str,
-    file: Option<&str>,
-    cmd: std::process::Command,
-    init: Value,
-    java_analyzer: bool,
-) {
+/// The fixed form of a nudge result the plugin recorded (`kotlin-lsp intellij/reloadWorkspace: acknowledged`).
+fn nudge_outcome(n: &str) -> &'static str {
+    let o = n.rsplit_once(": ").map_or("", |(_, o)| o);
+    match o {
+        "sent" => "sent",
+        "acknowledged" => "acknowledged",
+        _ if o.starts_with("not running") => "not_running",
+        _ if o.starts_with("not sent") => "not_sent",
+        _ => "error",
+    }
+}
+
+/// 5. The plugin's nudge results.
+pub fn nudges(list: &[String]) -> Check {
     let t0 = Instant::now();
-    let mut d = Vec::new();
-    let mut c = match super::lsp_client::Client::start(cmd, root, init, Duration::from_secs(180)) {
-        Ok(c) => c,
-        Err(e) => {
-            r.add(
-                title,
-                t0,
-                Status::Fail,
-                vec![format!("did not start: {e}")],
-                "Reinstall the server from the IDE's language-server status",
-            );
-            return;
-        }
-    };
-    d.push(format!("started in {} ms", t0.elapsed().as_millis()));
-    let Some(f) = file else {
-        c.pump(Duration::from_secs(20));
-        for (ty, m) in c.messages.iter().take(5) {
-            d.push(format!("server {}: {m}", if *ty == 1 { "error" } else { "warning" }));
-        }
-        c.stop();
-        r.add(title, t0, Status::Info, d, "Focus a file of this language and run the self-check again to probe it");
-        return;
-    };
-    let abs = format!("{root}/{f}");
-    let Ok(text) = std::fs::read_to_string(&abs) else {
-        c.stop();
-        r.add(title, t0, Status::Skip, vec!["cannot read the checked file".into()], "");
-        return;
-    };
-    let lang = if f.ends_with(".kt") { "kotlin" } else { "java" };
-    let uri = c.open(&abs, lang, &text);
-    let mut failed = false;
-    if java_analyzer {
-        match c.request("java-analyzer/projectClasspath", json!({"uri": uri}), Duration::from_secs(180)) {
-            Ok(v) => {
-                let module = v.get("module").and_then(Value::as_str).unwrap_or("?");
-                let cp = v.get("classPaths").and_then(Value::as_array).map_or(0, Vec::len);
-                d.push(format!(
-                    "module {module}: {cp} classpath entries, JDK {} (level {})",
-                    v.get("jdkVersion").map(|x| x.to_string()).unwrap_or_default(),
-                    v.get("languageLevel").map(|x| x.to_string()).unwrap_or_default()
-                ));
-                if cp == 0 {
-                    failed = true;
-                    d.push("problem: the file's module has no classpath: java-analyzer.toml was not used".into());
-                }
-            }
-            Err(e) => d.push(format!("projectClasspath: {e}")),
-        }
+    const TITLE: &str = "Language-server nudges";
+    if list.is_empty() {
+        return Check::new(TITLE, Status::Skip, "NUDGES_NONE", t0).detail("none sent in this session");
     }
-    let wait = if java_analyzer { Duration::from_secs(120) } else { Duration::from_secs(420) };
-    match c.settled_errors(&uri, Duration::from_secs(8), wait) {
-        Some(errs) => {
-            d.push(format!("{} errors in the file", errs.len()));
-            for e in errs.iter().take(3) {
-                let line = e.pointer("/range/start/line").and_then(Value::as_u64).unwrap_or(0) + 1;
-                let msg: String = e.get("message").and_then(Value::as_str).unwrap_or("").chars().take(160).collect();
-                d.push(format!("  line {line}: {msg}"));
-            }
-            failed |= !errs.is_empty();
-        }
-        None => d.push("no diagnostics published".into()),
+    let mut c = Check::new(TITLE, Status::Info, "NUDGES_SENT", t0).fact(num("count", list.len()));
+    for n in list {
+        let server = SELF_CHECK_SERVERS.iter().find(|s| n.split(' ').next() == Some(**s)).copied().unwrap_or("other");
+        c = c.fact(Fact::Line(server)).fact(Fact::Code("outcome", nudge_outcome(n))).detail(n.clone());
     }
-    if let Some((line, ch, name)) = probe_position(&text, lang == "kotlin") {
-        let res = c.request(
-            "textDocument/definition",
-            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}),
-            Duration::from_secs(120),
-        );
-        match res.map(|v| super::lsp_client::locations(&v)) {
-            Ok(l) if !l.is_empty() => d.push(format!(
-                "definition of {name} (line {}): {}",
-                line + 1,
-                classify(l.first().map_or("", String::as_str), root)
-            )),
-            Ok(_) => {
-                failed = true;
-                d.push(format!("definition of {name} (line {}): not found", line + 1));
-            }
-            Err(e) => {
-                failed = true;
-                d.push(format!("definition of {name}: {e}"));
-            }
-        }
-    }
-    for (ty, m) in c.messages.iter().take(5) {
-        d.push(format!("server {}: {m}", if *ty == 1 { "error" } else { "warning" }));
-    }
-    c.stop();
-    r.add(
-        title,
-        t0,
-        if failed { Status::Fail } else { Status::Pass },
-        d,
-        if failed {
-            "Compare with the coverage check above; a module without the file or its libraries gives red imports"
-        } else {
-            ""
-        },
-    );
+    c
 }
 
-/// The report: Markdown-ish text. `reveal = false` hashes paths, labels and quoted names.
-pub fn render(checks: &[Check], p: &SelfCheckParams, root: &str, reveal: bool) -> String {
+/// The opened report (stays local): everything, with names.
+pub fn render_full(checks: &[Check], p: &SelfCheckParams, root: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
-    let mut s = String::new();
-    s.push_str("# gleisdreieck self-check\n\n");
-    if !reveal {
-        s.push_str("(paths, labels and names are hashed; Open report shows them)\n\n");
-    }
-    let pass = checks.iter().filter(|c| c.status == Status::Pass).count();
-    let fail = checks.iter().filter(|c| c.status == Status::Fail).count();
-    s.push_str(&format!(
-        "{pass} passed, {fail} failed, {} checks{}\n\n",
-        checks.len(),
-        if p.active { "" } else { " (quick)" }
-    ));
-    // Every free-text field (title, detail, hint) goes through the same scrubbing: a title such as
-    // `Go driver (file=cmd/server/main.go)` carries a project path too.
-    let scrub = |l: &str| -> String {
+    let tidy = |l: &str| -> String {
         let l = if root.is_empty() { l.to_string() } else { l.replace(root, "<root>") };
-        let l = if home.is_empty() { l } else { l.replace(&home, "~") };
-        if reveal { l } else { redact(&l) }
+        if home.is_empty() { l } else { l.replace(&home, "~") }
     };
+    let mut s = String::from("# gleisdreieck self-check (full report, stays on this machine)\n\n");
+    s.push_str(
+        "This report has file, module, symbol and target names and raw diagnostics. For a bug report use \"Copy \
+         report\" (Bazel: Copy Self-Check Report): it has none of them.\n\n",
+    );
+    s.push_str(&summary(checks, p));
     for c in checks {
-        s.push_str(&format!("## {} {} ({} ms)\n", c.status.label(), scrub(&c.title), c.ms));
+        s.push_str(&format!("## {} {} [{}] ({} ms)\n", c.status.label(), c.title, c.code, c.ms));
         for l in &c.detail {
             s.push_str("- ");
-            s.push_str(&scrub(l));
+            s.push_str(&tidy(l));
             s.push('\n');
         }
         if !c.hint.is_empty() {
-            s.push_str(&format!("  fix: {}\n", scrub(&c.hint)));
+            s.push_str(&format!("  fix: {}\n", c.hint));
         }
         s.push('\n');
     }
     s
 }
 
-/// Hashes every path-like or label-like word (keeping `<root>`, `~`, well-known generated file names and file
-/// extensions), so that a report shows structure without names.
-pub fn redact(line: &str) -> String {
-    const KEEP: &[&str] = &[
-        ".classpath",
-        ".project",
-        "workspace.json",
-        "java-analyzer.toml",
-        "pyrightconfig.json",
-        ".bazelbsp/flags",
-        ".bazelbsp/gopackagesdriver.sh",
-        ".bazelbsp/go-packages",
-        ".bazelbsp/gopackagesdriver.log",
-        ".openidea/settings.toml",
-        ".bazelbsp/gensrc",
-        "./...",
-    ];
-    line.split(' ')
-        .map(|w| {
-            let core = w.trim_matches(|c: char| ",;:()[]'\"".contains(c));
-            let sensitive = (core.contains('/') || core.starts_with('@') || core.contains("::"))
-                && !KEEP.iter().any(|k| core == *k || core.ends_with(&format!("/{k}")) && core.starts_with("<root>"));
-            if !sensitive || core.starts_with("http") {
-                return w.to_string();
+fn summary(checks: &[Check], p: &SelfCheckParams) -> String {
+    let pass = checks.iter().filter(|c| c.status == Status::Pass).count();
+    let fail = checks.iter().filter(|c| c.status == Status::Fail).count();
+    format!("{pass} passed, {fail} failed, {} checks{}\n\n", checks.len(), if p.active { "" } else { " (quick)" })
+}
+
+fn fact_text(f: &Fact) -> String {
+    match f {
+        Fact::Line(l) => format!("{l}:"),
+        Fact::Num(k, v) => format!("{k}={v}"),
+        Fact::Flag(k, v) => format!("{k}={}", if *v { "yes" } else { "no" }),
+        Fact::Code(k, v) => format!("{k}={v}"),
+        Fact::Version(k, Version(v)) => format!("{k}={}", if v.is_empty() { "unknown" } else { v }),
+        Fact::Path(k, Hashed(h)) => format!("{k}={h}"),
+    }
+}
+
+/// The copied report, for a public bug report: built only from the fixed title, status code and hint of each check
+/// and its [`Fact`]s. `SelfCheckParams::reveal` is ignored: names never reach this text.
+pub fn render_shareable(checks: &[Check], p: &SelfCheckParams) -> String {
+    let mut s = String::from("# gleisdreieck self-check\n\n");
+    s.push_str(
+        "(shareable: fixed check names, status codes, counts, tool versions and hashed paths only; no diagnostics or \
+         module, symbol, target, repository or file names; Open report has the details)\n\n",
+    );
+    s.push_str(&summary(checks, p));
+    for c in checks {
+        s.push_str(&format!("## {} {} [{}] ({} ms)\n", c.status.label(), c.title, c.code, c.ms));
+        let mut line = String::new();
+        for f in &c.facts {
+            if matches!(f, Fact::Line(_)) && !line.is_empty() {
+                s.push_str(&format!("- {line}\n"));
+                line.clear();
             }
-            let (prefix, body) = if let Some(b) = core.strip_prefix("<root>/") {
-                ("<root>/", b)
-            } else if let Some(b) = core.strip_prefix("~/") {
-                ("~/", b)
-            } else if let Some(b) = core.strip_prefix("file=") {
-                ("file=", b)
-            } else {
-                ("", core)
-            };
-            if KEEP.contains(&body) {
-                return w.to_string();
+            if !line.is_empty() {
+                line.push(' ');
             }
-            let ext = body.rsplit_once('.').map(|(_, e)| e).filter(|e| e.len() <= 5 && !e.contains('/'));
-            let h = format!("{:08x}", gd_core::fnv1a64(body.as_bytes()) as u32);
-            let rep = match ext {
-                Some(e) => format!("{prefix}#{h}.{e}"),
-                None => format!("{prefix}#{h}"),
-            };
-            w.replace(core, &rep)
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+            line.push_str(&fact_text(f));
+        }
+        if !line.is_empty() {
+            s.push_str(&format!("- {line}\n"));
+        }
+        if !c.hint.is_empty() {
+            s.push_str(&format!("  fix: {}\n", c.hint));
+        }
+        s.push('\n');
+    }
+    if s.len() > MAX_TXT {
+        let mut cut = MAX_TXT - 64;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        s = format!("{}\n… (truncated to {} KB)\n", s.get(..cut).unwrap_or_default(), MAX_TXT / 1024);
+    }
+    s
 }
 
 #[cfg(test)]
@@ -968,41 +1430,260 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redaction_hashes_names_and_keeps_structure() {
-        let l = "file <root>/svc/secret/App.java owning targets: //svc/secret:app, @maven//:guava";
-        let out = redact(l);
-        assert!(!out.contains("secret") && !out.contains("guava"), "{out}");
-        assert!(out.contains("<root>/#") && out.contains(".java"), "{out}");
-        assert_eq!(redact(".classpath: 12 source folders"), ".classpath: 12 source folders");
-        assert_eq!(redact("exit Some(0), 10 bytes"), "exit Some(0), 10 bytes");
-        assert_eq!(redact("see <root>/.bazelbsp/gopackagesdriver.log"), "see <root>/.bazelbsp/gopackagesdriver.log");
-        assert_eq!(redact(l), out, "stable");
+    fn versions_and_hashes_carry_no_names() {
+        assert_eq!(Version::of("7.4.1").0, "7.4.1");
+        assert_eq!(Version::of("release 8.2.0-PaymentsBackend").0, "8.2.0");
+        assert_eq!(Version::of("OpenIDEA plugin API 1.21+").0, "1.21");
+        assert_eq!(Version::of("\"21\"").0, "21");
+        assert_eq!(Version::of("development version").0, "");
+        let h = Hashed::of("svc/payments/LedgerEntry.java");
+        assert!(h.0.starts_with('#') && h.0.ends_with(".java") && !h.0.contains("Ledger"), "{h:?}");
+        assert_eq!(Hashed::of("a/b.Secretext").0.len(), 9);
+        assert_eq!(Hashed::of("x/y.go"), Hashed::of("x/y.go"));
+    }
+
+    /// Names a user must never see in the copied report. Each goes into a different free-text input.
+    const SENTINELS: [&str; 24] = [
+        "SentinelRootDir",
+        "SentinelHomeDir",
+        "SentinelPluginVer",
+        "SentinelHostName",
+        "SentinelBazelProg",
+        "SentinelBazelRel",
+        "SentinelGrantName",
+        "SentinelServerName",
+        "SentinelServerState",
+        "SentinelNudgeText",
+        "SentinelChannelFile",
+        "SentinelChannelReason",
+        "PaymentsBackend",
+        "LedgerEntry",
+        "SentinelLabelTarget",
+        "SentinelRepoName",
+        "SentinelTargetKind",
+        "SentinelDiagMessage",
+        "SentinelServerMessage",
+        "SentinelGoPkg",
+        "SentinelStderr",
+        "SentinelDriverArgs",
+        "SentinelDriverError",
+        "SentinelDefinitionUri",
+    ];
+
+    struct TmpRoot(PathBuf);
+    impl Drop for TmpRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sentinel_root() -> (TmpRoot, String) {
+        let dir = std::env::temp_dir().join(format!("gd-selfcheck-SentinelRootDir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = TmpRoot(dir);
+        let root = tmp.0.to_string_lossy().to_string();
+        let w = |rel: &str, text: &str| {
+            let p = tmp.0.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        w(
+            ".classpath",
+            "<classpath><classpathentry kind=\"src\" path=\"PaymentsBackend/src\"/>\
+             <classpathentry kind=\"lib\" path=\"/x/SentinelRepoName/LedgerEntry.jar\"/></classpath>",
+        );
+        w(
+            "workspace.json",
+            &json!({"modules": [{"name": "PaymentsBackend.SentinelLabelTarget", "contentRoots": [{"path": "<WORKSPACE>/PaymentsBackend"}],
+                    "dependencies": [{"type": "library", "name": "@SentinelRepoName//:LedgerEntry"}]}],
+                    "libraries": [{"name": "SentinelRepoName"}]})
+            .to_string(),
+        );
+        w(
+            "java-analyzer.toml",
+            "# Generated by gleisdreieck\n[[module]]\nname = \"PaymentsBackend\"\nsources = [\"PaymentsBackend/src\"]\n",
+        );
+        w(".bazelbsp/flags", "--config=SentinelRepoName\n");
+        w(".bazelbsp/go-packages", "SentinelGoPkg/cmd\n");
+        w(".bazelbsp/gopackagesdriver.sh", "#!/bin/sh\n");
+        w(
+            "PaymentsBackend/src/LedgerEntry.java",
+            "package PaymentsBackend;\nimport com.x.LedgerEntry;\nclass A { LedgerEntry e; }\n",
+        );
+        w("SentinelGoPkg/other/main.go", "package main\n");
+        w("PaymentsBackend/SentinelTargetKind/build.gradle.kts", "");
+        w("PaymentsBackend/SentinelTargetKind/Ledger.kt", "");
+        (tmp, root)
+    }
+
+    /// Every producer, fed sentinel names in every free-text input: none of them may reach the copied report.
+    #[test]
+    fn shareable_report_carries_no_sentinel() {
+        let (_tmp, root) = sentinel_root();
+        let mut checks = Vec::new();
+        checks.push(environment(&EnvInputs {
+            plugin_version: "0.1.5-SentinelPluginVer".into(),
+            host: "SentinelHostName 1.21".into(),
+            bazel_program: "/SentinelHomeDir/SentinelBazelProg/bazel".to_string(),
+            bazel_release: Some("SentinelBazelRel 8.0".into()),
+            grants: vec![
+                "project.write".into(),
+                "!lsp:gopls".into(),
+                "SentinelGrantName".into(),
+                "!SentinelGrantName".into(),
+            ],
+            servers: vec![
+                "gopls=running".into(),
+                "jdtls=unknown (SentinelServerState)".into(),
+                "SentinelServerName=running".into(),
+            ],
+        }));
+        let mut lsp = LspState {
+            generation: 3,
+            state: ChannelState::StaleOptions,
+            reason: "+--config=SentinelRepoName".into(),
+            ..Default::default()
+        };
+        lsp.channels.push(gd_sync::config::ChannelStatus {
+            file: "SentinelChannelFile/x".into(),
+            state: ChannelState::Blocked,
+            reason: "SentinelChannelReason in PaymentsBackend".into(),
+            ..Default::default()
+        });
+        lsp.channels.push(gd_sync::config::ChannelStatus {
+            file: "gensrc".into(),
+            state: ChannelState::IncompleteGensrc,
+            reason: "SentinelLabelTarget over the cap".into(),
+            ..Default::default()
+        });
+        checks.push(last_sync(&lsp));
+        checks.push(model_files(&root));
+        let owners = Some(vec!["//PaymentsBackend:SentinelLabelTarget".to_string(), "@SentinelRepoName//:x".into()]);
+        checks.push(coverage(&root, "PaymentsBackend/src/LedgerEntry.java", owners.clone()));
+        checks.push(coverage(&root, "PaymentsBackend/SentinelTargetKind/Ledger.kt", owners.clone()));
+        checks.push(coverage(&root, "SentinelGoPkg/other/main.go", Some(Vec::new())));
+        checks.push(coverage(&root, "SentinelGoPkg/x.SentinelTargetKind", None));
+        checks.push(go_driver_lookup(Some("/SentinelHomeDir/bin/SentinelRepoName-driver"), &ShimLookup::Missing));
+        for s in [
+            ShimLookup::Ours("/SentinelHomeDir/bin/gopackagesdriver".into()),
+            ShimLookup::Other("/SentinelHomeDir/SentinelRepoName/gopackagesdriver".into()),
+            ShimLookup::Missing,
+            ShimLookup::NotChecked,
+        ] {
+            checks.push(go_driver_lookup(None, &s));
+        }
+        let st = go::DriverState {
+            pid: 1,
+            start: 100,
+            end: Some(110),
+            exit: Some(1),
+            args: "file=SentinelDriverArgs/main.go".into(),
+            error: "SentinelDriverError: no package LedgerEntry".into(),
+        };
+        checks.push(go_last_run(Some(&st), 200));
+        checks.push(go_last_run(None, 200));
+        for r in [
+            DriverRun {
+                code: Some(0),
+                bytes: 0,
+                stderr: "SentinelStderr PaymentsBackend".into(),
+                ..Default::default()
+            },
+            DriverRun { code: Some(2), bytes: 10, stderr: "SentinelStderr".into(), ..Default::default() },
+            DriverRun { not_started: Some("SentinelStderr".into()), ..Default::default() },
+            DriverRun { timed_out: Some(600), ..Default::default() },
+            DriverRun { code: Some(0), bytes: 10, packages: 3, ..Default::default() },
+        ] {
+            checks.push(go_driver_run(GoQuery::File, &r));
+        }
+        let messages = vec![(1, "SentinelServerMessage PaymentsBackend".to_string()), (2, "LedgerEntry".to_string())];
+        let full = Probe {
+            started_ms: 5,
+            file: Some("PaymentsBackend/src/LedgerEntry.java".into()),
+            classpath: Some(Ok(("PaymentsBackend".into(), 0, "\"21-SentinelBazelRel\"".into(), "\"JDK_21\"".into()))),
+            errors: Some(vec![(3, "cannot find symbol LedgerEntry SentinelDiagMessage".into())]),
+            definition: Some((
+                "LedgerEntry".into(),
+                2,
+                Ok(Some(format!("file://{root}/SentinelDefinitionUri/LedgerEntry.java"))),
+            )),
+            messages: messages.clone(),
+            ..Default::default()
+        };
+        let variants = [
+            full.clone(),
+            Probe { start_error: Some("SentinelServerMessage".into()), ..Default::default() },
+            Probe { file: None, messages: messages.clone(), ..Default::default() },
+            Probe { unreadable: true, ..full.clone() },
+            Probe {
+                classpath: Some(Err("SentinelServerMessage".into())),
+                errors: None,
+                definition: Some(("LedgerEntry".into(), 2, Err("SentinelServerMessage".into()))),
+                ..full.clone()
+            },
+            Probe { definition: Some(("LedgerEntry".into(), 2, Ok(None))), ..full.clone() },
+            Probe {
+                definition: Some((
+                    "LedgerEntry".into(),
+                    2,
+                    Ok(Some("file:///cache/SentinelRepoName/external/SentinelRepoName/LedgerEntry.java".into())),
+                )),
+                ..full.clone()
+            },
+            Probe {
+                definition: Some(("LedgerEntry".into(), 2, Ok(Some("jdt://SentinelDefinitionUri".into())))),
+                ..full.clone()
+            },
+        ];
+        for pr in &variants {
+            checks.push(server_check(Server::JavaAnalyzer, pr, &root));
+            checks.push(server_check(Server::KotlinLsp, pr, &root));
+        }
+        checks.push(nudges(&[
+            "kotlin-lsp intellij/reloadWorkspace: SentinelNudgeText".into(),
+            "SentinelServerName x: sent".into(),
+        ]));
+        checks.push(nudges(&[]));
+        let p = SelfCheckParams { active: true, reveal: true, ..Default::default() };
+        let shared = render_shareable(&checks, &p);
+        let opened = render_full(&checks, &p, "");
+        for s in SENTINELS {
+            assert!(!shared.contains(s), "{s} leaked into the shareable report:\n{shared}");
+        }
+        // The inputs did carry the names: the opened report shows them (except the bare home/root markers).
+        for s in ["PaymentsBackend", "LedgerEntry", "SentinelDiagMessage", "SentinelStderr", "SentinelLabelTarget"] {
+            assert!(opened.contains(s), "{s} missing from the full report");
+        }
+        // Coarse case-insensitive check, too (a fragment of a name in some other form).
+        let lower = shared.to_lowercase();
+        for s in ["payments", "ledger", "sentinel"] {
+            assert!(!lower.contains(s), "{s} leaked:\n{shared}");
+        }
+        // Codes reach it.
+        for code in
+            ["GO_DRIVER_EMPTY_OUTPUT", "KT_NESTED_BUILD_ROOT", "SERVER_FILE_HAS_ERRORS", "JAVA_ANALYZER_NO_CLASSPATH"]
+        {
+            assert!(shared.contains(code), "{code}:\n{shared}");
+        }
     }
 
     #[test]
-    fn render_redacts_titles_details_and_hints() {
-        let c = Check {
-            title: "Go driver (file=cmd/secret/main.go)".into(),
-            detail: vec!["owning target //cmd/secret:main".into()],
-            hint: "open <root>/cmd/secret/BUILD.bazel".into(),
-            status: Status::Fail,
-            ms: 1,
-        };
-        let p = SelfCheckParams::default();
-        let out = render(std::slice::from_ref(&c), &p, "/nonexistent-root", false);
-        assert!(!out.contains("secret"), "{out}");
-        let shown = render(std::slice::from_ref(&c), &p, "/nonexistent-root", true);
-        assert!(shown.contains("file=cmd/secret/main.go"), "{shown}");
+    fn shareable_report_is_bounded() {
+        let mut c = nudges(&["x: sent".into()]);
+        c.facts = (0..5000).map(|i| num("n", i)).collect();
+        let s = render_shareable(&[c], &SelfCheckParams::default());
+        assert!(s.len() <= MAX_TXT && s.ends_with("KB)\n"), "{}", s.len());
     }
 
     #[test]
     fn probe_position_finds_the_first_non_jdk_import_use() {
         let text =
             "package a;\n\nimport java.util.List;\nimport com.x.Foo;\nimport com.y.Bar;\n\nclass A { Foo f; Bar b; }\n";
-        assert_eq!(probe_position(text, false), Some((6, 11, "Foo".into())));
+        assert_eq!(probe_position(text), Some((6, 11, "Foo".into())));
         let kt = "package a\nimport kotlinx.serialization.Json as J\nimport com.x.Foo\nfun f() = J.x + Foo()\n";
-        assert_eq!(probe_position(kt, true).map(|x| (x.0, x.2)), Some((3, "J".into())));
-        assert_eq!(probe_position("package a;\nclass A {}\n", false), None);
+        assert_eq!(probe_position(kt).map(|x| (x.0, x.2)), Some((3, "J".into())));
+        assert_eq!(probe_position("package a;\nclass A {}\n"), None);
     }
 
     #[test]

@@ -173,7 +173,8 @@ methods! {
     BuildGenerated = "build.generated", Job, 4 * KIB, false, LabelsRootParams => JobId;
     /// #50 "Bazel: Run Self-Check": active checks of the language-server setup of a root (model files, coverage of a
     /// file, the Go packages driver run like gopls, headless java-analyzer/kotlin-lsp). Writes
-    /// `.bazelbsp/self-check.md` and the redacted `.bazelbsp/self-check.txt`, then notifies. Added in 0.1.4.
+    /// `.bazelbsp/self-check.md` and the shareable `.bazelbsp/self-check.txt` (since 0.1.5 an allow-list of status
+    /// codes, numbers, tool versions and hashed paths), then notifies. Added in 0.1.4.
     SelfCheckStart = "selfcheck.start", Job, 4 * KIB, false, SelfCheckParams => JobId;
 }
 
@@ -426,6 +427,23 @@ pub struct LabelsRootParams {
     pub labels: Vec<String>,
 }
 
+/// The optional grants the self-check reports by name (`SelfCheckParams::grants`); anything else is ignored in the
+/// copied report.
+pub const SELF_CHECK_GRANTS: [&str; 9] = [
+    "project.write",
+    "process:bazel",
+    "process:gleisdreieck-daemon",
+    "process:/bin/chmod",
+    "fs.read:~/.cache/bazel",
+    "lsp:java-analyzer",
+    "lsp:jdtls",
+    "lsp:kotlin-lsp",
+    "lsp:gopls",
+];
+
+/// The language servers the self-check asks about (`lsp:<name>` grants, `SelfCheckParams::servers`).
+pub const SELF_CHECK_SERVERS: [&str; 4] = ["java-analyzer", "jdtls", "kotlin-lsp", "gopls"];
+
 /// `selfcheck.start` parameters: what only the plugin knows, plus the file to check.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 #[serde(default)]
@@ -436,7 +454,8 @@ pub struct SelfCheckParams {
     pub file: Option<String>,
     /// Active probes (Go driver run, headless servers); `false` = only what is on disk ("Language Support Status").
     pub active: bool,
-    /// Show paths, labels and names in the copied report (default: hashed).
+    /// Unused since 0.1.5 (kept for the wire format): the copied report is always built from fixed codes, numbers,
+    /// tool versions and hashed paths, never from names.
     pub reveal: bool,
     /// Plugin version.
     pub plugin_version: String,

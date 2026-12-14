@@ -343,6 +343,14 @@ pub fn configured_driver(settings: Option<&str>) -> Option<String> {
     configured_in(&doc)
 }
 
+/// The `GOROOT` the user set themselves (`[languages.go.modules.env]` or `[languageServers.gopls.env]`): any value
+/// outside a Bazel output base. A Bazel Go SDK path (`…/external/…`) is what a sync writes, so it may be updated.
+pub(crate) fn users_goroot(doc: &DocumentMut) -> Option<String> {
+    string_at(doc, &["languages", "go", "modules", "env", "GOROOT"])
+        .or_else(|| string_at(doc, &["languageServers", "gopls", "env", "GOROOT"]))
+        .filter(|v| !v.contains("/external/"))
+}
+
 /// Whether a `GOPACKAGESDRIVER` value is this plugin's script (of any project root).
 pub fn is_our_driver(value: &str) -> bool {
     value.trim().ends_with(&format!("/{DRIVER_REL}"))

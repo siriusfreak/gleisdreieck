@@ -391,7 +391,10 @@ Host changes for M-A: **none required.** N7 makes GOROOT live. Until then: "Conf
   reload method exists, the server watches the file. JVM modules are computed for Java-only models too.
 - **Observability:** *Bazel: Run Self-Check* (`selfcheck.start`) and *Bazel: Language Support Status*; channel state
   `blocked` for kotlin-lsp modules below a nested Gradle/Maven file (host requests N8/N9 in UPSTREAM.md); a
-  "gopls runs without the driver" notice with `lsp:gopls`.
+  "gopls runs without the driver" notice with `lsp:gopls`. Since 0.1.5 (registry review of the 0.1.4 listing) the
+  copied report is an allow-list: each `Check` carries a fixed title, hint and status code plus `Fact`s (numbers,
+  yes/no, fixed words, digit-only tool versions, hashed paths); raw diagnostics, server messages, stderr and every
+  name go only to the local `.bazelbsp/self-check.md` (`selfcheck.rs`, test `shareable_report_carries_no_sentinel`).
 
 ### M-B: Java per module (both servers), proto, Python
 

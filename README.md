@@ -5,7 +5,7 @@ Bazel for [OpenIDEA](https://github.com/l0ng-ai/openidea): a Rust/WASM port of J
 targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark / `.bazelproject` /
 `.bazelrc` / `.bazelversion` editing. Plugin id `gleisdreieck.bazel`, plugin API 1.21.
 
-> **Status: 0.1.4.** Works on **OpenIDEA 0.1.58 or later (stable)**, plugin API 1.21. Install it from
+> **Status: 0.1.5.** Works on **OpenIDEA 0.1.58 or later (stable)**, plugin API 1.21. Install it from
 > Settings › Plugins › Available (publisher `gleisdreieck`) or from the `.oiplugin` of a
 > [GitHub release](https://github.com/siriusfreak/gleisdreieck/releases). Features that need changes in OpenIDEA itself
 > are tracked upstream ([`docs/UPSTREAM.md`](docs/UPSTREAM.md)).
@@ -17,21 +17,50 @@ large repositories, known limitations). The optional daemon for very large repos
 ## What it does and why it asks for each permission
 
 The plugin imports a Bazel workspace into OpenIDEA and runs Bazel for you. It asks only for `project.read`, `events`
-and `storage` up front; everything else is optional and asked for when a feature needs it:
+and `storage` up front; everything else is optional and asked for when a feature needs it. Every capability in
+[`plugin/plugin.toml`](plugin/plugin.toml) is listed here, with the risk OpenIDEA's package checker gives it:
 
 | Permission | Risk | Why |
 |---|---|---|
+| `project.read`, `events`, `storage` (required) | low | reads the workspace's BUILD/MODULE/project view files; follows file and editor events; keeps its own index and settings |
 | `process:bazel`, `process:bazelisk` | high | runs Bazel (`info`, `query`, `mod`, `build`, `test`, `run`) for sync, builds and run configurations; sync starts Bazel in the project, which applies its `.bazelrc` and runs repository rules |
 | `process:buildifier` | high | formats BUILD, `.bzl` and `MODULE.bazel` files with buildifier |
 | `process:gleisdreieck-daemon` | high | starts the optional [gleisdreieck-daemon](docs/daemon-install.md) for the workspace when it is not running |
+| `process:/bin/chmod` | high | runs only `chmod 755 .bazelbsp/gopackagesdriver.sh` in the project root, when you click *Configure Go* (in-IDE engine, without the daemon), so that gopls can run the Go packages driver; without it the notification shows the command to run yourself |
 | `ipc:~/.cache/gleisdreieck/run/*`, `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | high | talks to gleisdreieck-daemon over its private Unix socket (no network) |
-| `project.write` | high | writes the IntelliJ aspect into `.bazelbsp/`, the default project view and the Java/Python language-server files (`.project`, `.classpath`, `pyrightconfig.json`); other files only when you click an action |
+| `project.write` | high | writes into the project; see [Files it writes](#files-it-writes) for the complete list. On every sync: `.bazelbsp/` (aspect, flags, Go packages driver, generated sources; the self-check reports when you run it), the default project view `.bazelbsp/.bazelproject` (only when there is none) and the language-server files `.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json` (only files it created; a file of your own is left alone). **Automatically, in one case** (with gleisdreieck-daemon): a sync of a Go workspace writes `GOPACKAGESDRIVER` (+ `GOROOT`, gopls `directoryFilters`) into `.openidea/settings.toml` when gopls would not find the daemon's `gopackagesdriver` shim and no driver is configured; values you set are never overwritten. Everything else (`.gitignore`, other `.openidea/settings.toml` changes, new BUILD files, project view edits) only when you click an action |
 | `fs.read:/private/var/tmp`, `fs.read:~/.cache/bazel` | high | reads (never writes) sync results, test reports and compiler messages from Bazel's default output directory (macOS, Linux) |
-| `lsp:jdtls` | high | asks the Java language server to reload the generated `.classpath` after a sync |
-| `run.output`, `clipboard`, `editor.read` | medium / low | compiler errors printed in the Run window become editor problems; Copy Label; the target under the caret |
+| `lsp:jdtls` | high | asks the Java language server to reload the generated `.classpath` after a sync (`java/projectConfigurationUpdate`), and checks whether it is running when you open a Java file |
+| `lsp:kotlin-lsp` | high | asks kotlin-lsp to re-read the generated `workspace.json` after the first sync (`intellij/reloadWorkspace`), and checks whether it is running when you open a Kotlin file |
+| `lsp:java-analyzer` | high | **status check only**: sends java-analyzer (the Java server of recent OpenIDEA builds) one notification no server implements (`gleisdreieck/probe`); "not found" means it is not running. Used by *Bazel: Language Support Status*, the self-check and the "server not running" notice. No request that reads or changes files. Optional because java-analyzer re-reads `java-analyzer.toml` by itself: without the grant everything works, the status says "unknown" |
+| `lsp:gopls` | high | **status check only**, the same `gleisdreieck/probe` notification to gopls: tells you when gopls started before the Go packages driver existed (then it needs one restart) and fills the self-check's server list. No request that reads or changes files. Optional: Go works without it, you only miss that notice |
+| `run.output`, `clipboard`, `editor.read` | medium / medium / low | compiler errors printed in the Run window become editor problems; Copy Target Label and Copy Self-Check Report; the target under the caret |
+
+The checker rates every `lsp:` grant high because a granted plugin could send any request to that server, which reads
+and changes the project's files; this plugin sends only the messages named above.
 
 It asks for no `network:` permission and sends nothing anywhere; Bazel itself may download dependencies as your
-workspace configures it.
+workspace configures it. *Copy Self-Check Report* puts a report on the clipboard for you to paste into a bug report;
+it is built only from fixed check names, status codes, counts, tool versions and hashed paths, never from diagnostics
+or module, symbol, target or file names (those stay in the local *Open report*).
+
+### Files it writes
+
+With `project.write` granted (in-IDE engine and gleisdreieck-daemon alike, unless noted):
+
+| File | When | Your own content |
+|---|---|---|
+| `.bazelbsp/` (IntelliJ aspect, `flags`; with the daemon also `gopackagesdriver.sh`, `go-packages`, `gensrc/` and `self-check.md`/`.txt`, while the in-IDE engine writes `gopackagesdriver.sh` on *Configure Go* and keeps it current afterwards; the driver script itself writes `gopackagesdriver.log`/`.state`) | every sync (self-check reports: when you run it) | the directory is the plugin's own |
+| `.bazelbsp/.bazelproject` | first sync, only when no project view exists | an existing `.bazelproject`, `projectview.bazelproject` or `.bazelbsp/.bazelproject` is used, not changed |
+| `.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json` | every sync, for the languages present | written only when absent or created by the plugin; *Regenerate Language Server Files* overwrites only files carrying its generated marker |
+| `.openidea/settings.toml`: `[languages.go.modules.env] GOPACKAGESDRIVER` = `<root>/.bazelbsp/gopackagesdriver.sh`, `GOROOT` = the Bazel Go SDK, `[languageServers.gopls.settings] directoryFilters` += `-bazel-bin`, `-bazel-out`, `-bazel-testlogs`, `-bazel-<workspace>`, `-.bazelbsp` and the project view's excluded directories | **automatically**: a sync of a Go workspace with gleisdreieck-daemon, when gopls would not find the daemon's `gopackagesdriver` shim (another program of that name comes first on `PATH`, or the shim could not be installed) and no `GOPACKAGESDRIVER` is configured; once, with one "reopen the project once" notice. Also when you click *Configure Go* | a `GOPACKAGESDRIVER` or `GOROOT` of your own (in `[languages.go.modules.env]` or `[languageServers.gopls.env]`) is never overwritten; `directoryFilters` entries are only appended; other keys and comments are kept; an unparsable file is not touched |
+| `.openidea/settings.toml`: `projectStructure.excluded`, `languages.java.jdk`, `languages.python.interpreter`, `languages.pluginFormatters.starlark` | only when you click *Apply Recommended IDE Settings* and confirm the shown diff | arrays are merged, other keys and comments kept |
+| `.gitignore` | only when you click *Add Generated Files to .gitignore* or *Stop Ignoring Language Server Files in .gitignore* | appends a marked block / un-ignore lines |
+| an empty `BUILD.bazel`; the project view | only when you click *New Bazel Package…*, *Add to / Exclude from Project View Directories*, or *Open Project View File* (creates `.bazelbsp/.bazelproject` when none exists) | the project view is edited in place, refused while it has unsaved changes |
+
+Outside the project, gleisdreieck-daemon (a separate program you install; not covered by the plugin's grants) installs
+its `gopackagesdriver` shim into `~/.local/bin` after a Go sync when gopls would find no `gopackagesdriver` at all, or
+refreshes an older copy of its own shim; it never replaces another program of that name.
 
 The design is [`docs/DESIGN.md`](docs/DESIGN.md) (normative); research notes are in [`docs/research/`](docs/research/).
 

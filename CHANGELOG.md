@@ -4,6 +4,30 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## 0.1.5 — 2026-12-14
+
+Plugin `gleisdreieck.bazel` 0.1.5 and gleisdreieck-daemon 0.1.5 (launcher-v1 unchanged): the changes the OpenIDEA
+plugin registry asked for in its review of the 0.1.4 listing. **Upgrade the plugin and the daemon together** (as
+before: `brew upgrade gleisdreieck-daemon` or `install.sh` again).
+
+- **Self-check: the copied report no longer carries names.** *Copy report* (`.bazelbsp/self-check.txt`) is built only
+  from an allow-list: the fixed check names and hints, a status code per check (`GO_DRIVER_EMPTY_OUTPUT`,
+  `KT_FILE_NOT_IN_MODULE`, `SERVER_FILE_HAS_ERRORS`, …), numbers (counts, sizes, durations, exit codes), yes/no facts,
+  public tool versions (digits only) and hashed paths. In 0.1.4 it was the full report passed through a redactor that
+  hashed paths but kept other words, so a Java module name (`module PaymentsBackend`) or a diagnostic (`cannot find
+  symbol LedgerEntry`) could reach a public bug report. Diagnostics, server messages, the driver's stderr and module,
+  symbol, target, repository and file names now stay in *Open report* (`.bazelbsp/self-check.md`, local). A test feeds
+  sentinel names into every free-text input of every check and asserts none reaches the copied text. The plugin's
+  "copied" notice says what the text contains.
+- **Go:** the automatic `.openidea/settings.toml` write (a Go sync with the daemon when gopls would not find the
+  `gopackagesdriver` shim and no driver is configured) no longer replaces a `GOROOT` of your own; a `GOPACKAGESDRIVER`
+  of your own was already kept.
+- **Docs and permission texts:** the README lists every capability of `plugin.toml` with its risk, including
+  `lsp:java-analyzer` and `lsp:gopls` (a status probe only: one `gleisdreieck/probe` notification, no request that
+  reads or changes files), `lsp:kotlin-lsp` and `process:/bin/chmod`, plus a table of every file the plugin writes,
+  when, and what it never overwrites. The `project.write` reason in the IDE names the automatic settings write and its
+  trigger; the `lsp:java-analyzer` reason no longer claims a module lookup the plugin does not do.
+
 ## 0.1.4 — 2026-12-13
 
 Plugin `gleisdreieck.bazel` 0.1.4 and gleisdreieck-daemon 0.1.4 (launcher-v1 unchanged): language support without

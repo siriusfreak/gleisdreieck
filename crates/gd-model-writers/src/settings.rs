@@ -13,7 +13,7 @@
 //! `projectStructure.excluded` (`Vec<String>`), `languages.java.jdk` (`String`), `languages.python.interpreter`
 //! (`String`; `interpreterPaths` is project-restricted and never written), `languages.go.modules.env.GOPACKAGESDRIVER`
 //! (`BTreeMap<String, String>`), `languageServers.gopls.settings.directoryFilters` (free JSON),
-//! `languages.go.modules.env.GOROOT` (the Bazel Go SDK, with our driver only),
+//! `languages.go.modules.env.GOROOT` (the Bazel Go SDK, with our driver only, never over a GOROOT of the user's own),
 //! `languages.pluginFormatters.<lang>` (`BTreeMap<String, String>`, read by `ide-host/src/formatter.rs`; [U-11]
 //! verified by reading). `GOPACKAGESDRIVER` is only written when no driver of the user's own is configured
 //! (`languages.go.modules.env` or `languageServers.gopls.env`); `directoryFilters` is merged like the other arrays:
@@ -253,7 +253,10 @@ pub fn settings_toml_patch(existing: Option<&str>, r: &RecommendedSettings) -> R
         && !users_driver
     {
         set_string(&mut doc, &["languages", "go", "modules", "env"], "GOPACKAGESDRIVER", d)?;
-        if let Some(goroot) = r.go_root.as_deref().filter(|s| !s.trim().is_empty()) {
+        // The user's own GOROOT is kept, too; ours (a Bazel Go SDK of an earlier sync) is updated.
+        if let Some(goroot) = r.go_root.as_deref().filter(|s| !s.trim().is_empty())
+            && crate::go::users_goroot(&doc).is_none()
+        {
             set_string(&mut doc, &["languages", "go", "modules", "env"], "GOROOT", goroot)?;
         }
     }

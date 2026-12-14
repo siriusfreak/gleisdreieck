@@ -2,7 +2,8 @@
 //! plugin collects what only it knows (version, grants, which language servers run, its nudge results, the focused
 //! file) and asks gleisdreieck-daemon to check the setup actively (`selfcheck.start`,
 //! crates/gd-daemon/src/sync/selfcheck.rs). The daemon writes `.bazelbsp/self-check.md` (with names) and
-//! `.bazelbsp/self-check.txt` (hashed names, ≤ 20 KB), then notifies with "Open report" (`self-check-open`) and
+//! `.bazelbsp/self-check.txt` (the shareable report: built only from fixed check names, status codes, counts, tool
+//! versions and hashed paths, ≤ 20 KB; no diagnostics or names), then notifies with "Open report" (`self-check-open`) and
 //! "Copy report" (`self-check-copy`).
 
 use crate::effects::notify;
@@ -25,19 +26,9 @@ pub const REPORT_MD: &str = ".bazelbsp/self-check.md";
 pub const REPORT_TXT: &str = ".bazelbsp/self-check.txt";
 
 /// Language servers the report asks about (`lsp:<name>` grants).
-pub const SERVERS: [&str; 4] = ["java-analyzer", "jdtls", "kotlin-lsp", "gopls"];
+pub const SERVERS: [&str; 4] = gd_proto::methods::SELF_CHECK_SERVERS;
 /// Grants the report lists.
-const GRANTS: [&str; 9] = [
-    "project.write",
-    "process:bazel",
-    "process:gleisdreieck-daemon",
-    "process:/bin/chmod",
-    "fs.read:~/.cache/bazel",
-    "lsp:java-analyzer",
-    "lsp:jdtls",
-    "lsp:kotlin-lsp",
-    "lsp:gopls",
-];
+const GRANTS: [&str; 9] = gd_proto::methods::SELF_CHECK_GRANTS;
 
 thread_local! {
     static NUDGES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -101,8 +92,10 @@ pub fn run(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, id: &str) -> Resu
                         Level::Info,
                         "Self-check report copied",
                         &format!(
-                            "{} KB on the clipboard: no source code; paths, labels and names are hashed. Paste it \
-                             into the bug report.",
+                            "{} KB on the clipboard: check names, status codes, counts, tool versions and hashed \
+                             paths only. It has no source code, diagnostics or module, symbol, target or file \
+                             names (those stay in Open report). Read it before you paste it into a public bug \
+                             report.",
                             text.len().div_ceil(1024)
                         ),
                         &[],

@@ -49,14 +49,16 @@ missing tells you which one it needs and offers [Grant access].
 | Permission | Why | Without it |
 |---|---|---|
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
-| `project.write` | Writes the IntelliJ aspect into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `workspace.json`, `pyrightconfig.json`) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
+| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
 | `fs.read:~/.cache/bazel` or `fs.read:/private/var/tmp` — grant the one your output base is under ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
 | `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
-| `clipboard` | Copy Target Label | — |
+| `clipboard` | Copy Target Label, *Copy Self-Check Report* | — |
 | `process:buildifier` | Formats Starlark files with buildifier (after selecting the plugin formatter) | No formatting |
 | `lsp:jdtls` | Reloads the Java language server after a sync; tells you when jdtls is not running | Reload it yourself |
 | `lsp:kotlin-lsp` | Makes kotlin-lsp read `workspace.json` after the first sync; tells you when it is not running | Restart the Kotlin language server once after the first sync |
+| `lsp:java-analyzer` | Status check only: one `gleisdreieck/probe` notification (which no server implements) tells whether java-analyzer runs, for *Language Support Status*, the self-check and the "not running" notice; no request that reads or changes files | Everything works; the status says "unknown" (java-analyzer re-reads `java-analyzer.toml` by itself) |
+| `lsp:gopls` | Status check only, the same probe: tells you when gopls started before the Go packages driver existed (then it needs one restart) | Go works; you miss that notice |
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
@@ -240,10 +242,17 @@ the last run in `.bazelbsp/gopackagesdriver.state`, and gives gopls the driver's
 (gopls used to show only "packages.Load error: unexpected end of JSON input"). The status tooltip shows the last
 error; *Bazel: Run Self-Check* runs the driver exactly like gopls and reports it.
 
-**When a setting is still needed.** If another program named `gopackagesdriver` comes first on `PATH`, the plugin
-never replaces it; the sync then sets `GOPACKAGESDRIVER` (and `GOROOT`, the Bazel Go SDK) in `.openidea/settings.toml`
-itself and shows **one** "reopen the project once" notice: OpenIDEA reads that file only when a project opens. A
-`GOPACKAGESDRIVER` of your own (in `[languages.go.modules.env]` or `[languageServers.gopls.env]`) is always kept.
+**When a setting is still needed (automatic write).** If gopls would not find the shim (another program named
+`gopackagesdriver` comes first on `PATH`, which is never replaced, or the shim could not be installed) and no
+`GOPACKAGESDRIVER` is configured, a sync with gleisdreieck-daemon writes `.openidea/settings.toml` itself (with
+`project.write` granted) and shows **one** "reopen the project once" notice: OpenIDEA reads that file only when a
+project opens. It writes `[languages.go.modules.env] GOPACKAGESDRIVER = "<root>/.bazelbsp/gopackagesdriver.sh"`,
+`GOROOT` (the Bazel Go SDK, when the sync knows it) and appends `-bazel-bin`, `-bazel-out`, `-bazel-testlogs`,
+`-bazel-<workspace>`, `-.bazelbsp` and the project view's excluded directories to
+`[languageServers.gopls.settings] directoryFilters`. Values you set are never overwritten: a `GOPACKAGESDRIVER` or
+`GOROOT` of your own (in `[languages.go.modules.env]` or `[languageServers.gopls.env]`) is kept, your
+`directoryFilters` entries stay, other keys and comments are preserved, and a file that does not parse is not
+touched. Later syncs leave the file alone once a driver is configured.
 *Bazel: Configure Go Packages Driver (gopls)* writes the same settings by hand.
 
 **gopls started before the driver existed** (a project opened before the first sync, or before the daemon update)
@@ -285,7 +294,7 @@ Full instructions, Cargo builds, running it as a login service (then the plugin 
 remote projects and troubleshooting: [`daemon-install.md`](daemon-install.md).
 
 With the setting `engine = auto` (default) the plugin uses the daemon whenever it is reachable and its in-IDE engine
-otherwise; the status bar tooltip says which (`Engine: daemon 0.1.4 (pid …)`). Commands: *Show Daemon Status*,
+otherwise; the status bar tooltip says which (`Engine: daemon 0.1.5 (pid …)`). Commands: *Show Daemon Status*,
 *Connect to Daemon*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *Rebuild Target Index*.
 
 **Large-repo mode.** When the estimated analysis closure of the project view is above `largeRepoTargets` (default
@@ -403,9 +412,18 @@ the focused editor. Each check says PASS, FAIL, SKIP or INFO, how long it took, 
   non-JDK import, problems the server reported while importing;
 - the plugin's reload requests (kotlin-lsp `reloadWorkspace`, jdtls) and their answers.
 
-The result is a notification with *Open report* (`.bazelbsp/self-check.md`, with names) and *Copy report*: a short text
-(at most 20 KB) for a bug report. It contains no source code and no environment values, and paths, labels and names
-are replaced by short hashes (`<root>/#1a2b3c4d.java`). Run it again after a fix to confirm it.
+The result is a notification with *Open report* and *Copy report*:
+
+- *Open report* (`.bazelbsp/self-check.md`) stays on your machine and has everything: file, module, symbol and target
+  names, the servers' diagnostics and messages, the driver's stderr.
+- *Copy report* (`.bazelbsp/self-check.txt`, at most 20 KB) is meant for a public bug report and is built only from an
+  allow-list: the fixed check names and fix hints, a status code per check (`GO_DRIVER_EMPTY_OUTPUT`,
+  `KT_FILE_NOT_IN_MODULE`, `SERVER_FILE_HAS_ERRORS`, …), numbers (counts, sizes, durations, exit codes), yes/no
+  facts, versions of public tools (digits only) and hashed paths (`file=#1a2b3c4d.java`). Diagnostics, server
+  messages, stderr and module, symbol, target, repository and file names never go into it. Read it before you paste
+  it anyway.
+
+Run it again after a fix to confirm it.
 
 *Bazel: Language Support Status* is the quick form: only the files and their state, no Bazel run and no servers.
 
