@@ -19,6 +19,13 @@ before: `brew upgrade gleisdreieck-daemon` or `install.sh` again).
   symbol, target, repository and file names now stay in *Open report* (`.bazelbsp/self-check.md`, local). A test feeds
   sentinel names into every free-text input of every check and asserts none reaches the copied text. The plugin's
   "copied" notice says what the text contains.
+- **Self-check: an old report is never copied.** Both reports now start with a format marker line
+  (`# gleisdreieck self-check: shareable report, format 2`). *Copy report* copies only a file with that first line;
+  a `.bazelbsp/self-check.txt` written by 0.1.4 (with names) or any other file is refused with an offer to run the
+  self-check again. The daemon deletes unmarked (0.1.4) reports when the project opens and when a sync starts.
+- **Self-check: salted path hashes.** Paths in the copied report are hashed (SipHash-2-4) with a random key created
+  once in the daemon's state directory (`selfcheck-salt`, never in a report): stable across runs on your machine, but
+  a guessed path cannot be confirmed from its hash.
 - **Go:** the automatic `.openidea/settings.toml` write (a Go sync with the daemon when gopls would not find the
   `gopackagesdriver` shim and no driver is configured) no longer replaces a `GOROOT` of your own; a `GOPACKAGESDRIVER`
   of your own was already kept.
@@ -26,7 +33,11 @@ before: `brew upgrade gleisdreieck-daemon` or `install.sh` again).
   `lsp:java-analyzer` and `lsp:gopls` (a status probe only: one `gleisdreieck/probe` notification, no request that
   reads or changes files), `lsp:kotlin-lsp` and `process:/bin/chmod`, plus a table of every file the plugin writes,
   when, and what it never overwrites. The `project.write` reason in the IDE names the automatic settings write and its
-  trigger; the `lsp:java-analyzer` reason no longer claims a module lookup the plugin does not do.
+  trigger; the `lsp:java-analyzer` reason no longer claims a module lookup the plugin does not do. *Apply Recommended
+  IDE Settings* is named next to *Configure Go* wherever it writes the Go keys, the driver script or runs `chmod`; the
+  docs say that a deleted `GOPACKAGESDRIVER` is written again by a later sync without a notice (and how to keep it
+  out), list `.settings/org.eclipse.jdt.core.prefs` and the `/.openidea/settings.toml` `.gitignore` entry, and that
+  `GLEISDREIECK_GOPACKAGESDRIVER=off` disables the shim when it runs but does not prevent its install.
 
 ## 0.1.4 — 2026-12-13
 
