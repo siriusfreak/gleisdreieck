@@ -201,6 +201,10 @@ run_ws() {
   rm -rf "$E2E_HOME/.cache/gleisdreieck/ws"
   local socket rc ext
   ext="$(external_repo "$ws")"
+  # A self-check report of 0.1.4 (no format marker, raw names): the daemon must delete it when the root opens.
+  mkdir -p "$copy/.bazelbsp"
+  printf '# gleisdreieck self-check\n\nmodule LegacyModuleName\n' > "$copy/.bazelbsp/self-check.txt"
+  printf '# gleisdreieck self-check (full report, stays on this machine)\n' > "$copy/.bazelbsp/self-check.md"
   log "$ws: ensure (Bazel $USE_BAZEL_VERSION)"
   socket="$(ensure_daemon "$copy" "$out/ensure.json")" || { fail "$ws ensure" "$(head -c 300 "$out/ensure.json")"; return; }
   if wanted e2e; then
@@ -210,6 +214,11 @@ run_ws() {
       --build "$(broken_targets "$ws")" --timeout-s "$TIMEOUT" ${ext:+--external "$ext"} 2>&1 \
       | tee "$out/e2e.log" || rc=$?
     if ((rc == 0)); then pass "$ws e2e"; else fail "$ws e2e" "daemon-e2e exit $rc (see $out/e2e.log)"; fi
+    if [[ -e "$copy/.bazelbsp/self-check.txt" || -e "$copy/.bazelbsp/self-check.md" ]]; then
+      fail "$ws legacy self-check report" "the 0.1.4 report in .bazelbsp/ was not deleted"
+    else
+      pass "$ws legacy self-check report deleted"
+    fi
   fi
   if wanted reopen && [[ -f "$out/e2e/report.json" ]]; then
     log "$ws: restart the daemon and reopen"

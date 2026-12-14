@@ -3,8 +3,10 @@
 //! file) and asks gleisdreieck-daemon to check the setup actively (`selfcheck.start`,
 //! crates/gd-daemon/src/sync/selfcheck.rs). The daemon writes `.bazelbsp/self-check.md` (with names) and
 //! `.bazelbsp/self-check.txt` (the shareable report: built only from fixed check names, status codes, counts, tool
-//! versions and hashed paths, ≤ 20 KB; no diagnostics or names), then notifies with "Open report" (`self-check-open`) and
-//! "Copy report" (`self-check-copy`).
+//! versions and salted path hashes, ≤ 20 KB; no diagnostics or names), then notifies with "Open report"
+//! (`self-check-open`) and "Copy report" (`self-check-copy`). "Copy report" copies the file only when its first line
+//! is the shareable renderer's marker with the current format version; a report of 0.1.4 (with names) or any other
+//! file is refused with an offer to run the self-check again.
 
 use crate::effects::notify;
 use crate::state::Gleisdreieck;
@@ -18,7 +20,7 @@ pub const CMD: &str = "self-check";
 pub const STATUS_CMD: &str = "lsp-status";
 /// Opens the report.
 pub const OPEN_CMD: &str = "self-check-open";
-/// Copies the redacted report.
+/// Copies the shareable report (only one with the current format marker).
 pub const COPY_CMD: &str = "self-check-copy";
 /// The report files (`gd_daemon::sync::selfcheck`).
 pub const REPORT_MD: &str = ".bazelbsp/self-check.md";
@@ -48,6 +50,31 @@ pub fn record_nudge(line: String) {
 fn nudges() -> Vec<String> {
     NUDGES.with(|n| n.borrow().clone())
 }
+
+/// What "Copy report" may do with the saved report file.
+#[derive(Debug, PartialEq, Eq)]
+enum Copy<'a> {
+    /// Written by the daemon's shareable renderer of this format: copied as is.
+    Shareable(&'a str),
+    /// Anything else (0.1.4's report with names, a hand-edited or foreign file, an oversized file): never copied.
+    Legacy,
+}
+
+/// Accepts only a report whose first line is the shareable renderer's marker
+/// (`gd_proto::methods::SELF_CHECK_TXT_MARKER`, with the format version) and whose size is within the renderer's
+/// bound (20 KB).
+fn shareable(text: &str) -> Copy<'_> {
+    if text.len() <= MAX_TXT
+        && gd_proto::methods::self_check_report_is_current(text, gd_proto::methods::SELF_CHECK_TXT_MARKER)
+    {
+        Copy::Shareable(text)
+    } else {
+        Copy::Legacy
+    }
+}
+
+/// The renderer's bound of the shareable report (`gd_daemon::sync::selfcheck::MAX_TXT`).
+const MAX_TXT: usize = 20 * 1024;
 
 /// Whether `id` is one of this module's commands.
 pub fn handles(id: &str) -> bool {
@@ -83,9 +110,10 @@ pub fn run(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, id: &str) -> Resu
         }
         COPY_CMD => {
             let Some(project) = host::project_of(root) else { return Err(Error::NotFound("project".into())) };
-            match project.read_file(&gd_core::paths::join(root, REPORT_TXT)) {
-                Ok(text) => {
-                    host::copy_to_clipboard(&text)?;
+            let read = project.read_file(&gd_core::paths::join(root, REPORT_TXT));
+            match read.as_deref().map(shareable) {
+                Ok(Copy::Shareable(text)) => {
+                    host::copy_to_clipboard(text)?;
                     notify(
                         Some(root),
                         true,
@@ -99,6 +127,19 @@ pub fn run(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, id: &str) -> Resu
                             text.len().div_ceil(1024)
                         ),
                         &[],
+                    );
+                    Ok(None)
+                }
+                Ok(Copy::Legacy) => {
+                    notify(
+                        Some(root),
+                        true,
+                        Level::Warning,
+                        "Self-check report not copied",
+                        "The saved report was not written by this version's shareable format (a report of \
+                         gleisdreieck 0.1.4 or older can contain module, symbol and file names). Nothing was \
+                         copied. Run the self-check again to write a shareable report.",
+                        &[UiAction::new("Run Self-Check", CMD)],
                     );
                     Ok(None)
                 }
@@ -166,6 +207,25 @@ fn start(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, active: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_accepts_only_the_current_shareable_format() {
+        use gd_proto::methods::{SELF_CHECK_MD_MARKER, SELF_CHECK_TXT_MARKER};
+        let ok = format!("{SELF_CHECK_TXT_MARKER}\n\n(shareable: …)\n\n1 passed, 0 failed, 1 checks\n");
+        assert_eq!(shareable(&ok), Copy::Shareable(&ok));
+        // 0.1.4's report (raw names, no marker), the full report, an empty or foreign file: refused.
+        let legacy = "# gleisdreieck self-check\n\n(redacted: …)\n## FAIL x\n- module PaymentsBackend\n";
+        assert_eq!(shareable(legacy), Copy::Legacy);
+        assert_eq!(shareable(&format!("{SELF_CHECK_MD_MARKER}\n")), Copy::Legacy);
+        assert_eq!(shareable(""), Copy::Legacy);
+        assert_eq!(shareable(&format!("note\n{SELF_CHECK_TXT_MARKER}\n")), Copy::Legacy);
+        // Another format version of the marker.
+        let older = SELF_CHECK_TXT_MARKER.replace("format 2", "format 1");
+        assert_eq!(shareable(&format!("{older}\n")), Copy::Legacy);
+        // Larger than the renderer ever writes.
+        let big = format!("{SELF_CHECK_TXT_MARKER}\n{}", "x".repeat(MAX_TXT));
+        assert_eq!(shareable(&big), Copy::Legacy);
+    }
 
     #[test]
     fn commands_and_nudges() {

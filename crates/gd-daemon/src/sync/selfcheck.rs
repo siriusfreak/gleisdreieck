@@ -19,13 +19,21 @@
 //! - `.bazelbsp/self-check.txt` ("Copy report", meant for a public bug report): an allow-list. It is rendered only
 //!   from fields that cannot carry a project's names: the fixed title and hint (`&'static str` from this file), the
 //!   status code (a fixed `&'static str`), and [`Fact`]s, whose values are numbers, yes/no, fixed words chosen in
-//!   code, public tool versions reduced to digits and dots ([`Version`]) and paths reduced to a hash ([`Hashed`]).
-//!   No free text reaches it: module, symbol, target, repository and file names and diagnostics are never facts.
+//!   code, public tool versions reduced to digits and dots ([`Version`]) and paths reduced to a hash keyed with this
+//!   machine's random salt ([`Hashed`], [`init_salt`]). No free text reaches it: module, symbol, target, repository
+//!   and file names and diagnostics are never facts.
+//!
+//! Both start with a marker line that names the format (`gd_proto::methods::SELF_CHECK_TXT_MARKER`,
+//! `SELF_CHECK_MD_MARKER`). The plugin copies only a `.txt` with the current marker; reports without it (0.1.4's
+//! copied text had names) are deleted when a root opens and when a sync starts ([`purge_legacy_reports`]).
 
 use super::{Ctx, action};
 use crate::lanes::Audience;
 use gd_model_writers::{go, java_analyzer, kotlin_lsp};
-use gd_proto::methods::{SELF_CHECK_GRANTS, SELF_CHECK_SERVERS, SelfCheckParams};
+use gd_proto::methods::{
+    SELF_CHECK_GRANTS, SELF_CHECK_MD_MARKER, SELF_CHECK_SERVERS, SELF_CHECK_TXT_MARKER, SelfCheckParams,
+    self_check_report_is_current,
+};
 use gd_proto::{JobKind, Level, Priority};
 use gd_sync::config::{ChannelState, LspState};
 use serde_json::{Value, json};
@@ -80,6 +88,10 @@ impl Version {
 }
 
 /// A path reduced to `#<8 hex digits>` (plus the extension when it is a well-known source or build file type).
+///
+/// The digits are a keyed hash (SipHash-2-4) under this machine's random self-check salt ([`init_salt`]), so a reader
+/// of the copied report cannot confirm a guessed path by hashing it; the same path hashes the same on every run on
+/// this machine, so two facts about one path match and two reports can be compared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hashed(String);
 
@@ -90,19 +102,168 @@ impl Hashed {
         "scala", "md",
     ];
 
-    /// Hashes `path` (`fnv1a64`, low 32 bits): stable, so two facts about one path match.
+    /// Hashes `path` with this machine's salt.
     pub fn of(path: &str) -> Hashed {
+        Hashed::with(salt(), path)
+    }
+
+    /// Hashes `path` with `salt` (SipHash-2-4, low 32 bits).
+    pub fn with(salt: &Salt, path: &str) -> Hashed {
         let name = gd_core::paths::file_name(path);
         let ext = name
             .rsplit_once('.')
             .map(|(_, e)| e)
             .and_then(|e| Self::EXTENSIONS.iter().find(|k| k.eq_ignore_ascii_case(e)).copied());
-        let h = format!("#{:08x}", gd_core::fnv1a64(path.as_bytes()) as u32);
+        let h = format!("#{:08x}", siphash24(&salt.0, path.as_bytes()) as u32);
         Hashed(match ext {
             Some(e) => format!("{h}.{e}"),
             None => h,
         })
     }
+}
+
+/// The random key of the path hashes: 128 bits, created once per daemon state directory
+/// (`<state>/selfcheck-salt`, mode 0600) and never written into a report.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Salt([u8; 16]);
+
+impl std::fmt::Debug for Salt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Salt(..)")
+    }
+}
+
+/// The salt file in the daemon's state directory.
+pub const SALT_FILE: &str = "selfcheck-salt";
+
+static SALT: std::sync::OnceLock<Salt> = std::sync::OnceLock::new();
+
+/// Loads (or creates) the salt of `state_dir` for this process's [`Hashed::of`]. Called before the checks run; a
+/// daemon serves one state directory, so the first call wins.
+pub fn init_salt(state_dir: &Path) {
+    SALT.get_or_init(|| load_or_create_salt(state_dir));
+}
+
+/// The process's salt ([`init_salt`]; a fresh random one, not stored, when it was not called).
+fn salt() -> &'static Salt {
+    SALT.get_or_init(random_salt)
+}
+
+/// Reads `<state_dir>/selfcheck-salt` (32 hex digits); creates it (0600) with a random salt when it is missing or
+/// malformed. When it cannot be written, the random salt is used for this run only.
+pub fn load_or_create_salt(state_dir: &Path) -> Salt {
+    let path = state_dir.join(SALT_FILE);
+    if let Some(s) = std::fs::read_to_string(&path).ok().and_then(|t| parse_salt(t.trim())) {
+        return s;
+    }
+    let s = random_salt();
+    let hex: String = s.0.iter().map(|b| format!("{b:02x}")).collect();
+    if std::fs::create_dir_all(state_dir).is_ok() && crate::lifecycle::write_atomic(&path, hex.as_bytes()).is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    s
+}
+
+fn parse_salt(t: &str) -> Option<Salt> {
+    if t.len() != 32 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(t.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(Salt(out))
+}
+
+/// 16 bytes from `/dev/urandom`; if that fails, from the standard library's per-process random hash keys.
+fn random_salt() -> Salt {
+    use std::io::Read;
+    let mut out = [0u8; 16];
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut out)).is_ok() && out != [0u8; 16] {
+        return Salt(out);
+    }
+    use std::hash::{BuildHasher, Hasher};
+    for (i, half) in out.chunks_mut(8).enumerate() {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_usize(i);
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        half.copy_from_slice(&h.finish().to_le_bytes());
+    }
+    Salt(out)
+}
+
+/// SipHash-2-4 of `data` under `key` (Aumasson and Bernstein; the reference test vectors are in the tests).
+fn siphash24(key: &[u8; 16], data: &[u8]) -> u64 {
+    let word = |b: &[u8]| -> u64 {
+        let mut w = [0u8; 8];
+        for (d, s) in w.iter_mut().zip(b) {
+            *d = *s;
+        }
+        u64::from_le_bytes(w)
+    };
+    let (k0, k1) = (word(key.get(..8).unwrap_or_default()), word(key.get(8..).unwrap_or_default()));
+    let mut v = [
+        k0 ^ 0x736f_6d65_7073_6575,
+        k1 ^ 0x646f_7261_6e64_6f6d,
+        k0 ^ 0x6c79_6765_6e65_7261,
+        k1 ^ 0x7465_6462_7974_6573,
+    ];
+    fn round(v: &mut [u64; 4]) {
+        let [mut v0, mut v1, mut v2, mut v3] = *v;
+        v0 = v0.wrapping_add(v1);
+        v1 = v1.rotate_left(13) ^ v0;
+        v0 = v0.rotate_left(32);
+        v2 = v2.wrapping_add(v3);
+        v3 = v3.rotate_left(16) ^ v2;
+        v0 = v0.wrapping_add(v3);
+        v3 = v3.rotate_left(21) ^ v0;
+        v2 = v2.wrapping_add(v1);
+        v1 = v1.rotate_left(17) ^ v2;
+        v2 = v2.rotate_left(32);
+        *v = [v0, v1, v2, v3];
+    }
+    let (chunks, tail) = data.as_chunks::<8>();
+    for c in chunks {
+        let m = u64::from_le_bytes(*c);
+        v[3] ^= m;
+        round(&mut v);
+        round(&mut v);
+        v[0] ^= m;
+    }
+    let b = ((data.len() as u64) << 56) | word(tail);
+    v[3] ^= b;
+    round(&mut v);
+    round(&mut v);
+    v[0] ^= b;
+    v[2] ^= 0xff;
+    for _ in 0..4 {
+        round(&mut v);
+    }
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
+/// Deletes report files of an older format from `root` (`.bazelbsp/self-check.txt`/`.md` whose first line is not
+/// this format's marker): a 0.1.4 `self-check.txt` has raw module, symbol and file names, and "Copy report" must never
+/// find it. Returns the files removed (root-relative). Called when a root opens and when a sync starts.
+pub fn purge_legacy_reports(root: &Path) -> Vec<&'static str> {
+    let mut removed = Vec::new();
+    for (rel, marker) in [(REPORT_TXT, SELF_CHECK_TXT_MARKER), (REPORT_MD, SELF_CHECK_MD_MARKER)] {
+        let abs = root.join(rel);
+        let Ok(meta) = std::fs::symlink_metadata(&abs) else { continue };
+        if meta.is_dir() {
+            continue;
+        }
+        let current = meta.is_file()
+            && std::fs::read(&abs)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .is_some_and(|t| self_check_report_is_current(&t, marker));
+        if !current && std::fs::remove_file(&abs).is_ok() {
+            removed.push(rel);
+        }
+    }
+    removed
 }
 
 /// One shareable fact. Keys and [`Fact::Code`] values are fixed strings from code; nothing here is free text.
@@ -210,6 +371,7 @@ pub fn start(ctx: &std::sync::Arc<Ctx>, p: SelfCheckParams) -> Result<u64, Strin
 
 /// Runs every check and writes the reports; returns (passed, failed).
 pub fn run(ctx: &Ctx, p: &SelfCheckParams) -> (usize, usize) {
+    init_salt(&ctx.cfg.state_dir);
     let root = p.root.trim_end_matches('/').to_string();
     let mut checks = Vec::new();
     let meta = ctx.meta(&p.root);
@@ -1347,7 +1509,7 @@ pub fn render_full(checks: &[Check], p: &SelfCheckParams, root: &str) -> String 
         let l = if root.is_empty() { l.to_string() } else { l.replace(root, "<root>") };
         if home.is_empty() { l } else { l.replace(&home, "~") }
     };
-    let mut s = String::from("# gleisdreieck self-check (full report, stays on this machine)\n\n");
+    let mut s = format!("{SELF_CHECK_MD_MARKER}\n\n");
     s.push_str(
         "This report has file, module, symbol and target names and raw diagnostics. For a bug report use \"Copy \
          report\" (Bazel: Copy Self-Check Report): it has none of them.\n\n",
@@ -1388,10 +1550,11 @@ fn fact_text(f: &Fact) -> String {
 /// The copied report, for a public bug report: built only from the fixed title, status code and hint of each check
 /// and its [`Fact`]s. `SelfCheckParams::reveal` is ignored: names never reach this text.
 pub fn render_shareable(checks: &[Check], p: &SelfCheckParams) -> String {
-    let mut s = String::from("# gleisdreieck self-check\n\n");
+    let mut s = format!("{SELF_CHECK_TXT_MARKER}\n\n");
     s.push_str(
         "(shareable: fixed check names, status codes, counts, tool versions and hashed paths only; no diagnostics or \
-         module, symbol, target, repository or file names; Open report has the details)\n\n",
+         module, symbol, target, repository or file names; Open report has the details. Paths are hashed with a \
+         random key that stays on this machine, so a guessed path cannot be confirmed from its hash.)\n\n",
     );
     s.push_str(&summary(checks, p));
     for c in checks {
@@ -1674,6 +1837,102 @@ mod tests {
         c.facts = (0..5000).map(|i| num("n", i)).collect();
         let s = render_shareable(&[c], &SelfCheckParams::default());
         assert!(s.len() <= MAX_TXT && s.ends_with("KB)\n"), "{}", s.len());
+    }
+
+    #[test]
+    fn siphash24_reference_vectors() {
+        let key: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let msg: Vec<u8> = (0u8..64).collect();
+        // From the SipHash paper (appendix A) and the reference implementation's vectors.h.
+        assert_eq!(siphash24(&key, &msg[..15]), 0xa129_ca61_49be_45e5);
+        assert_eq!(siphash24(&key, &[]), 0x726f_db47_dd0e_0e31);
+        assert_eq!(siphash24(&key, &msg[..8]), 0x93f5_f579_9a93_2462);
+        assert_eq!(siphash24(&key, &msg[..63]), 0x958a_324c_eb06_4572);
+    }
+
+    #[test]
+    fn path_hashes_are_salted_and_stable_per_machine() {
+        let dir = std::env::temp_dir().join(format!("gd-selfcheck-salt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _tmp = TmpRoot(dir.clone());
+        let a = load_or_create_salt(&dir);
+        let file = dir.join(SALT_FILE);
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let hex = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(hex.len(), 32);
+        // Stable across runs (a new process reads the same file).
+        assert_eq!(load_or_create_salt(&dir), a);
+        let p = "svc/payments/LedgerEntry.java";
+        assert_eq!(Hashed::with(&a, p), Hashed::with(&load_or_create_salt(&dir), p));
+        // Another machine (another salt) hashes the same path differently; an unsalted guess does not match.
+        let other = Salt([7u8; 16]);
+        assert_ne!(Hashed::with(&a, p), Hashed::with(&other, p));
+        assert_ne!(Hashed::with(&a, p).0, format!("#{:08x}.java", gd_core::fnv1a64(p.as_bytes()) as u32));
+        assert_ne!(Hashed::with(&a, p).0, format!("#{:08x}.java", siphash24(&[0u8; 16], p.as_bytes()) as u32));
+        // A malformed file is replaced by a new salt.
+        std::fs::write(&file, "not hex").unwrap();
+        let b = load_or_create_salt(&dir);
+        assert_ne!(b, a);
+        assert_eq!(parse_salt(std::fs::read_to_string(&file).unwrap().trim()), Some(b));
+        assert_eq!(format!("{a:?}"), "Salt(..)");
+    }
+
+    #[test]
+    fn reports_start_with_the_format_marker_and_carry_no_salt() {
+        let dir = std::env::temp_dir().join(format!("gd-selfcheck-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _tmp = TmpRoot(dir.clone());
+        init_salt(&dir);
+        let c = environment(&EnvInputs { bazel_program: "/opt/bazel".into(), ..EnvInputs::default() });
+        let p = SelfCheckParams::default();
+        let txt = render_shareable(std::slice::from_ref(&c), &p);
+        let md = render_full(std::slice::from_ref(&c), &p, "");
+        assert!(self_check_report_is_current(&txt, SELF_CHECK_TXT_MARKER), "{txt}");
+        assert!(self_check_report_is_current(&md, SELF_CHECK_MD_MARKER), "{md}");
+        assert!(!self_check_report_is_current(&md, SELF_CHECK_TXT_MARKER));
+        // Hashed under the process salt (the state directory's when init_salt ran first in this process).
+        assert!(txt.contains(&Hashed::with(salt(), "/opt/bazel").0), "{txt}");
+        let key: String = salt().0.iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!txt.contains(&key) && !md.contains(&key));
+        assert!(!txt.contains("/opt/bazel") && txt.contains("random key"), "{txt}");
+    }
+
+    #[test]
+    fn legacy_reports_are_purged() {
+        let dir = std::env::temp_dir().join(format!("gd-selfcheck-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _tmp = TmpRoot(dir.clone());
+        std::fs::create_dir_all(dir.join(".bazelbsp")).unwrap();
+        assert!(purge_legacy_reports(&dir).is_empty(), "nothing to remove");
+        // 0.1.4: raw names in the copied text.
+        std::fs::write(dir.join(REPORT_TXT), "# gleisdreieck self-check\n\nmodule PaymentsBackend\n").unwrap();
+        std::fs::write(dir.join(REPORT_MD), "# gleisdreieck self-check (full report, stays on this machine)\n")
+            .unwrap();
+        assert_eq!(purge_legacy_reports(&dir), [REPORT_TXT, REPORT_MD]);
+        assert!(!dir.join(REPORT_TXT).exists() && !dir.join(REPORT_MD).exists());
+        // Not UTF-8, empty, a symlink to elsewhere: removed too.
+        std::fs::write(dir.join(REPORT_TXT), [0xffu8, 0xfe]).unwrap();
+        assert_eq!(purge_legacy_reports(&dir), [REPORT_TXT]);
+        std::fs::write(dir.join(REPORT_TXT), "").unwrap();
+        assert_eq!(purge_legacy_reports(&dir), [REPORT_TXT]);
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, format!("{SELF_CHECK_TXT_MARKER}\n")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join(REPORT_TXT)).unwrap();
+        assert_eq!(purge_legacy_reports(&dir), [REPORT_TXT]);
+        assert!(outside.exists(), "the link target is not touched");
+        // Current reports stay.
+        let txt = render_shareable(&[nudges(&[])], &SelfCheckParams::default());
+        let md = render_full(&[nudges(&[])], &SelfCheckParams::default(), "");
+        std::fs::write(dir.join(REPORT_TXT), &txt).unwrap();
+        std::fs::write(dir.join(REPORT_MD), &md).unwrap();
+        assert!(purge_legacy_reports(&dir).is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join(REPORT_TXT)).unwrap(), txt);
+        // A swapped pair (each file with the other's marker) is not current either.
+        std::fs::write(dir.join(REPORT_TXT), &md).unwrap();
+        assert_eq!(purge_legacy_reports(&dir), [REPORT_TXT]);
     }
 
     #[test]

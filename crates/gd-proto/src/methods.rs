@@ -174,7 +174,8 @@ methods! {
     /// #50 "Bazel: Run Self-Check": active checks of the language-server setup of a root (model files, coverage of a
     /// file, the Go packages driver run like gopls, headless java-analyzer/kotlin-lsp). Writes
     /// `.bazelbsp/self-check.md` and the shareable `.bazelbsp/self-check.txt` (since 0.1.5 an allow-list of status
-    /// codes, numbers, tool versions and hashed paths), then notifies. Added in 0.1.4.
+    /// codes, numbers, tool versions and salted path hashes, first line [`SELF_CHECK_TXT_MARKER`]), then notifies.
+    /// Added in 0.1.4.
     SelfCheckStart = "selfcheck.start", Job, 4 * KIB, false, SelfCheckParams => JobId;
 }
 
@@ -443,6 +444,24 @@ pub const SELF_CHECK_GRANTS: [&str; 9] = [
 
 /// The language servers the self-check asks about (`lsp:<name>` grants, `SelfCheckParams::servers`).
 pub const SELF_CHECK_SERVERS: [&str; 4] = ["java-analyzer", "jdtls", "kotlin-lsp", "gopls"];
+
+/// Format version of the self-check reports. 2 (0.1.5): the shareable report is an allow-list with salted path
+/// hashes. Reports without the current marker line (0.1.4 wrote raw names into `.bazelbsp/self-check.txt`) are never
+/// copied by the plugin and are deleted by the daemon.
+pub const SELF_CHECK_FORMAT: u32 = 2;
+
+/// First line of the shareable report (`.bazelbsp/self-check.txt`), written only by the daemon's shareable renderer.
+/// The plugin copies the file only when it starts with exactly this line.
+pub const SELF_CHECK_TXT_MARKER: &str = "# gleisdreieck self-check: shareable report, format 2";
+
+/// First line of the full report (`.bazelbsp/self-check.md`).
+pub const SELF_CHECK_MD_MARKER: &str = "# gleisdreieck self-check: full report (stays on this machine), format 2";
+
+/// Whether `text` (a report file's content) starts with the marker line `marker` (`SELF_CHECK_TXT_MARKER`,
+/// `SELF_CHECK_MD_MARKER`), i.e. was written by this format's renderer.
+pub fn self_check_report_is_current(text: &str, marker: &str) -> bool {
+    text.split('\n').next().map(|l| l.trim_end_matches('\r')) == Some(marker)
+}
 
 /// `selfcheck.start` parameters: what only the plugin knows, plus the file to check.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
@@ -728,5 +747,21 @@ mod tests {
         let names = crate::for_each_method!(count);
         let all: Vec<&str> = ALL.iter().map(|m| m.name).collect();
         assert_eq!(names.to_vec(), all);
+    }
+
+    #[test]
+    fn self_check_markers() {
+        let v = format!("format {SELF_CHECK_FORMAT}");
+        assert!(SELF_CHECK_TXT_MARKER.ends_with(&v) && SELF_CHECK_MD_MARKER.ends_with(&v));
+        let txt = format!("{SELF_CHECK_TXT_MARKER}\n\nbody\n");
+        assert!(self_check_report_is_current(&txt, SELF_CHECK_TXT_MARKER));
+        assert!(self_check_report_is_current(&format!("{SELF_CHECK_TXT_MARKER}\r\n"), SELF_CHECK_TXT_MARKER));
+        assert!(!self_check_report_is_current(&txt, SELF_CHECK_MD_MARKER));
+        // 0.1.4 and pre-review 0.1.5 reports, a marker that is not the first line, a different format version.
+        assert!(!self_check_report_is_current("# gleisdreieck self-check\n\n", SELF_CHECK_TXT_MARKER));
+        assert!(!self_check_report_is_current(&format!("x\n{SELF_CHECK_TXT_MARKER}\n"), SELF_CHECK_TXT_MARKER));
+        assert!(!self_check_report_is_current(&format!(" {SELF_CHECK_TXT_MARKER}"), SELF_CHECK_TXT_MARKER));
+        assert!(!self_check_report_is_current(&format!("{SELF_CHECK_TXT_MARKER}0\n"), SELF_CHECK_TXT_MARKER));
+        assert!(!self_check_report_is_current("", SELF_CHECK_TXT_MARKER));
     }
 }

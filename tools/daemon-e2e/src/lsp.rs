@@ -9,7 +9,8 @@
 //!                           stale(options); counts the Bazel commands run meanwhile (`$ bazel …` output lines)
 //!   check=<file>            gensrc.check of a root-relative file
 //!   build=<label>[+<label>] build.generated, waits for the job
-//!   selfcheck[=<file>]  selfcheck.start (active), waits; .bazelbsp/self-check.{md,txt} written, txt ≤ 20 KB
+//!   selfcheck[=<file>]  selfcheck.start (active), waits; .bazelbsp/self-check.{md,txt} written with the format
+//!                       markers, txt ≤ 20 KB
 //!   selfcheck-quick[=<file>]  the same without the active probes
 //!   noop                    sync again; lists the language-server and generated files whose mtime changed
 //!   go                      model.configure_go (the driver script and GOPACKAGESDRIVER/GOROOT in settings.toml)
@@ -208,8 +209,10 @@ pub fn lsp(args: &[String]) -> Result<i32, String> {
                 let txt = std::fs::read_to_string(Path::new(&ws).join(".bazelbsp/self-check.txt")).unwrap_or_default();
                 let summary = md.lines().find(|l| l.contains(" passed, ")).unwrap_or("").to_string();
                 let failed: Vec<&str> = md.lines().filter(|l| l.starts_with("## FAIL")).collect();
-                ok &= fin.ok && !md.is_empty() && txt.len() <= 20 * 1024;
-                json!({"summary": summary, "failed": failed, "txt_bytes": txt.len()})
+                let marked = m::self_check_report_is_current(&txt, m::SELF_CHECK_TXT_MARKER)
+                    && m::self_check_report_is_current(&md, m::SELF_CHECK_MD_MARKER);
+                ok &= fin.ok && !md.is_empty() && txt.len() <= 20 * 1024 && marked;
+                json!({"summary": summary, "failed": failed, "txt_bytes": txt.len(), "format_marker": marked})
             }
             "go" => {
                 let rep = s.call::<m::ModelConfigureGo>(&m::RootRef { root: ws.clone() })?;

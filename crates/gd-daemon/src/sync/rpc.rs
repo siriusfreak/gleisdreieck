@@ -779,6 +779,8 @@ impl Extension for SyncExtension {
             }
             return;
         }
+        // A self-check report of an older format (0.1.4's copied text has names): never left for "Copy report".
+        super::selfcheck::purge_legacy_reports(std::path::Path::new(&root));
         // An interrupted sync: offer to resume it (once per daemon run and root).
         if let Some(r) = super::shards::ResumeFiles::new(&c.cfg.state_dir, &root).load() {
             let first = c.with_root(&root, |e| !std::mem::replace(&mut e.resume_notified, true));

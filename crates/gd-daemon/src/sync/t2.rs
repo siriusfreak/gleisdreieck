@@ -99,6 +99,7 @@ pub fn start(ctx: &Arc<Ctx>, req: Request) -> std::io::Result<JobId> {
     };
     let prio = if req.interactive { Priority::P0Interactive } else { Priority::P2Background };
     let root = req.root.clone();
+    super::selfcheck::purge_legacy_reports(std::path::Path::new(&root));
     // Check and register under the root's lock: two concurrent requests start one sync.
     let reserved = ctx.with_root(&root, |e| match e.t2 {
         Some(j) => Err(j),
