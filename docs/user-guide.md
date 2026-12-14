@@ -49,7 +49,7 @@ missing tells you which one it needs and offers [Grant access].
 | Permission | Why | Without it |
 |---|---|---|
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
-| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
+| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
 | `fs.read:~/.cache/bazel` or `fs.read:/private/var/tmp` — grant the one your output base is under ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
 | `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
@@ -62,7 +62,7 @@ missing tells you which one it needs and offers [Grant access].
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
-| `process:/bin/chmod` | Makes the Go packages driver script executable when you click *Configure Go* ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
+| `process:/bin/chmod` | Makes the Go packages driver script executable when you click *Configure Go* or confirm *Apply Recommended IDE Settings* in a Go workspace, without the daemon ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
 
 The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
 
@@ -114,7 +114,8 @@ The editor completes and checks the section names, directories and labels, and s
 - Progress and Bazel's output are in the **Bazel** output channel (*Bazel: Show Log*). *Cancel Running Bazel Command*
   stops the current command.
 - After the first sync, a notification offers *Apply Recommended IDE Settings* and *Add Generated Files to
-  .gitignore* (`.bazelbsp/`, `bazel-ide-out/`, `workspace.json`). In a Go workspace a second one offers *Configure Go*
+  .gitignore* (`.bazelbsp/`, `bazel-ide-out/`, `workspace.json`, and `.openidea/settings.toml` once it holds this
+  machine's absolute Go driver path). In a Go workspace a second one offers *Configure Go*
   ([Go](#go-gopls-and-rules_go)).
 - When a full sync ends without writing the language-server files, a warning says why (a missing grant, the settings
   `writeEclipseFiles`/`writePyrightConfig`, a file open with unsaved changes), and the status tooltip keeps the reason.
@@ -226,8 +227,10 @@ With gleisdreieck-daemon 0.1.4 this needs **no click, no setting and no reopen**
    language servers with `~/.local/bin` and `/opt/homebrew/bin` on the search path.
 2. That shim looks for a Bazel workspace synced by gleisdreieck from the directory gopls runs it in (walking up to the
    nearest `MODULE.bazel`/`WORKSPACE`). There it runs the workspace's `.bazelbsp/gopackagesdriver.sh`; anywhere else it
-   answers "not handled" and gopls uses `go list` as before (your other Go projects are unaffected;
-   `GLEISDREIECK_GOPACKAGESDRIVER=off` turns it off).
+   answers "not handled" and gopls uses `go list` as before (your other Go projects are unaffected).
+   `GLEISDREIECK_GOPACKAGESDRIVER=off` in the environment gopls runs with makes an installed shim answer "not handled"
+   everywhere; it does not stop the install, and no option does (install.sh, Homebrew and a Go sync install it; a
+   program of your own named `gopackagesdriver` earlier on `PATH` is never replaced).
 3. Every sync of a Go workspace writes `.bazelbsp/gopackagesdriver.sh` (executable) and `.bazelbsp/go-packages` (the
    synced Go packages). The script runs `bazel run <the sync's flags> @rules_go//go/tools/gopackagesdriver` (with
    `bazel_binary` of the project view when set), reading `.bazelbsp/flags` each time, so gopls sees the sync's
@@ -245,14 +248,18 @@ error; *Bazel: Run Self-Check* runs the driver exactly like gopls and reports it
 **When a setting is still needed (automatic write).** If gopls would not find the shim (another program named
 `gopackagesdriver` comes first on `PATH`, which is never replaced, or the shim could not be installed) and no
 `GOPACKAGESDRIVER` is configured, a sync with gleisdreieck-daemon writes `.openidea/settings.toml` itself (with
-`project.write` granted) and shows **one** "reopen the project once" notice: OpenIDEA reads that file only when a
-project opens. It writes `[languages.go.modules.env] GOPACKAGESDRIVER = "<root>/.bazelbsp/gopackagesdriver.sh"`,
+`project.write` granted) and shows a "reopen the project once" notice the first time: OpenIDEA reads that file only
+when a project opens. It writes `[languages.go.modules.env] GOPACKAGESDRIVER = "<root>/.bazelbsp/gopackagesdriver.sh"`,
 `GOROOT` (the Bazel Go SDK, when the sync knows it) and appends `-bazel-bin`, `-bazel-out`, `-bazel-testlogs`,
 `-bazel-<workspace>`, `-.bazelbsp` and the project view's excluded directories to
 `[languageServers.gopls.settings] directoryFilters`. Values you set are never overwritten: a `GOPACKAGESDRIVER` or
 `GOROOT` of your own (in `[languages.go.modules.env]` or `[languageServers.gopls.env]`) is kept, your
 `directoryFilters` entries stay, other keys and comments are preserved, and a file that does not parse is not
-touched. Later syncs leave the file alone once a driver is configured.
+touched. Later syncs leave the file alone while a driver is configured; if you delete the `GOPACKAGESDRIVER` key, the
+next such sync writes it again **without a notice** (the notice is shown once per project). To keep it out, set
+`GOPACKAGESDRIVER = "off"` (gopls then uses `go list`) or a driver of your own, or do not grant `project.write`.
+*Apply Recommended IDE Settings* includes the same Go keys in the diff it shows; without the daemon, confirming it also
+writes the driver script and makes it executable (`process:/bin/chmod`).
 *Bazel: Configure Go Packages Driver (gopls)* writes the same settings by hand.
 
 **gopls started before the driver existed** (a project opened before the first sync, or before the daemon update)
@@ -420,8 +427,14 @@ The result is a notification with *Open report* and *Copy report*:
   allow-list: the fixed check names and fix hints, a status code per check (`GO_DRIVER_EMPTY_OUTPUT`,
   `KT_FILE_NOT_IN_MODULE`, `SERVER_FILE_HAS_ERRORS`, …), numbers (counts, sizes, durations, exit codes), yes/no
   facts, versions of public tools (digits only) and hashed paths (`file=#1a2b3c4d.java`). Diagnostics, server
-  messages, stderr and module, symbol, target, repository and file names never go into it. Read it before you paste
-  it anyway.
+  messages, stderr and module, symbol, target, repository and file names never go into it. Paths are hashed with a
+  random key created once in the daemon's state directory (`selfcheck-salt`, never in the report): the same path gives
+  the same hash on every run on your machine, but nobody can confirm a guessed path from its hash. Read it before you
+  paste it anyway.
+- *Copy report* copies only a file whose first line is the shareable format's marker
+  (`# gleisdreieck self-check: shareable report, format 2`). A report written by 0.1.4 (which could carry names) or
+  any other file is refused with an offer to run the self-check again, and the daemon deletes such old reports when
+  the project opens or a sync starts.
 
 Run it again after a fix to confirm it.
 

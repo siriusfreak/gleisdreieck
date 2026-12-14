@@ -24,11 +24,11 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
 "process:bazelisk" = "Same as bazel, when you use bazelisk as the launcher."
 "process:buildifier" = "Formats BUILD, .bzl and MODULE.bazel files with buildifier (Reformat Code, after selecting the plugin formatter)."
-"project.write" = "Writes on every sync: .bazelbsp/ (aspect, flags, Go driver), the project view .bazelbsp/.bazelproject if there is none, and its own language-server files (.project, .classpath, java-analyzer.toml, workspace.json, pyrightconfig.json; yours stay). Automatically for Go with the daemon, if gopls would not find its gopackagesdriver shim and no driver is set: GOPACKAGESDRIVER, GOROOT and gopls directoryFilters in .openidea/settings.toml, never over your values. Anything else only on your click."
+"project.write" = "Every sync: .bazelbsp/ (aspect, flags, Go driver, self-check), .bazelbsp/.bazelproject if none, its own .project, .classpath, .settings/org.eclipse.jdt.core.prefs, java-analyzer.toml, workspace.json, pyrightconfig.json. Go with the daemon, if gopls lacks its shim and no driver is set: GOPACKAGESDRIVER, GOROOT, directoryFilters in .openidea/settings.toml (never over yours; rewritten silently if deleted). Only on click: .gitignore (incl. /.openidea/settings.toml), IDE settings, BUILD files."
 "fs.read:~/.cache/bazel" = "Reads sync results, test reports and compiler messages when your Bazel output base is under ~/.cache/bazel: Bazel's default on Linux, and on any OS with --output_user_root=~/.cache/bazel. Without a grant that covers your output base the sync is query-only: no Java, Kotlin or Python model."
 "fs.read:/private/var/tmp" = "Reads sync results, test reports and compiler messages when your Bazel output base is under /private/var/tmp, Bazel's default on macOS. Without a grant that covers your output base the sync is query-only: no Java, Kotlin or Python model."
 "run.output" = "Turns compiler errors printed by Bazel runs in the Run window into editor problems."
-"clipboard" = "Copies Bazel target labels, and the self-check report when you click Copy report (check names, status codes, counts, tool versions and hashed paths only)."
+"clipboard" = "Copies Bazel target labels, and the self-check report when you click Copy report (check names, status codes, counts, tool versions and salted path hashes only; an older report is never copied)."
 "editor.read" = "Finds the Bazel target under the caret for Copy Label, Jump to BUILD and Build/Target actions."
 "lsp:jdtls" = "Asks the Java language server to reload the generated .classpath after a sync, and checks whether it is running when you open a Java file."
 "lsp:java-analyzer" = "Status check only: sends java-analyzer one notification that no server implements (gleisdreieck/probe) to learn whether it is running, for Bazel: Language Support Status, the self-check and the \"not running\" notice. Never sends a request that reads or changes files. Optional: java-analyzer re-reads java-analyzer.toml by itself."
@@ -37,7 +37,7 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "ipc:~/.cache/gleisdreieck/run/*" = "Talks to gleisdreieck-daemon, a background helper you install separately that indexes large Bazel repositories, runs syncs and builds, and answers target searches."
 "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
 "process:gleisdreieck-daemon" = "Starts gleisdreieck-daemon for the open Bazel workspace when it is not running yet."
-"process:/bin/chmod" = "Makes the generated Go packages driver (.bazelbsp/gopackagesdriver.sh) executable when you click Configure Go, so that gopls can run it. Only that file, only on your click. Without it you run the chmod command yourself."
+"process:/bin/chmod" = "Makes the generated Go packages driver (.bazelbsp/gopackagesdriver.sh) executable when you click Configure Go or confirm Apply Recommended IDE Settings in a Go workspace (without the daemon), so that gopls can run it. Only that file, only on your click. Without it you run the chmod command yourself."
 
 # ---------------- languages ----------------
 [[contributes.languages]]

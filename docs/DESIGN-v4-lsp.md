@@ -395,6 +395,9 @@ Host changes for M-A: **none required.** N7 makes GOROOT live. Until then: "Conf
   copied report is an allow-list: each `Check` carries a fixed title, hint and status code plus `Fact`s (numbers,
   yes/no, fixed words, digit-only tool versions, hashed paths); raw diagnostics, server messages, stderr and every
   name go only to the local `.bazelbsp/self-check.md` (`selfcheck.rs`, test `shareable_report_carries_no_sentinel`).
+  Path hashes are SipHash-2-4 under a per-state-directory random salt (`<state>/selfcheck-salt`). Both reports start
+  with a format marker line (`SELF_CHECK_{TXT,MD}_MARKER`, format 2); the plugin copies only a `.txt` with it, and the
+  daemon deletes unmarked (0.1.4) reports on `root.open` and sync start.
 
 ### M-B: Java per module (both servers), proto, Python
 
