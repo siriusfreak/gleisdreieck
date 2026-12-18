@@ -1,11 +1,11 @@
 id = "gleisdreieck.bazel"
 name = "Bazel (gleisdreieck)"
-version = "0.1.5"
+version = "0.1.6"
 description = "Bazel for OpenIDEA: project sync with the IntelliJ aspect, targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark/.bazelproject/.bazelrc/.bazelversion editing. A port of JetBrains' hirschgarten."
 authors = ["gleisdreieck contributors"]
 license = "Apache-2.0"
 homepage = "https://github.com/siriusfreak/gleisdreieck"
-change-notes = "0.1.5 — Privacy and transparency fixes from the registry review. Bazel: Copy Self-Check Report is now built only from fixed check names, status codes (such as GO_DRIVER_EMPTY_OUTPUT), counts, tool versions and hashed paths: diagnostics and module, symbol, target and file names stay in Open report on your machine. A Go sync with gleisdreieck-daemon no longer replaces a GOROOT of your own in .openidea/settings.toml. The permission texts now say exactly what lsp:java-analyzer and lsp:gopls do (a status probe only) and when the plugin writes .openidea/settings.toml by itself. Update gleisdreieck-daemon to 0.1.5 together with the plugin (brew upgrade or install.sh)."
+change-notes = "0.1.6 — Windows and remote (WSL, SSH) fixes. The package now installs on Windows: it no longer declares absolute macOS paths (fs.read:/private/var/tmp, process:/bin/chmod), which OpenIDEA 0.1.60 and older rejected there. Starlark files (BUILD, *.bzl, *.bazel) are now coloured by the editor itself (Python mode, plus the plugin's semantic colours), so they are coloured in WSL and SSH windows too. On macOS the plugin reads Bazel's default output base (/private/var/tmp) only through gleisdreieck-daemon; without the daemon, sync is query-only there. Update gleisdreieck-daemon to 0.1.6 together with the plugin (brew upgrade or install.sh)."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/bazel.svg"
 engines.openidea = "^1.21"

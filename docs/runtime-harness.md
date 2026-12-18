@@ -130,9 +130,10 @@ node tools/runtime-e2e/examples/gutter-test.mjs "$WS" /tmp/t2/home   # sync → 
 
 `grants=all` grants the manifest's `required` + every `optional` capability, which is what a user who
 clicked every Grant would have: `project.read events storage process:bazel process:bazelisk
-process:buildifier project.write fs.read:~/.cache/bazel fs.read:/private/var/tmp run.output clipboard
-editor.read lsp:jdtls`. `fs.read:/private/var/tmp` covers the macOS output base
-`/private/var/tmp/_bazel_$USER`. `process:<p>` grants are pinned by the server to the program found
+process:buildifier project.write fs.read:~/.cache/bazel run.output clipboard
+editor.read lsp:jdtls …`. Since 0.1.6 no grant covers the macOS default output base
+`/private/var/tmp/_bazel_$USER` (no absolute paths in the manifest, issue #4): an in-IDE engine sync of a workspace
+copy is query-only unless its `.bazelrc` sets `startup --output_user_root=$HOME/.cache/bazel/…`; daemon mode reads it. `process:<p>` grants are pinned by the server to the program found
 on `PATH` (with its hash) in `<home>/data/remote-plugins/grants.json`. The scripts put
 `/opt/homebrew/bin` (bazel = bazelisk, buildifier) on `PATH`. Use `required` / a list to test
 degraded paths ("no process:bazel").

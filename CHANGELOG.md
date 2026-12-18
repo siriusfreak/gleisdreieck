@@ -4,6 +4,32 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## 0.1.6 — 2026-12-18
+
+Plugin `gleisdreieck.bazel` 0.1.6 and gleisdreieck-daemon 0.1.6 (launcher-v1 unchanged): Windows and remote (WSL,
+SSH) fixes. **Upgrade the plugin and the daemon together** (`brew upgrade gleisdreieck-daemon` or `install.sh` again).
+Still OpenIDEA 0.1.58 or later (plugin API 1.21).
+
+- **The package installs on Windows** ([#4](https://github.com/siriusfreak/gleisdreieck/issues/4)). OpenIDEA 0.1.60
+  and older check `fs.read:`/`process:` paths with the rules of the OS that installs the package, so on Windows the
+  absolute macOS paths `fs.read:/private/var/tmp` and `process:/bin/chmod` made the whole manifest invalid (`use an
+  absolute path (or ~/…)`), also for a WSL or SSH project, whose plugins run on Linux (the desktop checks the package
+  first). The manifest now declares only `~`-relative paths and program names: `fs.read:/private/var/tmp` is gone and
+  `process:/bin/chmod` is `process:chmod` (found on `PATH`, approved again on first use). A test checks every
+  capability against a replica of the host's parser with Unix and Windows path rules, for 0.1.58–0.1.60 and 0.1.61+.
+- **macOS without the daemon:** Bazel's default output base `/private/var/tmp/_bazel_$USER` is no longer covered by a
+  grant, so a sync with the in-IDE engine is query-only there (the sync says so). Install gleisdreieck-daemon (it
+  reads any output base), or move the output user root under `~/.cache/bazel` (`startup
+  --output_user_root=/Users/<you>/.cache/bazel` in `~/.bazelrc`; Bazel then starts with a new output base). Linux,
+  WSL and SSH machines (default `~/.cache/bazel`) are unchanged.
+- **Starlark is coloured in WSL and SSH windows** ([#2](https://github.com/siriusfreak/gleisdreieck/issues/2)).
+  The colours came only from the plugin's syntax provider, which the editor asks once per open, edit or language
+  change; in a remote window a file opened before the desktop finished installing the plugin on the server got an
+  empty answer and was never asked again (reproduced with `openidea-server` 0.1.60/0.1.61; reported upstream as a
+  draft, docs/UPSTREAM.md R1). Starlark now uses the editor's Python mode (`ui-mode = "Python"`), which colours it in
+  the window itself; the plugin's semantic colours (rules, builtins, macros, parameters, loaded symbols) still apply
+  on top. `.bazelrc`, `.bazelproject` and `.bazelversion` keep the plugin's own colours.
+
 ## 0.1.5 — 2026-12-14
 
 Plugin `gleisdreieck.bazel` 0.1.5 and gleisdreieck-daemon 0.1.5 (launcher-v1 unchanged): the changes the OpenIDEA
