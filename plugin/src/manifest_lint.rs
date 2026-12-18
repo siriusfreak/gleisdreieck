@@ -10,7 +10,7 @@
 //!   (`OI/crates/ide-host/src/plugins/ui_points.rs:397-421`); `when` clauses parse (port of
 //!   `OI/crates/ide-extension/src/when.rs`) and use only known context keys;
 //! - `plugin/LICENSE` / `plugin/NOTICE` are byte-identical to the root copies;
-//! - provider kinds ⊆ [`crate::EXPORTED_KINDS`]; language TOMLs use only `LanguageConfig` keys, no `ui-mode`;
+//! - provider kinds ⊆ [`crate::EXPORTED_KINDS`]; language TOMLs use only `LanguageConfig` keys; only Starlark has a `ui-mode` (Python, issue #2);
 //! - the settings schema has exactly the §3.9 keys with the `gd_engine::Settings::default()` values.
 
 use std::collections::BTreeSet;
@@ -803,8 +803,9 @@ fn providers_and_languages() {
             assert!(crate::EXPORTED_KINDS.contains(&k.as_str().unwrap()), "kind {k} not exported");
         }
     }
-    const KEYS: [&str; 9] = [
+    const KEYS: [&str; 10] = [
         "id",
+        "ui-mode",
         "name",
         "extensions",
         "filenames",
@@ -821,6 +822,10 @@ fn providers_and_languages() {
         for key in t.as_table().unwrap().keys() {
             assert!(KEYS.contains(&key.as_str()), "{}: key {key} is not a LanguageConfig key", str_of(&l, "path"));
         }
+        // Starlark only: CodeMirror's Python mode colours it in the window (no provider round trip, issue #2).
+        let mode = t.get("ui-mode").and_then(Value::as_str);
+        let expected_mode = (str_of(&t, "id") == crate::lang::STARLARK).then_some("Python");
+        assert_eq!(mode, expected_mode, "{}: ui-mode", str_of(&l, "path"));
         if let Some(indent) = t.get("indent") {
             assert!(indent.get("tab-size").is_some() && indent.get("insert-spaces").is_some());
         }

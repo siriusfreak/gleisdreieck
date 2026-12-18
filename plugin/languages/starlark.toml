@@ -1,7 +1,14 @@
 # Starlark (BUILD, WORKSPACE, MODULE.bazel, .bzl) — docs/DESIGN.md §3.10, verified snippet of
-# docs/research/verify-starlark-plumbing.md §1.3 without the language servers (D6). No `ui-mode` (it would disable the
-# syntax-provider highlights), no `tree-sitter` (ignored for plugin languages), no `formatter` (buildifier runs through
-# the plugin's `formatting` provider).
+# docs/research/verify-starlark-plumbing.md §1.3 without the language servers (D6). No `tree-sitter` (ignored for
+# plugin languages), no `formatter` (buildifier runs through the plugin's `formatting` provider).
+#
+# `ui-mode = "Python"` (0.1.6, issue #2): the editor colours Starlark with CodeMirror's Python mode, in the window
+# itself. Without it the colours came only from the plugin's `syntax-provider`, which the editor asks once per open,
+# edit or language change; in a remote (WSL, SSH) window a file opened before the desktop finished installing the
+# plugin on the server (or while the plugin was busy past the host's 50 ms edit deadline) got no colours and was
+# never asked again. `ui-mode` turns the provider's highlights off (OpenIDEA: `document.ts` asks `doc_highlights`
+# only without a mode); the plugin's semantic tokens (rules, builtins, macros, parameters, loaded symbols) still
+# colour on top.
 id = "starlark"
 name = "Starlark"
 # `bazel` covers BUILD.bazel, MODULE.bazel, WORKSPACE.bazel, REPO.bazel, VENDOR.bazel; `bzlmod` covers WORKSPACE.bzlmod.
@@ -9,5 +16,6 @@ extensions = ["bzl", "bazel", "bzlmod", "star", "sky"]
 # Exact (case-sensitive) names, plus a `*`/`?` pattern.
 filenames = ["BUILD", "WORKSPACE", "*.bzl.template"]
 line-comment = "#"
+ui-mode = "Python"
 indent = { tab-size = 4, insert-spaces = true }
 scratch-template = "load(\"@rules_cc//cc:defs.bzl\", \"cc_library\")\n\n$END$\n"
