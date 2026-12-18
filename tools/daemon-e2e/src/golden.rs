@@ -367,6 +367,15 @@ pub fn golden_effect_diagnostics(effects_jsonl: &str, set: &str) -> Option<Vec<S
 // ------------------------------------------------------------------------------------------------ files
 
 /// gd-cli's `aspect.txt` of a workspace: `<rel> <bytes> <hex16 fnv1a64>` of every file below `.bazelbsp/` except
+/// The Project Structure hand-over (`gd_model_writers::project_structure::FILE`): a file golden, not an aspect file.
+pub const PROJECT_STRUCTURE: &str = ".bazelbsp/project-structure.json";
+
+/// The daemon's `.bazelbsp/project-structure.json` as the in-IDE engine writes it: without the excluded
+/// `.bazelbsp/gd` (the companion aspect exists in daemon mode only, docs/DESIGN-v4-lsp.md D33).
+pub fn engine_view_of_structure(text: &str) -> String {
+    text.lines().filter(|l| l.trim() != "\".bazelbsp/gd\",").map(|l| format!("{l}\n")).collect()
+}
+
 /// `.bazelbsp/.bazelproject`, normalised, sorted by path.
 pub fn aspect_txt(ws: &Path, n: &Norm) -> String {
     let mut files = BTreeSet::new();
@@ -377,6 +386,7 @@ pub fn aspect_txt(ws: &Path, n: &Norm) -> String {
         // (0.1.4: zero-touch gopls) and the self-check reports are daemon-only (docs/DESIGN-v4-lsp.md D33): the v2.1
         // (in-IDE engine) goldens do not have them.
         if rel == ".bazelbsp/.bazelproject"
+            || rel == PROJECT_STRUCTURE
             || rel.starts_with(".bazelbsp/gd/")
             || rel.starts_with(".bazelbsp/gensrc/")
             || rel.starts_with(".bazelbsp/driver-tmp/")

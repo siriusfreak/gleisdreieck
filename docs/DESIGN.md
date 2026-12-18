@@ -177,7 +177,7 @@ MVP; **Host Hn** = impossible or unreasonable without host change *Hn* (§1.4), 
 | D12 | BCR completion in `bazel_dep` | `net:bcr.bazel.build` | Later | |
 | D13 | Annotators + 22 inspections | `diagnostics` kind | MVP core set (§4.7.4); rest Later | |
 | D14 | Quick fixes (glob `allow_empty`, bazelrc delete/rename flag, projectview merge/replace) | `code-actions` kind | MVP | |
-| D15 | Find Usages | document indexer for `bzl/bazel/bzlmod/star` files | MVP (partial) | extensionless `BUILD`/`WORKSPACE` not indexable: Host H2, H9 |
+| D15 | Find Usages | document indexer for `bzl/bazel/bzlmod/star/sky` files, `BUILD`/`WORKSPACE`/`.bazelrc` by name (API 1.24, 0.2.0) | done (0.2.0) | host graph ≤ 20 000 files per project (DESIGN-v4-lsp.md §2.9) |
 | D16 | Rename (targets, locals, load symbols, file moves) | `rename` kind (1.21) + plugin-owned index | MVP (targets/locals) | interplay with indexer rename [U-4]; file-move rebinding Later |
 | D17 | buildifier formatting | `formatting` kind + `process:buildifier` (stdin) | MVP | user must select the plugin formatter once |
 | D18 | buildifier lint | `diagnostics.publish` on save | Later | |

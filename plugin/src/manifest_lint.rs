@@ -353,7 +353,7 @@ fn package_identity_ids_categories_and_activation() {
     assert!(is_id(str_of(&m, "id")));
     assert_eq!(str_of(&m, "name"), "Bazel (gleisdreieck)");
     assert_eq!(str_of(&m, "license"), "Apache-2.0");
-    assert_eq!(m["engines"]["openidea"].as_str(), Some("^1.21"));
+    assert_eq!(m["engines"]["openidea"].as_str(), Some("^1.24"));
     assert_eq!(str_of(&m, "wasm"), "dist/plugin.wasm");
     assert_eq!(str_of(&m, "version"), env!("CARGO_PKG_VERSION"), "manifest and crate versions agree (tool tag)");
     let cats = m["categories"].as_array().unwrap();
@@ -446,7 +446,9 @@ fn parse_capability(os: Os, any_platform: bool, s: &str) -> Result<(), String> {
         if any_platform { is_absolute_on(Os::Unix, p) || is_absolute_on(Os::Windows, p) } else { is_absolute_on(os, p) }
     };
     let Some((kind, arg)) = s.trim().split_once(':') else {
-        const PLAIN: [&str; 9] = [
+        // `project.structure` exists since API 1.24 (OpenIDEA 0.1.61), the minimum host of 0.2.0.
+        const PLAIN: [&str; 10] = [
+            "project.structure",
             "project.read",
             "project.write",
             "editor.read",
@@ -927,4 +929,54 @@ fn watched_globs_are_valid_subscription_filters() {
     for marker in crate::events::WORKSPACE_MARKERS {
         assert!(when.contains(&format!("workspaceContains:{marker}")), "{marker}");
     }
+}
+
+#[test]
+fn document_indexer_files_match_what_the_indexer_accepts() {
+    // `[[contributes.documentIndexers]]`: the host sends files whose extension or name (API 1.24 `filenames`,
+    // `*`/`?` allowed) matches; the plugin's indexer must answer for exactly those, and every name must be a valid
+    // host pattern (≤ 32 names, no paths).
+    let m = manifest();
+    assert_eq!(m["engines"]["openidea"].as_str(), Some("^1.24"), "`filenames` needs API 1.24");
+    let idx = decls(&m, "documentIndexers");
+    assert_eq!(idx.len(), 1);
+    let list = |k: &str| -> Vec<String> {
+        idx[0]
+            .get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    };
+    let (extensions, filenames) = (list("extensions"), list("filenames"));
+    assert!(!extensions.is_empty() && extensions.len() <= 32 && filenames.len() <= 32);
+    let accepted = |path: &str| crate::editor::starlark::indexable(path) || crate::editor::bazelrc::indexable(path);
+    for ext in &extensions {
+        assert!(accepted(&format!("/p/x.{ext}")), "extension {ext}");
+    }
+    for name in &filenames {
+        assert!(!name.contains(['/', '\\', '*', '?']) && !name.is_empty(), "{name}");
+        assert!(accepted(&format!("/p/{name}")), "file name {name}");
+    }
+    for name in [
+        "BUILD",
+        "BUILD.bazel",
+        "WORKSPACE",
+        "WORKSPACE.bazel",
+        "WORKSPACE.bzlmod",
+        "MODULE.bazel",
+        "x.bzl",
+        ".bazelrc",
+        "user.bazelrc",
+    ] {
+        let ext_ok = std::path::Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| extensions.iter().any(|x| x == e));
+        assert!(ext_ok || filenames.iter().any(|f| f == name), "{name} is not declared");
+        assert!(accepted(&format!("/p/{name}")), "{name} is not indexed");
+    }
+    assert!(!accepted("/p/BUILD.md") && !accepted("/p/README"));
 }

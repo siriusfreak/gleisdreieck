@@ -430,7 +430,7 @@ pub struct LabelsRootParams {
 
 /// The optional grants the self-check reports by name (`SelfCheckParams::grants`); anything else is ignored in the
 /// copied report.
-pub const SELF_CHECK_GRANTS: [&str; 9] = [
+pub const SELF_CHECK_GRANTS: [&str; 10] = [
     "project.write",
     "process:bazel",
     "process:gleisdreieck-daemon",
@@ -440,6 +440,7 @@ pub const SELF_CHECK_GRANTS: [&str; 9] = [
     "lsp:jdtls",
     "lsp:kotlin-lsp",
     "lsp:gopls",
+    "project.structure",
 ];
 
 /// The language servers the self-check asks about (`lsp:<name>` grants, `SelfCheckParams::servers`).

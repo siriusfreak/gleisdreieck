@@ -308,4 +308,7 @@ fn kotlin_lsp_root_follows_the_outermost_build_marker() {
     assert_eq!(kotlin_lsp_root("shared/src/B.kt", &exists), (String::new(), None));
     let root_too = |p: &str| p == "pom.xml" || files.contains(&p);
     assert_eq!(kotlin_lsp_root("plugins/a/src/A.kt", &root_too), (String::new(), Some("pom.xml")));
+    // OpenIDEA 0.1.61+ (l0ng-ai/openidea#10052): the root workspace.json wins over the nested build files.
+    let with_model = |p: &str| p == "workspace.json" || files.contains(&p);
+    assert_eq!(kotlin_lsp_root("plugins/a/sub/src/A.kt", &with_model), (String::new(), Some("workspace.json")));
 }

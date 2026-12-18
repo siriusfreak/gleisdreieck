@@ -101,6 +101,9 @@ pub fn after_model_job(p: &Gleisdreieck, root: &str) {
         check_project_files(p, root, &written);
     }
     probe_servers(p, root, crate::hostio::now_ms());
+    if written.contains(writers::project_structure::FILE) || crate::structure::last(root).is_some() {
+        crate::structure::apply(p, root);
+    }
 }
 
 /// `intellij/reloadWorkspace` once per session (kotlin-lsp re-imports a changed file by itself, but not one created

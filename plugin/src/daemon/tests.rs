@@ -1116,7 +1116,7 @@ fn manifest_declares_the_daemon_grants() {
         assert!(optional.contains(&g), "{g}");
         assert!(m["capabilities"]["reasons"].get(g).is_some(), "reason for {g}");
     }
-    assert_eq!(m["engines"]["openidea"].as_str(), Some("^1.21"));
+    assert_eq!(m["engines"]["openidea"].as_str(), Some("^1.24"));
 }
 
 #[test]

@@ -9,6 +9,9 @@
 //! - definition: an import path → the file (hirschgarten `BazelrcImportReference`); a config name (`build:ci`,
 //!   `--config=ci`) → its `cmd:ci` declarations in this file and its imports.
 //! - document links: `import` / `try-import` paths, `%workspace%` = the workspace root.
+//! - document indexer (API 1.24 `filenames`: `.bazelrc`, `*.bazelrc`): `cmd:<config>` declarations and
+//!   `--config=<config>` uses ([`rc::index_edges`]), so that the host answers Find Usages and Rename of a config
+//!   across every rc file of the project.
 
 #[cfg(test)]
 #[allow(clippy::string_slice)]
@@ -30,6 +33,31 @@ const CONFIG_FLAG: &str = "--config";
 
 fn to32(v: usize) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+/// Whether an indexer document is a `.bazelrc` (`.bazelrc`, `user.bazelrc`, …).
+pub fn indexable(path: &str) -> bool {
+    let name = paths::file_name(path);
+    name == ".bazelrc" || (name.len() > ".bazelrc".len() && name.ends_with(".bazelrc"))
+}
+
+/// Document indexer: config declarations and uses (module docs). O(file).
+pub fn index(text: &str) -> openidea_plugin::indexing::Edges {
+    use openidea_plugin::indexing::{Anchor, Edges};
+    if text.len() > crate::doccache::MAX_PARSE_BYTES {
+        return Edges::default();
+    }
+    let rc = rc::parse(text);
+    let (defs, refs) = rc::index_edges(&rc, text);
+    let li = LineIndex::new(text);
+    let t = Text::new(text, &li);
+    let anchor = |(key, r): (String, TextRange)| Anchor { key, range: t.range(r) };
+    Edges {
+        definitions: defs.into_iter().take(2048).map(anchor).collect(),
+        references: refs.into_iter().take(2048).map(anchor).collect(),
+        aliases: Vec::new(),
+        markers: Vec::new(),
+    }
 }
 
 /// Syntax-provider highlights (§4.9).

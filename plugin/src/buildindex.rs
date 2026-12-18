@@ -113,6 +113,14 @@ impl RootIndex {
         self.category_complete(Category::Build)
     }
 
+    /// How many Starlark files the root has (BUILD files, workspace markers, `.bzl` files), when every glob is
+    /// complete; `None` while unknown.
+    pub fn starlark_files(&self) -> Option<usize> {
+        let complete =
+            [Category::Build, Category::Marker, Category::Bzl].into_iter().all(|c| self.category_complete(c));
+        complete.then(|| self.packages.len() + self.plain_build.len() + self.markers.len() + self.bzl.len())
+    }
+
     fn add_dirs_of(&mut self, file: &str) {
         let mut cur = paths::parent(file).map(str::to_string);
         while let Some(d) = cur {

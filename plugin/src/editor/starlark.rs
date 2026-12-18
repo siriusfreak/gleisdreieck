@@ -224,16 +224,31 @@ pub fn prepare_rename(p: &mut Gleisdreieck, doc: &Document, at: Position) -> Opt
         .map(|(r, name)| PrepareRename { range: t.range(r), placeholder: Some(name) })
 }
 
-/// Rename (§4.7.7): in-file edits, label strings naming a renamed BUILD target in other files, and `load()` strings
-/// of files loading a renamed top-level `.bzl` symbol.
+/// Rename (§4.7.7): in-file edits; label strings naming a renamed BUILD target in other files and `load()` strings of
+/// files loading a renamed top-level `.bzl` symbol only when the host's index does not cover the project
+/// ([`host_index_covers`]): otherwise the host renames them from the document indexer's anchors (API 1.24 indexes
+/// BUILD/WORKSPACE too) and merges these in-file edits.
 pub fn rename(
     p: &mut Gleisdreieck,
     doc: &Document,
     at: Position,
     new_name: &str,
 ) -> Result<Vec<(String, Vec<TextEdit>)>, Error> {
-    with_world(p, doc, Budget::LONG, |e, w, fs| rename::rename(e, w, fs, &doc.path, at, new_name))
+    let covered = host_fs(&doc.path).root().is_some_and(|r| host_index_covers(p, r));
+    with_world(p, doc, Budget::LONG, |e, w, fs| rename::rename(e, w, fs, &doc.path, at, new_name, !covered))
 }
+
+/// Whether the host's document index holds every Starlark file of the root: the BUILD index is complete and the
+/// project has at most `NavigationIndex` `MAX_FILES` (20 000, OpenIDEA 0.1.61) such files.
+pub fn host_index_covers(p: &Gleisdreieck, root: &str) -> bool {
+    p.build_index
+        .get(root)
+        .and_then(crate::buildindex::RootIndex::starlark_files)
+        .is_some_and(|n| n <= HOST_INDEX_FILES)
+}
+
+/// Files one plugin's index graph covers per project (OpenIDEA `plugins::navigation::MAX_FILES`).
+pub const HOST_INDEX_FILES: usize = 20_000;
 
 /// `genrule(cmd = …, cmd_bash = …)` string contents → `shellscript` (§4.7.9).
 pub fn injections(p: &mut Gleisdreieck, doc: &Document) -> Vec<Injection> {
@@ -245,10 +260,14 @@ pub fn injections(p: &mut Gleisdreieck, doc: &Document) -> Vec<Injection> {
         .collect()
 }
 
-/// Whether the indexer document is a Starlark file (`*.bzl`, `*.bazel`, `*.bzlmod`, `*.star`, §4.7.6).
-fn indexable(path: &str) -> bool {
+/// Whether the indexer document is a Starlark file (`*.bzl`, `*.bazel`, `*.bzlmod`, `*.star`, `*.sky`, and the
+/// extensionless `BUILD` / `WORKSPACE` the host indexes by name since API 1.24; §4.7.6).
+pub fn indexable(path: &str) -> bool {
     let name = paths::file_name(path);
-    [".bzl", ".bazel", ".bzlmod", ".star"].iter().any(|ext| name.len() > ext.len() && name.ends_with(ext))
+    matches!(name, "BUILD" | "WORKSPACE")
+        || [".bzl", ".bazel", ".bzlmod", ".star", ".sky"]
+            .iter()
+            .any(|ext| name.len() > ext.len() && name.ends_with(ext))
 }
 
 /// Document indexer (§4.7.6): O(file), no cross-file reads; keys from the file's own path and the BUILD index only.

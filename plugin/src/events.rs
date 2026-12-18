@@ -387,6 +387,11 @@ fn adopt(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
         effects::show_status(p, root, &text, &tooltip);
     }
     effects::apply(p, root, tick.effects, ctx);
+    {
+        // The host keeps a contributed Project Structure in memory only: hand over the last sync's at every session.
+        let _s = crate::prof::span("adopt.project_structure");
+        crate::structure::apply(p, root);
+    }
     if tick.next_tick_ms.is_some() || p.engine.busy(root) {
         arm_tick(p, root, tick.next_tick_ms.unwrap_or(MIN_TIMER_MS));
     }
@@ -665,6 +670,7 @@ pub fn on_project_closed(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
     p.ui.forget(&root);
     p.build_index.forget(&root);
     p.world_cache.forget_root(&root);
+    crate::structure::forget(&root);
     crate::hostio::forget_root(&root);
 }
 

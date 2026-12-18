@@ -16,6 +16,7 @@ pub mod go;
 pub mod java_analyzer;
 mod json;
 pub mod kotlin_lsp;
+pub mod project_structure;
 mod settings;
 
 pub use settings::{RecommendedSettings, recommended_settings, settings_toml_patch};

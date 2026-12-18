@@ -1,8 +1,23 @@
-# Runtime harness: the real OpenIDEA nightly, headless
+# Runtime harness: the real OpenIDEA, headless
 
-Runs **OpenIDEA v0.1.58-nightly.20261205** (plugin API 1.21, the official `openidea-server`
-release binary) on this Mac without a desktop window, installs our plugin package
-(`plugin/`) into it and drives it. For agents testing gleisdreieck end to end.
+Runs **OpenIDEA 0.1.61** (plugin API 1.24, rpc protocol 5; the official `openidea-server-macos-aarch64.gz` of the
+v0.1.61 release, unpacked to `~/Downloads/openidea-server-0.1.61/openidea-server` after checking its `.sha256`) on
+this Mac without a desktop window, installs our plugin package (`plugin/`) into it and drives it. For agents testing
+gleisdreieck end to end. gleisdreieck 0.2.0 needs API 1.24; to run the older 0.1.58 nightly (protocol 4) set
+`GD_NIGHTLY_DIR=~/Downloads/openidea-nightly-20261205 GD_RPC_PROTOCOL=4`. The sections below were written against
+that nightly; what changed for 0.1.61 is listed first.
+
+**0.1.61 (2026-12-18, gleisdreieck 0.2.0 checks):**
+
+- Project Structure: `host-call.sh <port> project_roots` lists the contributed folders with
+  `detectedFrom: "plugin:gleisdreieck.bazel"`; `sdk_project_libraries '{"request":1,"onGroups":{"$channel":9}}'`
+  lists *External Libraries* (one `library` group per contributed jar). Streaming arguments take
+  `{"$channel": <any id>}`.
+- Document index: the frontend drives it, so in host mode call `plugin_navigation_files` (the matched files, by
+  extension and by `filenames`) and then `plugin_navigation_index '{"paths":[…],"request":N}'` before
+  `lsp_references` / `lsp_rename` (`onPartial` is a channel too).
+- Language servers: `host-call.sh <port> ASYNC tools_install '{"name":"java-analyzer","request":1,"onEvent":{"$channel":1}}'`
+  (and `kotlin-lsp`) installs them into `<home>/data/tools`; `lsp_goto` then answers from the real servers.
 
 Everything lives in `scripts/runtime/*.sh` and `tools/runtime-e2e/` (Node + Playwright; not part
 of the cargo workspace). Screenshots go to `target/runtime-shots/`.

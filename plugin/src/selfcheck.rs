@@ -30,7 +30,7 @@ pub const REPORT_TXT: &str = ".bazelbsp/self-check.txt";
 /// Language servers the report asks about (`lsp:<name>` grants).
 pub const SERVERS: [&str; 4] = gd_proto::methods::SELF_CHECK_SERVERS;
 /// Grants the report lists.
-const GRANTS: [&str; 9] = gd_proto::methods::SELF_CHECK_GRANTS;
+const GRANTS: [&str; 10] = gd_proto::methods::SELF_CHECK_GRANTS;
 
 thread_local! {
     static NUDGES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -180,7 +180,7 @@ fn start(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, active: bool) -> Re
         active,
         reveal: false,
         plugin_version: env!("CARGO_PKG_VERSION").to_string(),
-        host: "OpenIDEA plugin API 1.21+".to_string(),
+        host: "OpenIDEA plugin API 1.24+".to_string(),
         grants: GRANTS.iter().map(|g| if p.caps.has(g) { g.to_string() } else { format!("!{g}") }).collect(),
         servers: SERVERS.iter().map(|s| server_state(p, root, s)).collect(),
         nudges: nudges(),

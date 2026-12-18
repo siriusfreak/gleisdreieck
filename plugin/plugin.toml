@@ -8,7 +8,7 @@ homepage = "https://github.com/siriusfreak/gleisdreieck"
 change-notes = "0.1.6 — Windows and remote (WSL, SSH) fixes. The package now installs on Windows: it no longer declares absolute macOS paths (fs.read:/private/var/tmp, process:/bin/chmod), which OpenIDEA 0.1.60 and older rejected there. Starlark files (BUILD, *.bzl, *.bazel) are now coloured by the editor itself (Python mode, plus the plugin's semantic colours), so they are coloured in WSL and SSH windows too. On macOS the plugin reads Bazel's default output base (/private/var/tmp) only through gleisdreieck-daemon; without the daemon, sync is query-only there. Update gleisdreieck-daemon to 0.1.6 together with the plugin (brew upgrade or install.sh)."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/bazel.svg"
-engines.openidea = "^1.21"
+engines.openidea = "^1.24"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", "on-language:bazelproject", "on-language:bazelrc"]
 
@@ -18,13 +18,13 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
             "fs.read:~/.cache/bazel", "run.output", "clipboard", "editor.read", "lsp:jdtls",
             "lsp:kotlin-lsp", "lsp:java-analyzer", "lsp:gopls",
             "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon",
-            "process:chmod"]
+            "process:chmod", "project.structure"]
 
 [capabilities.reasons]
 "process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
 "process:bazelisk" = "Same as bazel, when you use bazelisk as the launcher."
 "process:buildifier" = "Formats BUILD, .bzl and MODULE.bazel files with buildifier (Reformat Code, after selecting the plugin formatter)."
-"project.write" = "Every sync: .bazelbsp/ (aspect, flags, Go driver, self-check), .bazelbsp/.bazelproject if none, its own .project, .classpath, .settings/org.eclipse.jdt.core.prefs, java-analyzer.toml, workspace.json, pyrightconfig.json. Go with the daemon, if gopls lacks its shim and no driver is set: GOPACKAGESDRIVER, GOROOT, directoryFilters in .openidea/settings.toml (never over yours; rewritten silently if deleted). Only on click: .gitignore (incl. /.openidea/settings.toml), IDE settings, BUILD files."
+"project.write" = "Every sync: .bazelbsp/ (aspect, flags, Go driver, self-check, model), .bazelbsp/.bazelproject if none, its own .project, .classpath, .settings/org.eclipse.jdt.core.prefs, java-analyzer.toml, workspace.json, pyrightconfig.json. Go with the daemon, if gopls lacks its shim and no driver is set: GOPACKAGESDRIVER, GOROOT, directoryFilters in .openidea/settings.toml (never over yours; rewritten silently if deleted). Only on click: .gitignore (incl. /.openidea/settings.toml), IDE settings, BUILD files."
 "fs.read:~/.cache/bazel" = "Reads sync results, test reports and compiler messages when your Bazel output base is under ~/.cache/bazel: Bazel's default on Linux (also in WSL and over SSH), and on macOS with startup --output_user_root=~/.cache/bazel. Not needed with gleisdreieck-daemon, which reads any output base itself. Without either the sync is query-only: no Java, Kotlin or Python model."
 "run.output" = "Turns compiler errors printed by Bazel runs in the Run window into editor problems."
 "clipboard" = "Copies Bazel target labels, and the self-check report when you click Copy report (check names, status codes, counts, tool versions and salted path hashes only; an older report is never copied)."
@@ -36,6 +36,7 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "ipc:~/.cache/gleisdreieck/run/*" = "Talks to gleisdreieck-daemon, a background helper you install separately that indexes large Bazel repositories, runs syncs and builds, and answers target searches."
 "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
 "process:gleisdreieck-daemon" = "Starts gleisdreieck-daemon for the open Bazel workspace when it is not running yet."
+"project.structure" = "After every sync, gives OpenIDEA's Project Structure the Bazel model: source, test, resource and generated-source folders; excluded folders (bazel-*, .bazelbsp internals, project-view exclusions); Bazel's jars with source jars as libraries (External Libraries); one module per classpath world with its Java level and dependencies. In memory only, never written to .openidea/settings.toml, under your own settings; removed when the plugin is disabled. Without it the generated files stay the model."
 "process:chmod" = "Runs chmod (from PATH, usually /bin/chmod) to make the generated Go packages driver (.bazelbsp/gopackagesdriver.sh) executable when you click Configure Go or confirm Apply Recommended IDE Settings in a Go workspace (without the daemon), so that gopls can run it. Only that file, only on your click. Without it you run the chmod command yourself."
 
 # ---------------- languages ----------------
@@ -63,8 +64,11 @@ languages = ["bazelversion"]
 kinds = ["gutter-actions"]
 languages = ["java", "kotlin", "python", "go", "cpp", "c", "scala"]
 
+# Find Usages, Rename and Go to Declaration across Starlark files through the host's index; BUILD/WORKSPACE (no
+# extension) and .bazelrc (a dotfile) by name (API 1.24). .bazelrc: config declarations and --config uses.
 [[contributes.documentIndexers]]
-extensions = ["bzl", "bazel", "bzlmod", "star"]
+extensions = ["bzl", "bazel", "bzlmod", "star", "sky", "bazelrc"]
+filenames = ["BUILD", "WORKSPACE", ".bazelrc"]
 
 [[contributes.markerIcons]]
 id = "bazel-build"

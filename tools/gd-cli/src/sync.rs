@@ -12,7 +12,7 @@
 //! | `runconfigs.json` | `runconfigs-<h>.json` (pretty) |
 //! | `snapshot.json` | the snapshot shards `snap-<h>-<n>.json` merged into one array (pretty) |
 //! | `meta.json` | the meta record without its timestamps |
-//! | `files/<rel>.golden` | every generated project file except the aspect (`.project`, `.classpath`, `pyrightconfig.json`, …) |
+//! | `files/<rel>.golden` | every generated project file except the aspect (`.project`, `.classpath`, `pyrightconfig.json`, `.bazelbsp/project-structure.json`, …) |
 //! | `aspect.txt` | `<rel> <bytes> <hex16 fnv1a64>` of every file written below `.bazelbsp/` |
 //!
 //! The state dir (`--state`, default `<out>/state`) is wiped first unless `--state` is given, so the run is a first
@@ -175,7 +175,9 @@ pub fn write_outputs(s: &mut Session, driven: &Driven, out: &Path) -> Result<(),
     for rel in &written {
         let Ok(text) = std::fs::read_to_string(Path::new(&s.root).join(rel)) else { continue };
         let text = n.apply(&text);
-        if rel.starts_with(".bazelbsp/") && rel != ".bazelbsp/.bazelproject" {
+        // `.bazelbsp/project-structure.json` (Project Structure hand-over) is reviewed as a file golden.
+        let reviewed = rel == ".bazelbsp/.bazelproject" || rel == gd_engine::gd_model_writers::project_structure::FILE;
+        if rel.starts_with(".bazelbsp/") && !reviewed {
             let hash = gd_engine::gd_core::hex16(gd_engine::gd_core::fnv1a64(text.as_bytes()));
             aspect.push_str(&format!("{rel} {} {hash}\n", text.len()));
         } else {

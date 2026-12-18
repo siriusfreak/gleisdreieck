@@ -249,13 +249,13 @@ pub fn looks_generated(text: &str) -> bool {
     text.contains(&format!("\"{SDK_NAME}\"")) || text.contains(&format!("\"{KOTLIN_STDLIB_LIBRARY_NAME}\""))
 }
 
-/// OpenIDEA's root markers of kotlin-lsp (`languages/kotlin.toml`): the server of a file is rooted at the
-/// **outermost** directory between the project root and the file that holds one (`ide-lsp/src/launch.rs`
-/// `find_root`), else at the project root. `workspace.json` is not among them, and a built-in server's markers cannot
-/// be changed in settings, so a nested Gradle/Maven build file roots kotlin-lsp at its directory, where it imports
-/// that build and never sees the root `workspace.json`.
-pub const KOTLIN_LSP_ROOT_MARKERS: [&str; 5] =
-    ["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle", "pom.xml"];
+/// OpenIDEA's root markers of kotlin-lsp (`languages/kotlin.toml` of OpenIDEA 0.1.61, the minimum host of 0.2.0): the
+/// server of a file is rooted at the **outermost** directory between the project root and the file that holds one
+/// (`ide-lsp/src/launch.rs` `find_root`), else at the project root. `workspace.json` is a marker since 0.1.61
+/// (l0ng-ai/openidea#10052, our N8), so the root `workspace.json` wins over a nested Gradle/Maven build file; before
+/// it, such a file rooted kotlin-lsp at its directory, where it never saw the root `workspace.json`.
+pub const KOTLIN_LSP_ROOT_MARKERS: [&str; 6] =
+    ["workspace.json", "settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle", "pom.xml"];
 
 /// The directory kotlin-lsp is rooted at for the root-relative `file` (`""` = the project root) and the marker that
 /// put it there; `exists(dir/marker)` tells whether a root-relative file exists.

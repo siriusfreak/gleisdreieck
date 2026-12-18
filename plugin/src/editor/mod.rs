@@ -194,8 +194,13 @@ pub fn injections(p: &mut Gleisdreieck, doc: &Document) -> Vec<Injection> {
     }
 }
 
-/// Document indexer (`*.bzl`, `*.bazel`, `*.bzlmod`, `*.star`; §4.7.6). The indexer document has no language id.
+/// Document indexer (§4.7.6; the manifest's `[[contributes.documentIndexers]]`: Starlark by extension and, since API
+/// 1.24, the extensionless `BUILD` / `WORKSPACE` by name; `.bazelrc` files). The indexer document has no language id,
+/// so the file name decides.
 pub fn index(p: &mut Gleisdreieck, doc: &indexing::Document) -> Edges {
+    if bazelrc::indexable(&doc.path) {
+        return bazelrc::index(&doc.text);
+    }
     starlark::index(p, doc)
 }
 

@@ -769,6 +769,11 @@ pub fn coverage(root: &str, file: &str, owners: Option<Vec<String>>) -> Check {
         if ext == "kt" {
             let exists = |rel: &str| Path::new(root).join(rel).is_file();
             match kotlin_lsp::kotlin_lsp_root(file, &exists) {
+                // OpenIDEA 0.1.61+: the root workspace.json is the outermost marker, so it roots kotlin-lsp.
+                (dir, Some(marker @ "workspace.json")) if dir.is_empty() => {
+                    facts.push(Fact::Code("kotlin_lsp_root_marker", marker));
+                    facts.push(Fact::Code("kotlin_lsp_root", "project root"));
+                }
                 (dir, Some(marker)) if !dir.is_empty() => {
                     facts.push(Fact::Code("kotlin_lsp_root_marker", marker));
                     facts.push(Fact::Path("kotlin_lsp_root", Hashed::of(&dir)));
@@ -1725,6 +1730,11 @@ mod tests {
         let owners = Some(vec!["//PaymentsBackend:SentinelLabelTarget".to_string(), "@SentinelRepoName//:x".into()]);
         checks.push(coverage(&root, "PaymentsBackend/src/LedgerEntry.java", owners.clone()));
         checks.push(coverage(&root, "PaymentsBackend/SentinelTargetKind/Ledger.kt", owners.clone()));
+        // Without a root workspace.json (which roots kotlin-lsp on OpenIDEA 0.1.61+), the nested pom.xml roots it.
+        let ws_json = std::path::Path::new(&root).join("workspace.json");
+        std::fs::rename(&ws_json, ws_json.with_extension("off")).unwrap();
+        checks.push(coverage(&root, "PaymentsBackend/SentinelTargetKind/Ledger.kt", owners.clone()));
+        std::fs::rename(ws_json.with_extension("off"), &ws_json).unwrap();
         checks.push(coverage(&root, "SentinelGoPkg/other/main.go", Some(Vec::new())));
         checks.push(coverage(&root, "SentinelGoPkg/x.SentinelTargetKind", None));
         checks.push(go_driver_lookup(Some("/SentinelHomeDir/bin/SentinelRepoName-driver"), &ShimLookup::Missing));

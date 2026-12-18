@@ -365,7 +365,11 @@ pub fn e2e(args: &[String]) -> Result<i32, String> {
     walk_rel(&files_dir, "", &mut golden_files);
     for rel in golden_files.iter().filter_map(|f| f.strip_suffix(".golden")) {
         let want = read(&files_dir.join(format!("{rel}.golden")))?;
-        let got = read(&Path::new(&ws).join(rel)).map(|t| n.apply(&t)).unwrap_or_else(|e| format!("<missing: {e}>"));
+        let mut got =
+            read(&Path::new(&ws).join(rel)).map(|t| n.apply(&t)).unwrap_or_else(|e| format!("<missing: {e}>"));
+        if rel == golden::PROJECT_STRUCTURE {
+            got = golden::engine_view_of_structure(&got);
+        }
         write(&out, &format!("files/{rel}.golden"), &got)?;
         let d = golden::line_diff(&want, &got, 10);
         if !d.is_empty() {

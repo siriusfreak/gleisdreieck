@@ -29,6 +29,8 @@ pub struct RcLine {
     pub command: String,
     pub config: Option<String>,
     pub command_range: TextRange,
+    /// The `CONFIG` token (the name after `:`), when there is one.
+    pub config_range: Option<TextRange>,
     pub flags: Vec<RcFlag>,
 }
 
@@ -244,6 +246,7 @@ fn to_file(text: &str, p: &Parsed) -> RcFile {
                     command: String::new(),
                     config: None,
                     command_range: TextRange::new(n.range.start, n.range.start),
+                    config_range: None,
                     flags: Vec::new(),
                 };
                 for t in direct_tokens(p, n) {
@@ -252,7 +255,10 @@ fn to_file(text: &str, p: &Parsed) -> RcFile {
                             line.command = tok_text(text, t).to_string();
                             line.command_range = t.range;
                         }
-                        Tk::Config if line.config.is_none() => line.config = Some(tok_text(text, t).to_string()),
+                        Tk::Config if line.config.is_none() => {
+                            line.config = Some(tok_text(text, t).to_string());
+                            line.config_range = Some(t.range);
+                        }
                         _ => {}
                     }
                 }
@@ -679,6 +685,46 @@ pub fn import_targets(rc: &RcFile, file_dir: &str, workspace_root: &str) -> Vec<
             (i.range, abs)
         })
         .collect()
+}
+
+/// `(key, range)` anchors of the document index ([`index_edges`]).
+pub type Anchors = Vec<(String, TextRange)>;
+
+/// Key prefix of a config name in the document index ([`index_edges`]).
+pub const CONFIG_KEY: &str = "bazelrc-config:";
+
+/// Document-index edges of a `.bazelrc` (OpenIDEA document indexer): every `command:<config>` declares the key
+/// `bazelrc-config:<config>` at the config name, every `--config=<config>` / `--config <config>` references it at
+/// the value. Configs are one namespace across the project's rc files (imports included), so Find Usages and Rename
+/// of a config cover all of them. Quoted or computed names are skipped. `(definitions, references)`.
+pub fn index_edges(rc: &RcFile, text: &str) -> (Anchors, Anchors) {
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let mut defs = Vec::new();
+    let mut refs = Vec::new();
+    for line in &rc.lines {
+        if let (Some(name), Some(r)) = (&line.config, line.config_range)
+            && plain(name)
+            && text.get(r.start as usize..r.end as usize) == Some(name.as_str())
+        {
+            defs.push((format!("{CONFIG_KEY}{name}"), r));
+        }
+        for f in &line.flags {
+            if f.name != "--config" {
+                continue;
+            }
+            let Some(v) = f.value.as_deref() else { continue };
+            let v_trim = v.trim_end();
+            if !plain(v_trim) {
+                continue;
+            }
+            let end = f.range.end - (v.len() - v_trim.len()) as u32;
+            let start = end - v_trim.len() as u32;
+            if text.get(start as usize..end as usize) == Some(v_trim) {
+                refs.push((format!("{CONFIG_KEY}{v_trim}"), TextRange::new(start, end)));
+            }
+        }
+    }
+    (defs, refs)
 }
 
 /// Config names declared in this file (`build:<config>`), in order of first appearance.

@@ -317,6 +317,22 @@ fn mutation_robustness() {
                 let _ = hover(m, off);
                 let _ = code_actions(m, TextRange::new(0, off));
             }
+            let (defs, refs) = index_edges(&rc, m);
+            for (_, r) in defs.iter().chain(&refs) {
+                assert!(r.start <= r.end && r.end as usize <= m.len(), "{k}/{j}");
+            }
         }
     }
+}
+
+#[test]
+fn index_edges_declare_configs_and_reference_them() {
+    let text = "build:ci --jobs=8\ntest:ci --config=remote\nbuild --config ci\nbuild:'q x' --config=\"ci\"\n";
+    let rc = parse(text);
+    let (defs, refs) = index_edges(&rc, text);
+    let at = |r: TextRange| &text[r.start as usize..r.end as usize];
+    let d: Vec<(&str, &str)> = defs.iter().map(|(k, r)| (k.as_str(), at(*r))).collect();
+    assert_eq!(d, [("bazelrc-config:ci", "ci"), ("bazelrc-config:ci", "ci")]);
+    let r: Vec<(&str, &str)> = refs.iter().map(|(k, r)| (k.as_str(), at(*r))).collect();
+    assert_eq!(r, [("bazelrc-config:remote", "remote"), ("bazelrc-config:ci", "ci")]);
 }

@@ -7,7 +7,8 @@
 //!   and that load the symbol; `load(m, "old")` becomes `load(m, old = "new")` (the loader keeps its local name) and
 //!   `load(m, x = "old")` becomes `load(m, x = "new")`.
 //!
-//! Duplicate edits with the host's indexer-based rename are possible for indexed files [U-4].
+//! With `cross_files == false` (the host's document index covers the project, API 1.24) only the in-file plan is
+//! returned: the host renames the other files from the index anchors and drops plugin edits that overlap its own.
 
 use crate::convert::Text;
 use crate::doccache::DocEntry;
@@ -37,12 +38,16 @@ pub(super) fn rename(
     doc_path: &str,
     at: Position,
     new_name: &str,
+    cross_files: bool,
 ) -> Result<Vec<(String, Vec<TextEdit>)>, Error> {
     let t = Text::new(e.text(), &e.li);
     let offset = t.offset(at);
     let plan = sema::rename(e.parse(), &e.analysis, w, offset, new_name).map_err(Error::Invalid)?;
     let mut out: FileEdits = BTreeMap::new();
     out.insert(doc_path.to_string(), plan.in_file.iter().map(|x| t.edit(x)).collect());
+    if !cross_files {
+        return Ok(out.into_iter().filter(|(_, v)| !v.is_empty()).collect());
+    }
     if let Some(tr) = &plan.target_rename {
         for (path, text, edits) in
             other_files(w, fs, doc_path, &tr.old_name, |text, p, ow| sema::label_reference_edits(text, p, ow, tr))

@@ -422,6 +422,28 @@ fn rename_a_local_variable() {
     assert!(prepare_rename(&mut fx.p, &d, Position::new(0, 0)).is_none(), "`def` keyword");
 }
 
+/// The provider's rename with the cross-file search (what it answers when the host's index does not cover the
+/// project, [`host_index_covers`]).
+fn rename_across_files(
+    p: &mut Gleisdreieck,
+    d: &Document,
+    at: Position,
+    new_name: &str,
+) -> Result<Vec<(String, Vec<TextEdit>)>, Error> {
+    with_world(p, d, Budget::LONG, |e, w, fs| super::rename::rename(e, w, fs, &d.path, at, new_name, true))
+}
+
+#[test]
+fn with_the_host_index_covering_the_project_rename_answers_in_file_edits_only() {
+    let mut fx = Fx::new("ws-multilang").warm();
+    assert!(host_index_covers(&fx.p, "/project"), "a small, fully globbed project");
+    let d = fx.doc("python/libs/my_lib/BUILD");
+    let at = pos(&d.text, "\"my_lib\"", 2);
+    let out = rename(&mut fx.p, &d, at, "my_lib_renamed").unwrap();
+    let files: Vec<&str> = out.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(files, ["/project/python/libs/my_lib/BUILD"], "the host renames the other files from its index");
+}
+
 #[test]
 fn rename_a_build_target_updates_labels_in_other_files() {
     let mut fx = Fx::new("ws-multilang").warm();
@@ -431,7 +453,7 @@ fn rename_a_build_target_updates_labels_in_other_files() {
     let user =
         "py_binary(\n    name = \"u\",\n    deps = [\"//python/libs/my_lib\", \"//python/libs/my_lib:my_lib\"],\n)\n";
     fx.add("python/user/BUILD", user);
-    let out = rename(&mut fx.p, &d, at, "my_lib_renamed").unwrap();
+    let out = rename_across_files(&mut fx.p, &d, at, "my_lib_renamed").unwrap();
     let by: BTreeMap<&str, &Vec<TextEdit>> = out.iter().map(|(p, e)| (p.as_str(), e)).collect();
     assert!(apply(&d.text, by["/project/python/libs/my_lib/BUILD"]).contains("name = \"my_lib_renamed\""));
     let other = apply(user, by["/project/python/user/BUILD"]);
@@ -451,7 +473,7 @@ fn rename_a_bzl_symbol_updates_its_loaders() {
     let mut fx = Fx::new("ws-multilang").warm();
     let d = fx.doc("python/rules/rules.bzl");
     let at = pos(&d.text, "test_codegen_files_py = ", 0);
-    let out = rename(&mut fx.p, &d, at, "codegen_files").unwrap();
+    let out = rename_across_files(&mut fx.p, &d, at, "codegen_files").unwrap();
     let by: BTreeMap<&str, &Vec<TextEdit>> = out.iter().map(|(p, e)| (p.as_str(), e)).collect();
     let loader = &fx.files["python/generated/BUILD"];
     let new_loader = apply(loader, by["/project/python/generated/BUILD"]);
@@ -490,8 +512,17 @@ fn the_indexer_keys_targets_files_and_symbols() {
     let defs: Vec<&str> = e.definitions.iter().map(|a| a.key.as_str()).collect();
     assert_eq!(defs[0], "@@//python/rules:rules.bzl");
     assert!(defs.contains(&"@@//python/rules:rules.bzl#test_codegen_files_py"), "{defs:?}");
-    // Extensionless BUILD files are not indexed (H2), nor are files outside every project.
-    assert!(index(&mut fx.p, &index_doc("/project/python/BUILD", "x(name = \"y\")")).definitions.is_empty());
+    // Extensionless BUILD files are indexed since API 1.24 (`filenames`); files outside every project are not.
+    let e = index(&mut fx.p, &index_doc("/project/python/BUILD", "x(name = \"y\")"));
+    assert_eq!(e.definitions.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["@@//python:y"]);
+    let e = index(&mut fx.p, &index_doc("/project/WORKSPACE", "load(\"//python/rules:rules.bzl\", \"x\")\n"));
+    assert!(e.references.iter().any(|a| a.key == "@@//python/rules:rules.bzl"), "{:?}", e.references);
+    // A .bazelrc: config declarations and uses.
+    let rc = "build:ci --jobs=4\ntest --config=ci\n";
+    let e = crate::editor::index(&mut fx.p, &index_doc("/project/.bazelrc", rc));
+    assert_eq!(e.definitions.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["bazelrc-config:ci"]);
+    assert_eq!(e.references.iter().map(|a| range_text(rc, a.range)).collect::<Vec<_>>(), ["ci"]);
+    assert!(index(&mut fx.p, &index_doc("/project/notes/BUILD.md", "x")).definitions.is_empty());
     assert!(index(&mut fx.p, &index_doc("/elsewhere/a.bzl", "X = 1")).definitions.is_empty());
 }
 

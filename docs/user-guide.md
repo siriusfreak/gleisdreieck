@@ -22,7 +22,7 @@ Contents: [Requirements](#requirements) · [Install the plugin](#install-the-plu
 
 | | |
 |---|---|
-| OpenIDEA | **0.1.58 or later** (stable channel; plugin API 1.21) |
+| OpenIDEA | **0.1.61 or later** (stable channel; plugin API 1.24). gleisdreieck 0.1.x works on 0.1.58–0.1.60 |
 | Bazel | 7.x or 8.x (Bazel 8.2 is what we test with); `bazel` or `bazelisk` on the `PATH` the IDE sees |
 | Platforms | the plugin runs wherever OpenIDEA runs. The daemon: macOS 11+ (Apple silicon, Intel) and Linux x86-64/ARM64 with glibc 2.30+; other systems build it from source. Windows: in-IDE engine only |
 
@@ -49,7 +49,8 @@ missing tells you which one it needs and offers [Grant access].
 | Permission | Why | Without it |
 |---|---|---|
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
-| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
+| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/` (including `project-structure.json`, what `project.structure` hands to the IDE), the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
+| `project.structure` | Gives OpenIDEA's Project Structure the Bazel model after every sync: source/test/resource folders, excluded folders (`bazel-*`, `.bazelbsp` internals, project-view exclusions), Bazel's jars with sources as libraries (*External Libraries*), one module per classpath world with its Java level ([Java and Kotlin](#java-and-kotlin)). Kept in memory by OpenIDEA, never written to `.openidea/settings.toml`; your own Project Structure wins; removed when the plugin is disabled or uninstalled | The generated files are the only model: no Bazel libraries under *External Libraries*, `bazel-*` folders are not excluded from search, java-analyzer without `java-analyzer.toml` (no daemon) sees no jars |
 | `fs.read:~/.cache/bazel` — only covers an output base under `~/.cache/bazel` ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
 | `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
@@ -146,6 +147,17 @@ Frameworks › Language Servers:
 - **kotlin-lsp** (JetBrains Kotlin LSP) reads the generated `workspace.json`, written when the project has Kotlin
   targets. Other Kotlin servers (kotlin-language-server, kmp-lsp) cannot read it.
 
+**OpenIDEA's Project Structure** (OpenIDEA 0.1.61+, permission `project.structure`): after every sync the plugin
+also gives the IDE the model directly — source, test and resource folders, excluded folders, libraries and modules —
+so the Project view marks the source folders, search and the index skip `bazel-out` and the other symlinks,
+*External Libraries* lists every Bazel jar by its target label with its sources jar, and IDE-started Java runs get
+the jars. One module per classpath world carries the Java level (and the Bazel JDK when the IDE lists it, else the
+project JDK). It is not written to any file of yours: OpenIDEA keeps it in memory and drops it when you disable the
+plugin. The language servers keep reading the files below, because jdtls with a `.project`, java-analyzer with
+`java-analyzer.toml` and kotlin-lsp do not take their model from Project Structure (java-analyzer without
+`java-analyzer.toml`, that is without the daemon, does take the jars from it). Your own Project Structure settings
+(a folder you marked or unmarked, a library of the same name) always win.
+
 Both files are written at the project root after every full sync (and by *Bazel: Regenerate Language Server Files*).
 What they contain:
 
@@ -171,11 +183,11 @@ Notes:
   the old model; the plugin warns and *Stop ignoring them* adds `!/…` lines. `workspace.json` may stay ignored:
   kotlin-lsp watches it itself.
 - A `pom.xml`, `build.gradle*`, `settings.gradle*` or `.idea/modules.xml` makes the servers import that build instead,
-  for its directory (at the root: for everything). The plugin warns about them. For kotlin-lsp this also holds for a
-  build file **in a subdirectory** (a TeamCity plugin with its own `pom.xml`): OpenIDEA starts kotlin-lsp for files
-  below it in that directory, where it never sees the root `workspace.json`. The sync reports it once ("Kotlin: some
-  modules are outside kotlin-lsp's Bazel model", state `blocked`); rename or remove those build files, or exclude
-  their directories. A setting cannot change this (OpenIDEA ignores `rootMarkers` for built-in servers).
+  for its directory (at the root: for everything). The plugin warns about them. A build file **in a subdirectory** (a
+  TeamCity plugin with its own `pom.xml`) no longer hides `workspace.json` from kotlin-lsp on OpenIDEA 0.1.61+: the
+  root `workspace.json` is one of kotlin-lsp's root markers there, and the outermost marker wins. (On older
+  OpenIDEA builds kotlin-lsp started in that directory; the sync reported it as "Kotlin: some modules are outside
+  kotlin-lsp's Bazel model".)
 - kotlin-lsp keeps its index under `~/Library/Caches/JetBrains/IntelliJServer` (macOS); the first import of a large
   project takes a while and several GB of memory.
 
@@ -287,9 +299,12 @@ the script and the settings (making the script executable needs the optional `pr
 
 Starlark files get syntax highlighting, completion of rules, attributes, labels and `load()` symbols, go to definition
 (across `load()` and into external repositories after a sync), hover documentation for built-in rules and functions,
-diagnostics, signature help, rename of local symbols, links for labels, and formatting through buildifier.
-`.bazelrc` files get completion and documentation of commands, `--config` names and flags; `.bazelversion` gets
-version checks. *Bazel: Open Label…*, *Jump to BUILD File* and *New Bazel Package…* help with navigation.
+diagnostics, signature help, rename, links for labels, and formatting through buildifier. **Find Usages** and
+**Rename** of a target, a `.bzl` symbol or a `.bzl` file work across all Starlark files, including the extensionless
+`BUILD` and `WORKSPACE` (OpenIDEA indexes them in the background, OpenIDEA 0.1.61+); in a project with more than
+20 000 Starlark files the IDE's index is partial and rename falls back to a search of at most 300 files.
+`.bazelrc` files get completion and documentation of commands, `--config` names and flags, and Find Usages / Rename of
+a config name (`build:ci` and every `--config=ci` in the project's rc files); `.bazelversion` gets version checks. *Bazel: Open Label…*, *Jump to BUILD File* and *New Bazel Package…* help with navigation.
 
 ## Large repositories (gleisdreieck-daemon)
 
@@ -374,9 +389,11 @@ Settings › Plugins › Bazel (gleisdreieck), or *Bazel: Settings*. The most us
 Most limitations need changes in OpenIDEA's plugin API. They are filed upstream; the full list is in
 [`UPSTREAM.md`](UPSTREAM.md).
 
-- **Project structure**: OpenIDEA's Project Structure (source roots, libraries, module JDK) cannot be set by a plugin.
-  The plugin writes `.classpath`/`.project`, `workspace.json` and `pyrightconfig.json` for the language servers instead
-  ([#8400](https://github.com/l0ng-ai/openidea/issues/8400)).
+- **Project structure**: set through OpenIDEA's API since 0.2.0 (permission `project.structure`), but the language
+  servers still read the generated files (see [Java and Kotlin](#java-and-kotlin)). OpenIDEA sends java-analyzer the
+  libraries as one flat list; with `java-analyzer.toml` an empty module absorbs it so each classpath world keeps its
+  own versions. *External Libraries* also shows a `.classpath` group next to the per-library entries. The module
+  JDK is the Bazel toolchain's only when OpenIDEA lists that JDK.
 - **Java and Kotlin**: jdtls sees one flat project, so with two versions of a library only one wins in Java files, and
   Go to Definition from Java into Kotlin opens the read-only `.kt` inside the target's sources jar. kotlin-lsp's
   `workspace.json` import is a JetBrains format they call temporary; a later kotlin-lsp may change or drop it.
@@ -388,9 +405,9 @@ Most limitations need changes in OpenIDEA's plugin API. They are filed upstream;
 - **The IDE's own ▶ gutter** on Java/Kotlin/Python/Go tests still runs the IDE's runner, not Bazel; the Bazel marker
   appears next to it ([#8411](https://github.com/l0ng-ai/openidea/issues/8411)). After a sync, a corrected Bazel marker
   appears on the next edit or focus of the file ([#8446](https://github.com/l0ng-ai/openidea/issues/8446)).
-- **Find Usages** for Starlark symbols, BUILD files in the document index, indentation rules for Starlark
-  ([#8408](https://github.com/l0ng-ai/openidea/issues/8408), [#8401](https://github.com/l0ng-ai/openidea/issues/8401),
-  [#8402](https://github.com/l0ng-ai/openidea/issues/8402)).
+- **Find Usages** of Starlark locals inside one file, indentation rules for Starlark
+  ([#8408](https://github.com/l0ng-ai/openidea/issues/8408), [#8402](https://github.com/l0ng-ai/openidea/issues/8402)).
+  Cross-file Find Usages needs OpenIDEA's background index; it covers at most 20 000 Starlark files per project.
 - **Coverage** is not shown in the Coverage tool window ([#8412](https://github.com/l0ng-ai/openidea/issues/8412)).
 - **Output directory access** uses a broad `fs.read:` grant, because a plugin cannot ask for the path Bazel reports at
   runtime ([#8406](https://github.com/l0ng-ai/openidea/issues/8406)).

@@ -27,7 +27,8 @@ import { pluginLanguages, readPackage } from "./package.mjs";
 
 export { pluginLanguages, readPackage } from "./package.mjs";
 
-export const PROTOCOL_VERSION = 4;
+// `ide_host::rpc::PROTOCOL_VERSION` of the server: 5 for OpenIDEA 0.1.61, 4 for the 0.1.58 nightly.
+export const PROTOCOL_VERSION = Number(process.env.GD_RPC_PROTOCOL || 5);
 export const WINDOW = "main";
 
 export class StdioHost {

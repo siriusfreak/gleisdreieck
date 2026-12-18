@@ -28,6 +28,8 @@ pub const PYRIGHT: &str = "pyrightconfig.json";
 pub const WORKSPACE_JSON: &str = gd_model_writers::kotlin_lsp::WORKSPACE_JSON;
 /// java-analyzer's project model.
 pub const JAVA_ANALYZER: &str = gd_model_writers::java_analyzer::FILE;
+/// The Project Structure hand-over to the plugin (`project-structure.set`, API 1.24).
+pub const PROJECT_STRUCTURE: &str = gd_model_writers::project_structure::FILE;
 /// The project settings file patched by `model.apply_ide_settings`.
 pub const SETTINGS_TOML: &str = ".openidea/settings.toml";
 /// The project's `.gitignore`.
@@ -519,7 +521,39 @@ pub fn write_files(
             rep.owned.push((rel.to_string(), h));
         }
     }
+    write_structure(root, ledger, &m, prefix, &mut rep);
     rep
+}
+
+/// Writes [`PROJECT_STRUCTURE`] (the plugin's own file under `.bazelbsp/`, rewritten only when it changed); the
+/// plugin reads it on `ModelWritten` and hands it to the host.
+fn write_structure(root: &str, ledger: &mut BTreeMap<String, u64>, m: &ProjectModel, prefix: &str, rep: &mut Report) {
+    use gd_model_writers::project_structure as ps;
+    if m.java.is_none() && m.python.is_none() {
+        return;
+    }
+    let base = Path::new(root);
+    let cx = ps::Context { at_workspace_root: prefix.trim_matches('/').is_empty(), workspace_name: project_name(root) };
+    let exists = |p: &str| if p.starts_with('/') { Path::new(p).exists() } else { base.join(p).exists() };
+    let text = ps::contribution(m, &cx, &exists).to_json();
+    let rel = PROJECT_STRUCTURE;
+    match read_rel(base, rel) {
+        Ok(Some(current)) if current == text => rep.unchanged.push(rel.to_string()),
+        Ok(_) => match write_rel(base, rel, &text) {
+            Ok(()) => rep.written.push(rel.to_string()),
+            Err(e) => {
+                rep.errors.push(e);
+                return;
+            }
+        },
+        Err(e) => {
+            rep.errors.push(e);
+            return;
+        }
+    }
+    let h = hash(&text);
+    ledger.insert(rel.to_string(), h);
+    rep.owned.push((rel.to_string(), h));
 }
 
 /// Merges the plugin's `meta.written` (`RootOpen.written`) into the ledger (E-15): a path the daemon never wrote is
@@ -744,9 +778,15 @@ mod tests {
         assert!(merge_ledger(&root, &mut ledger, &plugin));
         let rep =
             write_files(&root, &mut ledger, &py_model(), "", Want { eclipse: true, pyright: true, explicit: false });
-        assert_eq!(rep.written, vec![PYRIGHT.to_string()], "{rep:?}");
+        assert_eq!(rep.written, vec![PYRIGHT.to_string(), PROJECT_STRUCTURE.to_string()], "{rep:?}");
         let now = std::fs::read_to_string(d.join(PYRIGHT)).unwrap();
-        assert_eq!(rep.owned, vec![(PYRIGHT.to_string(), hash(&now))]);
+        let structure = std::fs::read_to_string(d.join(PROJECT_STRUCTURE)).unwrap();
+        assert_eq!(
+            rep.owned,
+            vec![(PYRIGHT.to_string(), hash(&now)), (PROJECT_STRUCTURE.to_string(), hash(&structure))],
+            "the Project Structure hand-over is reported with ModelWritten"
+        );
+        assert!(gd_model_writers::project_structure::Contribution::parse(&structure).is_some());
         // A user edit: neither the daemon's nor an older plugin hash matches → left alone.
         std::fs::write(d.join(PYRIGHT), "{\"mine\": 1}\n").unwrap();
         assert!(!merge_ledger(&root, &mut ledger, &plugin));

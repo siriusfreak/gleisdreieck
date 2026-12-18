@@ -54,9 +54,15 @@ Host changes we implemented ourselves after the maintainers accepted the issues 
 | Issue | Pull request | Change |
 |---|---|---|
 | N7 [#9954](https://github.com/l0ng-ai/openidea/issues/9954) | [#9991](https://github.com/l0ng-ai/openidea/pull/9991) | The project watcher reloads `.openidea/settings.toml` and applies changed keys as Settings does (no WIT change) |
-| H1 [#8400](https://github.com/l0ng-ai/openidea/issues/8400) | [#9995](https://github.com/l0ng-ai/openidea/pull/9995) | `project-structure.set` under `project.structure` (API 1.24): in-memory roots, excludes, libraries, module JDKs |
-| H2 [#8401](https://github.com/l0ng-ai/openidea/issues/8401) | [#9998](https://github.com/l0ng-ai/openidea/pull/9998) | `filenames` in `[[contributes.documentIndexers]]` (API 1.24): `BUILD`, `WORKSPACE`, `.bazelrc`, globs |
-| N8 [#9997](https://github.com/l0ng-ai/openidea/issues/9997) | [#9999](https://github.com/l0ng-ai/openidea/pull/9999) | `workspace.json` as a kotlin-lsp root marker |
+| H1 [#8400](https://github.com/l0ng-ai/openidea/issues/8400) | [#9995](https://github.com/l0ng-ai/openidea/pull/9995) | `project-structure.set` under `project.structure` (API 1.24): in-memory roots, excludes, libraries, module JDKs, module `dependencies` (added by the maintainers). **Merged; in OpenIDEA 0.1.61; used by gleisdreieck 0.2.0** |
+| H2 [#8401](https://github.com/l0ng-ai/openidea/issues/8401) | [#9998](https://github.com/l0ng-ai/openidea/pull/9998) | `filenames` in `[[contributes.documentIndexers]]` (API 1.24): `BUILD`, `WORKSPACE`, `.bazelrc`, globs. **Merged; in OpenIDEA 0.1.61; used by gleisdreieck 0.2.0** |
+| N8 [#9997](https://github.com/l0ng-ai/openidea/issues/9997) | [#9999](https://github.com/l0ng-ai/openidea/pull/9999) (closed; fixed by the maintainers' [#10052](https://github.com/l0ng-ai/openidea/pull/10052)) | `workspace.json` as a kotlin-lsp root marker (`languages/kotlin.toml`). **In OpenIDEA 0.1.61** |
+
+Follow-ups seen while adopting them (not filed yet): java-analyzer receives Project Structure libraries as one flat
+list attached to the module at the project root (`java-analyzer/replaceLibraries`), not per module from module
+`dependencies` (gleisdreieck works around it with an empty sink module in `java-analyzer.toml`); External Libraries
+lists the `.classpath` group next to the contributed libraries; the document-index graph holds at most 20 000 files
+per plugin and project.
 
 ## v4 LSP (filed 2026-12-13, from DESIGN-v4-lsp.md)
 

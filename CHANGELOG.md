@@ -4,6 +4,39 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## Unreleased — 0.2.0
+
+Plugin `gleisdreieck.bazel` 0.2.0 and gleisdreieck-daemon 0.2.0. **Requires OpenIDEA 0.1.61 or later** (plugin API
+1.24, `engines.openidea = "^1.24"`); 0.1.x stays the line for OpenIDEA 0.1.58–0.1.60. Upgrade the plugin and the
+daemon together.
+
+- **Project Structure from the Bazel model** (new optional permission `project.structure`, OpenIDEA's
+  `project-structure.set`). After every sync, and when the project opens, the plugin gives OpenIDEA the source, test
+  and resource folders (generated sources in `.bazelbsp/gensrc` included), the excluded folders (`bazel-bin`,
+  `bazel-out`, `bazel-testlogs`, `bazel-<workspace>`, `bazel-ide-out`, the aspect folders in `.bazelbsp/`, the
+  project view's `-dir` exclusions), Bazel's jars with their source jars as libraries (they appear by target label
+  under *External Libraries*), and one module per classpath world with its Java level, dependencies and JDK (the
+  Bazel toolchain's JDK only when the IDE lists it; otherwise the IDE's JDK). OpenIDEA keeps it in memory, never
+  writes it to `.openidea/settings.toml`, puts your own Project Structure first, and removes it when the plugin is
+  disabled or uninstalled. Without the permission nothing changes. The model is handed over in
+  `.bazelbsp/project-structure.json` (written by the in-IDE engine and by the daemon).
+- **The language-server files stay** where a server does not read OpenIDEA's Project Structure: `.project`,
+  `.classpath` and the JDT preferences for jdtls (per-root test flags, source attachments, output folder),
+  `java-analyzer.toml` for java-analyzer (classpath worlds; its new last module `openidea-project-structure` is an
+  empty sink for the flat library list OpenIDEA sends java-analyzer, so worlds keep their own versions),
+  `workspace.json` for kotlin-lsp and `pyrightconfig.json`. With the in-IDE engine (no `java-analyzer.toml`)
+  java-analyzer now gets Bazel's jars from Project Structure, so Go to Definition into library sources works there.
+  Details: docs/DESIGN-v4-lsp.md §2.9.
+- **Find Usages and Rename across BUILD files.** The document indexer now also covers the extensionless `BUILD` and
+  `WORKSPACE` files and `.sky` (OpenIDEA's `filenames` for document indexers), so Find Usages of a target, a `.bzl`
+  symbol or a `.bzl` file lists its uses in every BUILD file, and Rename changes them all. Rename of a Starlark symbol
+  now leaves the other files to OpenIDEA's index (the plugin's own bounded search remains for projects with more than
+  20 000 Starlark files).
+- **`.bazelrc` configs:** Find Usages and Rename of a config name (`build:ci`) cover its `--config=ci` uses in every
+  rc file of the project (`.bazelrc`, `*.bazelrc`).
+- Self-check: the grant list includes `project.structure`; a nudge line reports what was applied (counts only).
+- Runtime harness: OpenIDEA 0.1.61 (`openidea-server`, rpc protocol 5).
+
 ## 0.1.6 — 2026-12-18
 
 Plugin `gleisdreieck.bazel` 0.1.6 and gleisdreieck-daemon 0.1.6 (launcher-v1 unchanged): Windows and remote (WSL,

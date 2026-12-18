@@ -25,9 +25,9 @@ fn absent_files_are_written_and_recorded() {
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
     let rep = write(&mut io, &mut meta, ALL);
-    assert_eq!(rep.written, vec![DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT]);
+    assert_eq!(rep.written, vec![DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT, PROJECT_STRUCTURE]);
     assert!(rep.user_owned.is_empty() && rep.errors.is_empty());
-    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT] {
+    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT, PROJECT_STRUCTURE] {
         let text = io.project_file(ROOT, f).unwrap();
         assert_eq!(meta.written.get(f), Some(&content_hash(text)), "{f}");
     }
@@ -44,6 +44,14 @@ fn absent_files_are_written_and_recorded() {
     assert!(project.contains("<name>ws</name>"), "the project directory's name: {project}");
     let py = io.project_file(ROOT, PYRIGHT).unwrap();
     assert!(py.contains("python/libs"), "{py}");
+    // The Project Structure hand-over (API 1.24): the source roots, the libraries with their source jars, a module.
+    let ps =
+        gd_model_writers::project_structure::Contribution::parse(io.project_file(ROOT, PROJECT_STRUCTURE).unwrap())
+            .unwrap();
+    assert!(ps.source_roots.iter().any(|r| r == "app/src/main/java"), "{ps:?}");
+    assert!(ps.source_roots.iter().any(|r| r == "python/libs"), "{ps:?}");
+    let guava = ps.libraries.iter().find(|l| l.classes[0].ends_with("guava.jar")).expect("guava");
+    assert_eq!(guava.sources.len(), 1, "{guava:?}");
 }
 
 #[test]
@@ -54,13 +62,13 @@ fn our_files_are_rewritten_only_when_the_model_changes() {
     let n = project_writes(&io).len();
     // Same model: nothing rewritten (no file-watcher churn), hashes kept.
     let rep = write(&mut io, &mut meta, ALL);
-    assert_eq!(rep.unchanged, vec![DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT]);
+    assert_eq!(rep.unchanged, vec![DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT, PROJECT_STRUCTURE]);
     assert_eq!(project_writes(&io).len(), n);
     // A changed model rewrites our files.
     let mut m = sample_model();
     m.python.as_mut().unwrap().extra_paths.push("more".into());
     let rep = write_files(&mut io, ROOT, &mut meta, &m, "", ALL);
-    assert_eq!(rep.written, vec![PYRIGHT]);
+    assert_eq!(rep.written, vec![PYRIGHT, PROJECT_STRUCTURE], "the Python root is a source root");
     assert!(io.project_file(ROOT, PYRIGHT).unwrap().contains("more"));
 }
 
@@ -189,7 +197,7 @@ fn settings_select_files_and_prefix_rebases() {
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
     let rep = write(&mut io, &mut meta, Want { eclipse: false, pyright: true, explicit: false });
-    assert_eq!(rep.written, vec![PYRIGHT]);
+    assert_eq!(rep.written, vec![PYRIGHT, PROJECT_STRUCTURE]);
     // A project root below the workspace root: source roots outside it are dropped, Python paths become `../`.
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
@@ -210,7 +218,7 @@ fn write_errors_are_reported() {
     io.revoke("project.write");
     let mut meta = Meta::new(ROOT);
     let rep = write(&mut io, &mut meta, ALL);
-    assert_eq!(rep.errors.len(), 4);
+    assert_eq!(rep.errors.len(), 5);
     assert!(meta.written.is_empty(), "no hash without a write");
 }
 
@@ -286,8 +294,12 @@ fn write_model_request_cases() {
     e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
     let effects = run(&mut io, &mut e, &s);
     let (_, body, _) = notification(&effects, "Language-server files updated").unwrap();
-    assert_eq!(body, "Written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, pyrightconfig.json.");
-    assert_eq!(stored_meta(&io).written.len(), 4);
+    assert_eq!(
+        body,
+        "Written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, pyrightconfig.json, \
+         .bazelbsp/project-structure.json."
+    );
+    assert_eq!(stored_meta(&io).written.len(), 5);
     // Again: up to date.
     e.submit(&mut io, ROOT, &s, Request::WriteModel).unwrap();
     let effects = run(&mut io, &mut e, &s);

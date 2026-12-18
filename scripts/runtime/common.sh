@@ -1,12 +1,15 @@
 # shellcheck shell=bash
 # Sourced by scripts/runtime/*.sh. Paths of the runtime harness (docs/runtime-harness.md).
 GD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-GD_NIGHTLY_TAG="${GD_NIGHTLY_TAG:-v0.1.58-nightly.20261205}"
-GD_NIGHTLY_DIR="${GD_NIGHTLY_DIR:-$HOME/Downloads/openidea-nightly-20261205}"
+# The OpenIDEA release the harness runs (0.2.0 needs plugin API 1.24: OpenIDEA 0.1.61, rpc protocol 5).
+GD_NIGHTLY_TAG="${GD_NIGHTLY_TAG:-v0.1.61}"
+GD_NIGHTLY_DIR="${GD_NIGHTLY_DIR:-$HOME/Downloads/openidea-server-0.1.61}"
+# The stdio rpc protocol of that server (`ide_host::rpc::PROTOCOL_VERSION`; 4 for the 0.1.58 nightly).
+export GD_RPC_PROTOCOL="${GD_RPC_PROTOCOL:-5}"
 # The official release binary, gunzipped by setup.sh.
 OPENIDEA_SERVER="${OPENIDEA_SERVER:-$GD_NIGHTLY_DIR/openidea-server}"
 # The frontend of the same tag (web mode serves it), built by setup.sh.
-GD_FRONTEND_SRC="${GD_FRONTEND_SRC:-$GD_ROOT/_ref/openidea-nightly}"
+GD_FRONTEND_SRC="${GD_FRONTEND_SRC:-$GD_ROOT/_ref/openidea-0.1.61}"
 OPENIDEA_WEB_DIR="${OPENIDEA_WEB_DIR:-$GD_FRONTEND_SRC/dist}"
 GD_E2E="$GD_ROOT/tools/runtime-e2e"
 GD_PLUGIN_DIR="${GD_PLUGIN_DIR:-$GD_ROOT/plugin}"

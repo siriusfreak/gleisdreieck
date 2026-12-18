@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "source_roots": [
+    "java",
+    "kotlin",
+    "python/libs"
+  ],
+  "test_roots": [],
+  "resource_roots": [],
+  "test_resource_roots": [],
+  "excluded": [
+    "bazel-bin",
+    "bazel-out",
+    "bazel-testlogs",
+    "bazel-ws-multilang",
+    ".bazelbsp/common",
+    ".bazelbsp/config",
+    ".bazelbsp/intellij",
+    ".bazelbsp/modules",
+    "broken"
+  ],
+  "libraries": [
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_code_findbugs_jsr305",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_errorprone_error_prone_annotations",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/guava-32.0.1-jre.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/guava/32.0.1-jre/guava-32.0.1-jre-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_guava_listenablefuture",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar"
+      ],
+      "sources": [],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:com_google_j2objc_j2objc_annotations",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:junit_junit",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:org_checkerframework_checker_qual",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/checkerframework/checker-qual/3.33.0/checker-qual-3.33.0.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/checkerframework/checker-qual/3.33.0/checker-qual-3.33.0-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_jvm_external++maven+maven/v1/https/repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3-sources.jar"
+      ],
+      "scope": "compile"
+    },
+    {
+      "name": "rules_kotlin_kotlin-stdlibs",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/annotations-13.0.jar"
+      ],
+      "sources": [],
+      "scope": "compile"
+    },
+    {
+      "name": "rules_kotlin_kotlin-stdlibs (kotlin-stdlib-jdk7.jar)",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk7.jar"
+      ],
+      "sources": [],
+      "scope": "compile"
+    },
+    {
+      "name": "rules_kotlin_kotlin-stdlibs (kotlin-stdlib-jdk8.jar)",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-jdk8.jar"
+      ],
+      "sources": [],
+      "scope": "compile"
+    },
+    {
+      "name": "rules_kotlin_kotlin-stdlibs (kotlin-stdlib.jar)",
+      "classes": [
+        "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib.jar"
+      ],
+      "sources": [
+        "$OUTPUT_BASE/external/rules_kotlin++rules_kotlin_extensions+com_github_jetbrains_kotlin_git/lib/kotlin-stdlib-sources.jar"
+      ],
+      "scope": "compile"
+    }
+  ],
+  "modules": [
+    {
+      "path": ".",
+      "world": "maven",
+      "jdk": "$OUTPUT_BASE/external/rules_java++toolchains+remotejdk21_macos_aarch64",
+      "language_level": "11",
+      "dependencies": [
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:junit_junit",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:org_hamcrest_hamcrest_core",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:com_google_code_findbugs_jsr305",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:com_google_errorprone_error_prone_annotations",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:com_google_guava_failureaccess",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:com_google_guava_listenablefuture",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:com_google_j2objc_j2objc_annotations",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "@@rules_jvm_external++maven+maven//:org_checkerframework_checker_qual",
+          "scope": "compile"
+        },
+        {
+          "kind": "library",
+          "target": "rules_kotlin_kotlin-stdlibs (kotlin-stdlib.jar)",
+          "scope": "compile"
+        }
+      ]
+    }
+  ]
+}

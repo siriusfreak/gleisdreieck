@@ -1,6 +1,8 @@
 # gleisdreieck — Design v4 (delta): Bazel as the single source of truth for language servers
 
-Status: **draft v4.0**, 2026-12-13. A delta on [`DESIGN.md`](DESIGN.md) v2.1 and
+Status: **draft v4.0**, 2026-12-13; **0.2.0 (unreleased, 2026-12-18)**: Project Structure and BUILD-file indexing
+through the host API of OpenIDEA 0.1.61 (plugin API 1.24), [§2.9](#29-project-structure-and-the-document-index-through-the-host-api-020).
+A delta on [`DESIGN.md`](DESIGN.md) v2.1 and
 [`DESIGN-v3-daemon.md`](DESIGN-v3-daemon.md) v3.2. Where this document is silent, they hold.
 
 Inputs:
@@ -294,6 +296,65 @@ per-root setting `generatedSources = auto|off`, default `auto`, turns it off.
 - Generated headers come from `gd-gensrc`. The argv keeps their `bazel-out` paths, and the targeted build makes them
   exist.
 
+### 2.9 Project Structure and the document index through the host API (0.2.0)
+
+OpenIDEA 0.1.61 (plugin API 1.24) ships two host changes we contributed: `project-structure.set` behind the
+`project.structure` grant ([l0ng-ai/openidea#9995](https://github.com/l0ng-ai/openidea/pull/9995), H1 #8400) and
+`filenames` in `[[contributes.documentIndexers]]` ([#9998](https://github.com/l0ng-ai/openidea/pull/9998), H2
+#8401). kotlin-lsp's root markers include `workspace.json` since [#10052](https://github.com/l0ng-ai/openidea/pull/10052)
+(N8/N9). 0.2.0 requires `engines.openidea = "^1.24"`.
+
+**Flow.** The writer of the language-server files (in-IDE engine S10, daemon S10) also writes
+`.bazelbsp/project-structure.json` (`gd_model_writers::project_structure`, byte-stable, rewritten only on change,
+recorded in `meta.written` / `ModelWritten`). The plugin (`plugin/src/structure.rs`) reads it after every successful
+sync or model write and when a project is adopted (the host keeps a contribution in memory only), skips a text it
+already applied this session, and calls `project.set_structure`. A file is the one hand-over both engines share: a
+large model does not fit a daemon reply frame (1 MiB), the host reads ≤ 16 MiB. Without the optional grant nothing is
+sent. A file that disappeared clears what was applied. The host clears the contribution itself on disable/uninstall
+(verified: reinstalling the package in host mode left 0 plugin roots until the next sync).
+
+**Contents.** Source/test roots = the JVM source roots (generated `.bazelbsp/gensrc/…` included) + Python import roots
+inside the project; resource roots = existing Maven-layout `src/{main,test}/resources` next to a source root;
+excluded = `bazel-bin|out|testlogs|<ws>` (at the workspace root), `bazel-ide-out`, the aspect folders
+`.bazelbsp/{common,config,intellij,modules,gd}`, the project view's `-dir`s; libraries = every class jar except module
+output jars, with its source jar, scope `test` when only test modules use it, names = target labels (made unique);
+modules = one per classpath world (`java_analyzer::worlds`): the largest is the root module `.`, the others sit at the
+common folder of their sources or `.bazelbsp/worlds/<name>`; language level; JDK = the Bazel Java toolchain's home;
+dependencies = the world's jars in classpath order, then the worlds it uses. The host accepts only a JDK
+`build.sdks` lists, so on "is not a JDK the IDE lists" the plugin retries once without module JDKs (the levels stay;
+observed on 0.1.61 with `remotejdk21`). Over 100 000 entries the libraries are dropped (warning in the log).
+
+**Who reads what (OpenIDEA 0.1.61 source, checked):**
+
+| Consumer | Reads from the contribution | Our decision |
+|---|---|---|
+| Project roots / Project view marks, index scope, search, watcher exclusions (`project.rs` `roots()`, `exclude_globs`) | source/test/resource/excluded | via the host (the host also derives source roots from `.classpath`; both agree) |
+| External Libraries (`ide-sdk/libraries.rs` `project_structure_groups`) | libraries (class + source jars), one group per library | via the host (named groups with sources; the `.classpath` group stays for jdtls) |
+| jdtls (`jdtls.rs` `configure_project_structure`, `configure_source_paths`) | libraries → `java.project.referencedLibraries`, roots → `sourcePaths` — both only for an *invisible* project (no `.project`); module `.` JDK/level → runtime and compiler compliance | **keep `.project`/`.classpath`/JDT prefs**: they carry per-root test flags, source attachments, output folder and the `bazel-*` resource filter; with `.project` jdtls ignores `referencedLibraries`/`sourcePaths` |
+| java-analyzer (`java_project.rs` `send_java_libraries`) | libraries, flat, sent with `java-analyzer/replaceLibraries` for the project root; java-analyzer attaches them to the module whose root is the longest prefix (last on a tie) | **keep `java-analyzer.toml`** (classpath worlds, per-world dependencies, level, JDK). Its last module `openidea-project-structure` is an empty sink that absorbs the flat list, so worlds are not polluted. Without a toml (in-IDE engine) java-analyzer now gets the jars from the host: Go to Definition into guava's sources works there for the first time |
+| kotlin-lsp | nothing (reads `workspace.json` only) | **keep `workspace.json`** (per-module dependencies, compiler arguments, friends) |
+| Run classpath of IDE-launched Java runs (`ops/java.rs` `apply_library_classpath`, `run/java_file.rs`) | libraries by scope (flat), module JDK | via the host; Bazel run configurations are unaffected (they run `bazel`) |
+| Build Project (`ide-build/compile/structure.rs`) | root module `.` dependencies, libraries | via the host (not a Bazel build; informational) |
+| MCP `read_file` readable roots (`mcp/tool.rs`) | library classes/sources | via the host |
+| Debugger | no direct reader (no `sourcePaths` from Project Structure in 0.1.61); an IDE-started Java debug session gets the run-classpath row; sources come from jdtls/java-analyzer as before | n/a; Bazel debug runs are unchanged |
+| pyright/basedpyright, gopls | nothing | keep `pyrightconfig.json` and the Go driver |
+
+Module dependencies are consumed only by Build Project in 0.1.61; we send them for forward compatibility (a host that
+gives java-analyzer per-module libraries can use them unchanged). kotlin-lsp modules (one per source directory) are
+not mirrored as host modules: no host consumer reads them and they can be tens of thousands.
+
+**Document index.** `[[contributes.documentIndexers]]` declares `extensions = ["bzl", "bazel", "bzlmod", "star",
+"sky", "bazelrc"]` and `filenames = ["BUILD", "WORKSPACE", ".bazelrc"]`. Starlark files keep the §4.7.6 keys
+(DESIGN.md); `.bazelrc` files declare `bazelrc-config:<name>` at every `cmd:<name>` and reference it at every
+`--config=<name>` (`gd_bazelrc::rc::index_edges`). The host answers Find Usages, Rename and Go to Declaration from
+the graph (`ops/lsp.rs` `indexed_symbol`, merged with provider answers; overlapping provider edits are dropped). The
+Starlark rename provider therefore returns in-file edits only when the host graph covers the project (BUILD index
+complete and ≤ 20 000 Starlark files, the host's per-plugin `MAX_FILES`), and keeps its bounded cross-file search
+otherwise. Verified on 0.1.61 (host mode, ws-proto): Find Usages of `greeter_java_proto` lists the definition and
+the uses in `proto/BUILD`, `java/BUILD`, `kotlin/BUILD`; Rename edits all five; Find Usages of a config in `.bazelrc`
+finds its `--config=` use in another rc file. (The desktop frontend drives indexing with `plugin_navigation_files` /
+`plugin_navigation_index`; the host-mode harness calls them itself.)
+
 ### 2.8 Scala: deferred
 
 No value for the reference user. When needed, the daemon could speak minimal BSP for Metals v2 (P§9). That is not
@@ -308,7 +369,8 @@ planned in v4.
 | Issue | Why |
 |---|---|
 | #9588 (fixed on `main`) | Git-ignored model files now reach server watchers. Keep `without_live_model_entries` for older builds, and drop it once the minimum host includes the fix. |
-| H1 [#8400](https://github.com/l0ng-ai/openidea/issues/8400) | Project Structure without a reopen: the long-term channel for jdtls source paths and libraries, and for Python paths. |
+| H1 [#8400](https://github.com/l0ng-ai/openidea/issues/8400) | Project Structure without a reopen. **Done**: `project-structure.set` (API 1.24, OpenIDEA 0.1.61, [#9995](https://github.com/l0ng-ai/openidea/pull/9995)); used since 0.2.0 (§2.9). Follow-ups: java-analyzer gets the libraries flat for the project root (per-module libraries from module dependencies would let us drop the sink module); External Libraries also lists the `.classpath` group. |
+| H2 [#8401](https://github.com/l0ng-ai/openidea/issues/8401) | Document indexers by file name. **Done**: `filenames` (API 1.24, [#9998](https://github.com/l0ng-ai/openidea/pull/9998)); BUILD/WORKSPACE/.bazelrc indexed since 0.2.0 (§2.9). |
 | H10 [#8409](https://github.com/l0ng-ai/openidea/issues/8409) | Editor banner for "Build generated sources for //x:y". |
 | H17 [#8416](https://github.com/l0ng-ai/openidea/issues/8416), H18 [#8438](https://github.com/l0ng-ai/openidea/issues/8438), H24 [#8444](https://github.com/l0ng-ai/openidea/issues/8444) | Waking the plugin on `ModelWritten`, so nudges go out promptly without a window. |
 | H21 [#8441](https://github.com/l0ng-ai/openidea/issues/8441) | Host-managed daemon process. |
@@ -390,7 +452,8 @@ Host changes for M-A: **none required.** N7 makes GOROOT live. Until then: "Conf
 - **WP48 java-analyzer** landed in 0.1.4 (research/java-analyzer.md): `java-analyzer.toml` with classpath worlds; no
   reload method exists, the server watches the file. JVM modules are computed for Java-only models too.
 - **Observability:** *Bazel: Run Self-Check* (`selfcheck.start`) and *Bazel: Language Support Status*; channel state
-  `blocked` for kotlin-lsp modules below a nested Gradle/Maven file (host requests N8/N9 in UPSTREAM.md); a
+  `blocked` for kotlin-lsp modules below a nested Gradle/Maven file (N8; since 0.2.0 only without a root
+  `workspace.json`, which roots kotlin-lsp on OpenIDEA 0.1.61+, #10052); a
   "gopls runs without the driver" notice with `lsp:gopls`. Since 0.1.5 (registry review of the 0.1.4 listing) the
   copied report is an allow-list: each `Check` carries a fixed title, hint and status code plus `Fact`s (numbers,
   yes/no, fixed words, digit-only tool versions, hashed paths); raw diagnostics, server messages, stderr and every

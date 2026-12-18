@@ -31,6 +31,8 @@ pub(crate) const JDT_PREFS: &str = gd_model_writers::JDT_CORE_PREFS;
 pub(crate) const PYRIGHT: &str = "pyrightconfig.json";
 /// kotlin-lsp's project model (A23).
 pub(crate) const WORKSPACE_JSON: &str = gd_model_writers::kotlin_lsp::WORKSPACE_JSON;
+/// The Project Structure hand-over to the plugin (`project-structure.set`, API 1.24).
+pub(crate) const PROJECT_STRUCTURE: &str = gd_model_writers::project_structure::FILE;
 /// The project settings file patched by `apply-ide-settings`.
 pub(crate) const SETTINGS_TOML: &str = ".openidea/settings.toml";
 /// The project's `.gitignore`.
@@ -245,7 +247,48 @@ pub(crate) fn write_files(
             meta.written.insert(rel.to_string(), content_hash(&text));
         }
     }
+    write_structure(io, root, meta, &m, prefix, &mut rep);
     rep
+}
+
+/// Writes [`PROJECT_STRUCTURE`] (the plugin's own file under `.bazelbsp/`, rewritten only when it changed). Folders
+/// are checked with the host; jars are not (one host call each would slow a large model down; the host skips
+/// missing ones).
+fn write_structure(
+    io: &mut dyn HostIo,
+    root: &str,
+    meta: &mut Meta,
+    m: &ProjectModel,
+    prefix: &str,
+    rep: &mut WriteReport,
+) {
+    use gd_model_writers::project_structure as ps;
+    if m.java.is_none() && m.python.is_none() {
+        return;
+    }
+    let at_root = prefix.trim_matches('/').is_empty();
+    let cx = ps::Context { at_workspace_root: at_root, workspace_name: project_name(root) };
+    let text = {
+        let cell = std::cell::RefCell::new(&mut *io);
+        let exists = |p: &str| p.starts_with('/') || cell.borrow_mut().project_exists(root, p).unwrap_or(false);
+        ps::contribution(m, &cx, &exists).to_json()
+    };
+    let rel = PROJECT_STRUCTURE;
+    match io.read_project_file(root, rel) {
+        Ok(current) if current == text => rep.unchanged.push(rel.to_string()),
+        Ok(_) | Err(IoError::NotFound(_)) => match io.write_project_file(root, rel, &text) {
+            Ok(()) => rep.written.push(rel.to_string()),
+            Err(e) => {
+                rep.errors.push(format!("cannot write {rel}: {e}"));
+                return;
+            }
+        },
+        Err(e) => {
+            rep.errors.push(format!("cannot read {rel}: {e}"));
+            return;
+        }
+    }
+    meta.written.insert(rel.to_string(), content_hash(&text));
 }
 
 /// The new text of one generated file; `Ok(None)` = user-owned, leave it.
