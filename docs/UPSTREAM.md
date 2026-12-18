@@ -78,38 +78,10 @@ per plugin and project.
 | N9 | Settings: let `[languageServers.<built-in>] rootMarkers` override the definition's markers | Today `rootMarkers` is read only for custom servers (`ide-sdk/src/apply.rs` `custom_server`), so a user cannot fix N8 (#9997) themselves. |
 | N4 | (drafted in DESIGN-v4-lsp.md §3.2) restart a running built-in server | gopls looks up its packages driver once per folder; a gopls started before the first sync keeps `go list` until restarted. |
 
-## 0.1.6 (drafted 2026-12-18, not filed)
+## 0.1.6 (filed 2026-12-18)
 
-| Id | Title | Why |
-|---|---|---|
-| R1 | Editor: plugin `syntax-provider` highlights are never re-requested once a call came back empty (remote windows: a file opened before the server has the plugin stays uncoloured) | gleisdreieck#2. Worked around in 0.1.6 with `ui-mode = "Python"` for Starlark. Draft below. |
-| R2 | (fixed upstream in 0.1.61: `is_absolute_on_any_platform`) a manifest with an absolute POSIX `fs.read:`/`process:` path is invalid on Windows | gleisdreieck#4; 0.1.58–0.1.60 desktops on Windows reject the package, also for WSL/SSH projects. Nothing to file; the plugin declares no absolute paths since 0.1.6. |
+| Id | Issue | Title | Why |
+|---|---|---|---|
+| R1 | [#11157](https://github.com/l0ng-ai/openidea/issues/11157) | Editor: plugin syntax-provider highlights are never re-requested after an empty answer (remote windows stay uncoloured) | gleisdreieck#2. Worked around in 0.1.6 with `ui-mode = "Python"` for Starlark. The issue has the analysis and a headless repro (`openidea-server --stdio`, 0.1.60/0.1.61). |
+| R2 | — (fixed upstream in 0.1.61: `is_absolute_on_any_platform`) | a manifest with an absolute POSIX `fs.read:`/`process:` path is invalid on Windows | gleisdreieck#4; 0.1.58–0.1.60 desktops on Windows reject the package, also for WSL/SSH projects. Nothing to file. 0.1.6 declares no absolute paths; 0.2.0 requires 0.1.61 and declares `fs.read:/private/var/tmp` (macOS) again. |
 
-### R1 draft
-
-**Title:** Editor: plugin syntax-provider highlights are never re-requested after an empty answer (remote windows stay uncoloured)
-
-**What happens.** A plugin language without `ui-mode` is coloured only by the plugin's `syntax-provider`
-(`src/editor/core/model/document.ts` `refresh()`: `!this.desc || … ? backend.highlights(this.doc) : null`). The
-editor asks `doc_highlights` only on open, on an edit, on a language change and on `resume`
-(`document.ts` `remember`, `setLanguage`, edit paths, `resume`). On the host, `PluginHost::syntax_call`
-(`crates/ide-host/src/plugins/mod.rs`) answers `None` when the owner plugin is not installed/usable yet, or when the
-call misses `Limits::edit_soft` (50 ms, `crates/ide-plugin/src/types.rs`), e.g. behind a cold start after the
-300 s idle reclaim; `SyntaxCache::highlights` then returns an empty `SyntaxHighlights` (`None` is not memoised). The
-editor keeps that empty answer until the next edit: nothing re-asks when the plugin becomes available.
-
-In a remote window this is the normal order: `remote_dev.rs` connects, the window restores its tabs and asks
-`doc_highlights`, then `sync_plugin_languages` and `sync_plugin_packages` upload and install the plugin on the
-server. Every restored tab stays plain text. Choosing the same language again in *Override File Type* does not help
-(`setLanguage` returns early when the language is unchanged).
-
-**Reproduce (headless, `openidea-server --stdio`, 0.1.60 and 0.1.61, macOS and Linux/Debian 12):** `initialize`,
-`open_project`, `plugin_sync_languages` (a plugin language without `ui-mode`), `doc_open BUILD.bazel` →
-`doc_highlights` = `{"data":[]}`; `plugin_sync_packages` → the same `doc_highlights` (same version) = 1224 tokens.
-A window that asked before the install never asks again. Reported by a user on Windows 11 + WSL2 (0.1.60), whose
-Starlark files (detected, plugin icon, plugin running: it wrote its sync files) showed no colours at all.
-
-**Expected.** Re-run `refresh()` for open documents of a language when its syntax provider becomes available
-(plugin installed/activated on the project host, e.g. on the `plugins changed` event), and/or when a
-`doc_highlights` answer was empty because the provider did not answer (a flag in `SyntaxHighlights`, or retry once
-after the soft deadline).

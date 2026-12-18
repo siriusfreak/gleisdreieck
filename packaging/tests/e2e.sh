@@ -221,6 +221,12 @@ brew_env() {
     export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
 }
 
+# The version of a formula's linked keg (`brew info --json=v2`), empty when none is linked.
+brew_linked() {
+    brew info --json=v2 "$1" 2>/dev/null \
+        | python3 -I -c 'import json,sys; f=json.load(sys.stdin)["formulae"]; print((f[0].get("linked_keg") or "") if f else "")'
+}
+
 step_brew() {
     versions
     brew_env
@@ -251,8 +257,11 @@ step_brew() {
     l_sha="$(sha "$real")"; l_ino="$(ino "$real")"
     cp "$REL/daemon-v$B/homebrew/gleisdreieck-daemon.rb" "$tapdir/Formula/"
     brew upgrade "$TAP/gleisdreieck-daemon" >&2
-    expect brew "brew upgrade: engine formula at $B" bash -c "brew list --versions gleisdreieck-daemon | grep -q ' $B\$'"
-    expect brew "brew upgrade: launcher keg untouched (version 1)" bash -c "brew list --versions gleisdreieck-launcher | grep -q ' 1\$'"
+    # The linked keg, not `brew list --versions`: with HOMEBREW_NO_INSTALL_CLEANUP the old keg stays and both
+    # versions are listed ("gleisdreieck-daemon 0.1.6 0.1.7").
+    expect brew "brew upgrade: engine formula linked at $B" test "$(brew_linked "$TAP/gleisdreieck-daemon")" = "$B"
+    expect brew "brew upgrade: engine opt link -> $B keg" test "$(basename "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$prefix/opt/gleisdreieck-daemon")")" = "$B"
+    expect brew "brew upgrade: launcher keg untouched (linked version 1)" test "$(brew_linked "$TAP/gleisdreieck-launcher")" = 1
     expect brew "brew upgrade: launcher hash unchanged" test "$(sha "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$l")")" = "$l_sha"
     expect brew "brew upgrade: launcher file untouched (dev:inode:mtime)" test "$(ino "$real")" = "$l_ino"
     ensure_ok brew "brew upgrade $B" "$l" "$h" "$ws" "$B"

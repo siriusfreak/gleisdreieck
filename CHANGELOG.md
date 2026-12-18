@@ -4,11 +4,12 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
-## Unreleased — 0.2.0
+## 0.2.0 — 2026-12-18
 
-Plugin `gleisdreieck.bazel` 0.2.0 and gleisdreieck-daemon 0.2.0. **Requires OpenIDEA 0.1.61 or later** (plugin API
-1.24, `engines.openidea = "^1.24"`); 0.1.x stays the line for OpenIDEA 0.1.58–0.1.60. Upgrade the plugin and the
-daemon together.
+Plugin `gleisdreieck.bazel` 0.2.0 and gleisdreieck-daemon 0.2.0 (launcher-v1 unchanged). **Requires OpenIDEA 0.1.61
+or later** (plugin API 1.24, `engines.openidea = "^1.24"`). On OpenIDEA 0.1.58–0.1.60 the plugin registry keeps
+offering 0.1.6, the last release for plugin API 1.21. **Upgrade the plugin and the daemon together**
+(`brew upgrade gleisdreieck-daemon` or `install.sh` again).
 
 - **Project Structure from the Bazel model** (new optional permission `project.structure`, OpenIDEA's
   `project-structure.set`). After every sync, and when the project opens, the plugin gives OpenIDEA the source, test
@@ -34,7 +35,17 @@ daemon together.
   20 000 Starlark files).
 - **`.bazelrc` configs:** Find Usages and Rename of a config name (`build:ci`) cover its `--config=ci` uses in every
   rc file of the project (`.bazelrc`, `*.bazelrc`).
+- **macOS without the daemon: `fs.read:/private/var/tmp` is back** (optional). Bazel's default output base on macOS
+  (`/private/var/tmp/_bazel_$USER`) can be granted again, so the in-IDE engine builds the Java, Kotlin and Python
+  model there without moving the output user root. 0.1.6 had dropped it because OpenIDEA 0.1.60 and older reject an
+  absolute POSIX path in a manifest on Windows ([#4](https://github.com/siriusfreak/gleisdreieck/issues/4));
+  OpenIDEA 0.1.61, which 0.2.0 requires, accepts absolute paths of any OS on every OS (on Windows and Linux the grant
+  covers nothing). `process:chmod` stays a program name (found on `PATH` and pinned with its hash when granted).
 - Self-check: the grant list includes `project.structure`; a nudge line reports what was applied (counts only).
+- Packaging test: the Homebrew upgrade check reads the linked keg's version (`brew info --json=v2`) instead of
+  `brew list --versions`, which lists the old keg too.
+- docs/UPSTREAM.md: R1 (syntax-provider highlights never re-requested) is filed as
+  [l0ng-ai/openidea#11157](https://github.com/l0ng-ai/openidea/issues/11157).
 - Runtime harness: OpenIDEA 0.1.61 (`openidea-server`, rpc protocol 5).
 
 ## 0.1.6 — 2026-12-18

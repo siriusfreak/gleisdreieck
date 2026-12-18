@@ -1,11 +1,11 @@
 id = "gleisdreieck.bazel"
 name = "Bazel (gleisdreieck)"
-version = "0.1.6"
+version = "0.2.0"
 description = "Bazel for OpenIDEA: project sync with the IntelliJ aspect, targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark/.bazelproject/.bazelrc/.bazelversion editing. A port of JetBrains' hirschgarten."
 authors = ["gleisdreieck contributors"]
 license = "Apache-2.0"
 homepage = "https://github.com/siriusfreak/gleisdreieck"
-change-notes = "0.1.6 — Windows and remote (WSL, SSH) fixes. The package now installs on Windows: it no longer declares absolute macOS paths (fs.read:/private/var/tmp, process:/bin/chmod), which OpenIDEA 0.1.60 and older rejected there. Starlark files (BUILD, *.bzl, *.bazel) are now coloured by the editor itself (Python mode, plus the plugin's semantic colours), so they are coloured in WSL and SSH windows too. On macOS the plugin reads Bazel's default output base (/private/var/tmp) only through gleisdreieck-daemon; without the daemon, sync is query-only there. Update gleisdreieck-daemon to 0.1.6 together with the plugin (brew upgrade or install.sh)."
+change-notes = "0.2.0 — requires OpenIDEA 0.1.61 or later (plugin API 1.24; older OpenIDEA keeps 0.1.6). Project Structure from the Bazel model (new optional permission project.structure): source, test, resource and generated folders, excluded bazel-* folders, Bazel's jars with sources under External Libraries, one module per classpath world. Find Usages and Rename across BUILD/WORKSPACE files and .bazelrc configs (--config uses) through OpenIDEA's index. macOS: the optional fs.read:/private/var/tmp grant is back, so the in-IDE engine reads Bazel's default output base again. Update gleisdreieck-daemon to 0.2.0 together with the plugin (brew upgrade or install.sh)."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/bazel.svg"
 engines.openidea = "^1.24"
@@ -15,7 +15,7 @@ activation = ["on-startup-finished", "on-view:targets", "on-language:starlark", 
 [capabilities]
 required = ["project.read", "events", "storage"]
 optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.write",
-            "fs.read:~/.cache/bazel", "run.output", "clipboard", "editor.read", "lsp:jdtls",
+            "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls",
             "lsp:kotlin-lsp", "lsp:java-analyzer", "lsp:gopls",
             "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon",
             "process:chmod", "project.structure"]
@@ -26,6 +26,7 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "process:buildifier" = "Formats BUILD, .bzl and MODULE.bazel files with buildifier (Reformat Code, after selecting the plugin formatter)."
 "project.write" = "Every sync: .bazelbsp/ (aspect, flags, Go driver, self-check, model), .bazelbsp/.bazelproject if none, its own .project, .classpath, .settings/org.eclipse.jdt.core.prefs, java-analyzer.toml, workspace.json, pyrightconfig.json. Go with the daemon, if gopls lacks its shim and no driver is set: GOPACKAGESDRIVER, GOROOT, directoryFilters in .openidea/settings.toml (never over yours; rewritten silently if deleted). Only on click: .gitignore (incl. /.openidea/settings.toml), IDE settings, BUILD files."
 "fs.read:~/.cache/bazel" = "Reads sync results, test reports and compiler messages when your Bazel output base is under ~/.cache/bazel: Bazel's default on Linux (also in WSL and over SSH), and on macOS with startup --output_user_root=~/.cache/bazel. Not needed with gleisdreieck-daemon, which reads any output base itself. Without either the sync is query-only: no Java, Kotlin or Python model."
+"fs.read:/private/var/tmp" = "macOS only: reads sync results, test reports and compiler messages when your Bazel output base is under /private/var/tmp, Bazel's default on macOS. Grants nothing on Linux or Windows. Not needed with gleisdreieck-daemon, which reads any output base itself. Without either the sync is query-only: no Java, Kotlin or Python model."
 "run.output" = "Turns compiler errors printed by Bazel runs in the Run window into editor problems."
 "clipboard" = "Copies Bazel target labels, and the self-check report when you click Copy report (check names, status codes, counts, tool versions and salted path hashes only; an older report is never copied)."
 "editor.read" = "Finds the Bazel target under the caret for Copy Label, Jump to BUILD and Build/Target actions."

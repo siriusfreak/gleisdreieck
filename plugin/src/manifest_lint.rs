@@ -498,40 +498,57 @@ fn parse_capability(os: Os, any_platform: bool, s: &str) -> Result<(), String> {
     }
 }
 
-/// Issue #4: the same package must install on Windows, macOS and Linux, with OpenIDEA 0.1.58–0.1.60 (each OS' own
-/// absolute paths) and 0.1.61+ (any OS' absolute paths). The host parses `[capabilities.reasons]` keys first, then
-/// `required` and `optional`; one invalid entry rejects the package.
+/// Issue #4: the same package must install on Windows, macOS and Linux. OpenIDEA 0.1.58–0.1.60 validate a path with
+/// the validating OS' own `Path::is_absolute` (`/private/var/tmp` is not absolute on Windows, which rejected 0.1.5);
+/// 0.1.61 (API 1.24, `is_absolute_on_any_platform`) accepts an absolute path of any OS everywhere. 0.2.0 requires API
+/// 1.24, so only 0.1.61's rules apply, and the macOS output base grant `fs.read:/private/var/tmp` is back (it grants
+/// nothing on Windows or Linux). The host parses `[capabilities.reasons]` keys first, then `required` and
+/// `optional`; one invalid entry rejects the package.
 #[test]
 fn every_capability_parses_on_every_os_and_host_version() {
     let m = manifest();
+    // Only hosts with 0.1.61's path rules install this package: `^1.24` (OpenIDEA 0.1.61 = API 1.24).
+    let engines = m["engines"]["openidea"].as_str().unwrap();
+    let (major, minor) = engines.strip_prefix('^').and_then(|v| v.split_once('.')).unwrap();
+    assert!(
+        major == "1" && minor.parse::<u32>().unwrap() >= 24,
+        "engines.openidea = {engines:?} allows a host < 0.1.61"
+    );
     let caps = &m["capabilities"];
     let mut all: Vec<String> = caps["reasons"].as_table().unwrap().keys().cloned().collect();
     for list in ["required", "optional"] {
         all.extend(caps[list].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string));
     }
     for os in [Os::Unix, Os::Windows] {
-        for any_platform in [false, true] {
-            for cap in &all {
-                if let Err(e) = parse_capability(os, any_platform, cap) {
-                    panic!("{os:?} (any-platform paths: {any_platform}) rejects the manifest: {e}");
-                }
+        for cap in &all {
+            if let Err(e) = parse_capability(os, true, cap) {
+                panic!("{os:?} (OpenIDEA 0.1.61 rules) rejects the manifest: {e}");
             }
         }
     }
-    // No absolute path at all: a grant for one OS' absolute path grants nothing on another OS anyway; `~` is the home
-    // directory where the plugin runs (the Linux side of a WSL or SSH project).
+    // The only absolute path is macOS' default output base, optional; everything else is `~`-relative (the home
+    // directory where the plugin runs: the Linux side of a WSL or SSH project) or a program name.
+    let optional: Vec<&str> = caps["optional"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     for cap in &all {
         let arg = cap.split_once(':').map_or("", |(_, a)| a);
-        assert!(!is_absolute_on(Os::Unix, arg) && !is_absolute_on(Os::Windows, arg), "{cap}: absolute path");
+        if is_absolute_on(Os::Unix, arg) || is_absolute_on(Os::Windows, arg) {
+            assert_eq!(cap, "fs.read:/private/var/tmp", "{cap}: unexpected absolute path");
+            assert!(optional.contains(&cap.as_str()), "{cap} must stay optional");
+        }
     }
-    // The replica rejects what the host rejects (the 0.1.5 manifest on Windows ≤ 0.1.60).
+    assert!(optional.contains(&"fs.read:/private/var/tmp") && optional.contains(&"process:chmod"));
+    // The replica rejects what the hosts reject: the 0.1.5 manifest on Windows ≤ 0.1.60 (the issue's exact message),
+    // and accepts it on 0.1.61.
     let old = parse_capability(Os::Windows, false, "fs.read:/private/var/tmp").unwrap_err();
     assert!(old.contains("use an absolute path (or ~/…)"), "{old}");
     assert!(parse_capability(Os::Windows, false, "process:/bin/chmod").is_err());
     assert!(parse_capability(Os::Windows, true, "fs.read:/private/var/tmp").is_ok());
+    assert!(parse_capability(Os::Windows, true, "process:/bin/chmod").is_ok());
     assert!(parse_capability(Os::Unix, false, r"fs.read:C:\x").is_err());
-    assert!(parse_capability(Os::Windows, false, "fs.read:~/.cache/bazel").is_ok());
-    assert!(parse_capability(Os::Windows, false, "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*").is_ok());
+    assert!(parse_capability(Os::Unix, true, r"fs.read:C:\x").is_ok());
+    assert!(parse_capability(Os::Windows, true, "fs.read:relative/dir").is_err());
+    assert!(parse_capability(Os::Windows, true, "fs.read:~/.cache/bazel").is_ok());
+    assert!(parse_capability(Os::Windows, true, "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*").is_ok());
 }
 
 #[test]

@@ -22,7 +22,7 @@ Contents: [Requirements](#requirements) · [Install the plugin](#install-the-plu
 
 | | |
 |---|---|
-| OpenIDEA | **0.1.61 or later** (stable channel; plugin API 1.24). gleisdreieck 0.1.x works on 0.1.58–0.1.60 |
+| OpenIDEA | **0.1.61 or later** (stable channel; plugin API 1.24). On OpenIDEA 0.1.58–0.1.60, Settings › Plugins offers gleisdreieck 0.1.6, the last release for plugin API 1.21 |
 | Bazel | 7.x or 8.x (Bazel 8.2 is what we test with); `bazel` or `bazelisk` on the `PATH` the IDE sees |
 | Platforms | the plugin runs wherever OpenIDEA runs. The daemon: macOS 11+ (Apple silicon, Intel) and Linux x86-64/ARM64 with glibc 2.30+; other systems build it from source. Windows: in-IDE engine only |
 
@@ -51,7 +51,7 @@ missing tells you which one it needs and offers [Grant access].
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
 | `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/` (including `project-structure.json`, what `project.structure` hands to the IDE), the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
 | `project.structure` | Gives OpenIDEA's Project Structure the Bazel model after every sync: source/test/resource folders, excluded folders (`bazel-*`, `.bazelbsp` internals, project-view exclusions), Bazel's jars with sources as libraries (*External Libraries*), one module per classpath world with its Java level ([Java and Kotlin](#java-and-kotlin)). Kept in memory by OpenIDEA, never written to `.openidea/settings.toml`; your own Project Structure wins; removed when the plugin is disabled or uninstalled | The generated files are the only model: no Bazel libraries under *External Libraries*, `bazel-*` folders are not excluded from search, java-analyzer without `java-analyzer.toml` (no daemon) sees no jars |
-| `fs.read:~/.cache/bazel` — only covers an output base under `~/.cache/bazel` ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
+| `fs.read:~/.cache/bazel`, `fs.read:/private/var/tmp` (macOS) — each covers only an output base under that directory ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
 | `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
 | `clipboard` | Copy Target Label, *Copy Self-Check Report* | — |
@@ -76,13 +76,14 @@ itself. Without it:
 | Output base starts with | Grant |
 |---|---|
 | `~/.cache/bazel/` (Linux default, also in WSL; macOS with `startup --output_user_root=/Users/<you>/.cache/bazel` in `~/.bazelrc`) | `fs.read:~/.cache/bazel` |
-| `/private/var/tmp/` (macOS default) | none: install the daemon (the Homebrew formula does), or move the output user root under `~/.cache/bazel` as above (Bazel then starts over with a new output base: the first build is a full one) |
+| `/private/var/tmp/` (macOS default) | `fs.read:/private/var/tmp` (macOS only; it grants nothing on Linux or Windows) |
 | anything else (another `--output_user_root` or `--output_base`) | none can cover it: install the daemon, which reads it directly |
 
-Up to 0.1.5 the plugin also declared `fs.read:/private/var/tmp`. OpenIDEA 0.1.60 and older reject an absolute POSIX
-path in a manifest on Windows (also for a WSL or SSH project, whose plugins run on Linux), so the package did not
-install there ([#4](https://github.com/siriusfreak/gleisdreieck/issues/4)). The plugin now declares only
-`~`-relative paths and program names.
+0.1.6 did not declare `fs.read:/private/var/tmp`: OpenIDEA 0.1.60 and older reject an absolute POSIX path in a
+manifest on Windows (also for a WSL or SSH project, whose plugins run on Linux), so 0.1.5 did not install there
+([#4](https://github.com/siriusfreak/gleisdreieck/issues/4)). 0.2.0 requires OpenIDEA 0.1.61, which accepts absolute
+paths of any OS on every OS, and declares it again (optional; the plugin asks for it only when your output base is
+there).
 
 When the grant is missing, the sync warns "Bazel sync cannot read the output base" and names the grant to approve, or
 says that none matches. The status item then reads *Bazel: synced (query only)*.
@@ -323,7 +324,7 @@ Full instructions, Cargo builds, running it as a login service (then the plugin 
 remote projects and troubleshooting: [`daemon-install.md`](daemon-install.md).
 
 With the setting `engine = auto` (default) the plugin uses the daemon whenever it is reachable and its in-IDE engine
-otherwise; the status bar tooltip says which (`Engine: daemon 0.1.5 (pid …)`). Commands: *Show Daemon Status*,
+otherwise; the status bar tooltip says which (`Engine: daemon 0.2.0 (pid …)`). Commands: *Show Daemon Status*,
 *Connect to Daemon*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *Rebuild Target Index*.
 
 **Large-repo mode.** When the estimated analysis closure of the project view is above `largeRepoTargets` (default
