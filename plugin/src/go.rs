@@ -3,7 +3,7 @@
 //! - Daemon mode: `model.configure_go`; the daemon writes `.bazelbsp/gopackagesdriver.sh` with mode 0755 and the Go
 //!   part of `.openidea/settings.toml`.
 //! - In-IDE engine: [`gd_engine::Engine::go_configure_plan`] gives the script and the settings patch; the plugin writes
-//!   both (`project.write`) and makes the script executable with the optional capability `process:/bin/chmod` (run
+//!   both (`project.write`) and makes the script executable with the optional capability `process:chmod` (run
 //!   in the project root: `chmod 755 .bazelbsp/gopackagesdriver.sh`). Without that grant the notification carries the
 //!   one-line terminal command instead.
 //!
@@ -20,7 +20,7 @@ use openidea_plugin::{Error, Invocation, host};
 /// The command id.
 pub const CMD: &str = "go-configure";
 /// The capability of [`go::CHMOD_PROGRAM`].
-pub const CHMOD_CAP: &str = "process:/bin/chmod";
+pub const CHMOD_CAP: &str = "process:chmod";
 /// The project settings file.
 const SETTINGS_TOML: &str = ".openidea/settings.toml";
 /// Title of the result notification.
@@ -31,7 +31,7 @@ pub const DONE_TITLE: &str = "Go packages driver configured";
 pub enum Chmod {
     /// `chmod 755` ran and succeeded.
     Done,
-    /// `process:/bin/chmod` is not granted.
+    /// `process:chmod` is not granted.
     NotGranted,
     /// `chmod` failed (message).
     Failed(String),
@@ -61,7 +61,7 @@ pub fn chmod_note(chmod: &Chmod, root: &str) -> String {
     match chmod {
         Chmod::Done => String::new(),
         Chmod::NotGranted => format!(
-            " Make it executable first (or grant \"Run /bin/chmod\" to the Bazel plugin and run Configure Go again): \
+            " Make it executable first (or grant \"Run chmod\" to the Bazel plugin and run Configure Go again): \
              {}",
             go::chmod_hint(root)
         ),

@@ -1,4 +1,4 @@
-//! "Configure Go" in the in-IDE engine against the MockHost: the `process:/bin/chmod` path and the fallback that
+//! "Configure Go" in the in-IDE engine against the MockHost: the `process:chmod` path and the fallback that
 //! shows the terminal command.
 
 use super::*;
@@ -85,7 +85,7 @@ fn configure_go_writes_the_driver_and_runs_chmod_when_granted() {
     // chmod 755 in the project root, the script only.
     let runs = h.process_runs();
     assert_eq!(runs.len(), 1, "{runs:?}");
-    assert_eq!(runs[0].program, "/bin/chmod");
+    assert_eq!(runs[0].program, "chmod");
     assert_eq!(runs[0].args, ["755", ".bazelbsp/gopackagesdriver.sh"]);
     assert_eq!(runs[0].cwd.as_deref(), Some(ROOT));
     let n = last(&h, DONE_TITLE);

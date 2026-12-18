@@ -415,6 +415,123 @@ fn capabilities_and_reasons() {
     }
 }
 
+/// The OS whose rules validate the manifest. In a remote (WSL, SSH) project the desktop validates the package on its
+/// own OS first, then `openidea-server` validates it again where the plugin runs, so every OS must accept it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Os {
+    Unix,
+    Windows,
+}
+
+/// `std::path::Path::is_absolute` with `os`' semantics: `/x` on Unix; `C:\x`, `C:/x` or `\\server\share` on Windows
+/// (`/x` has a root but no prefix there, so it is NOT absolute).
+fn is_absolute_on(os: Os, path: &str) -> bool {
+    let b = path.as_bytes();
+    match os {
+        Os::Unix => path.starts_with('/'),
+        Os::Windows => {
+            (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
+                || path.starts_with(r"\\")
+        }
+    }
+}
+
+/// A replica of `Capability::from_str` (`OI/crates/ide-extension/src/capability.rs`) for the kinds of value
+/// capabilities this plugin declares, with `os`' path rules. `any_platform` is OpenIDEA 0.1.61+ (an absolute path of
+/// any OS parses everywhere, `is_absolute_on_any_platform`); 0.1.58–0.1.60 use the validating OS' own
+/// `Path::is_absolute`, so `fs.read:/private/var/tmp` and `process:/bin/chmod` made the whole package invalid on
+/// Windows (issue #4: `capabilities.reasons: "fs.read:/private/var/tmp": use an absolute path (or ~/…)`).
+fn parse_capability(os: Os, any_platform: bool, s: &str) -> Result<(), String> {
+    let abs = |p: &str| {
+        if any_platform { is_absolute_on(Os::Unix, p) || is_absolute_on(Os::Windows, p) } else { is_absolute_on(os, p) }
+    };
+    let Some((kind, arg)) = s.trim().split_once(':') else {
+        const PLAIN: [&str; 9] = [
+            "project.read",
+            "project.write",
+            "editor.read",
+            "events",
+            "storage",
+            "clipboard",
+            "run.output",
+            "code.semantics",
+            "build.read",
+        ];
+        return if PLAIN.contains(&s) { Ok(()) } else { Err(format!("unknown capability {s:?}")) };
+    };
+    let arg = arg.trim();
+    if arg.is_empty() {
+        return Err(format!("capability {s:?} needs a value after ':'"));
+    }
+    match kind {
+        "process" if arg.contains(['/', '\\']) && !abs(arg) => {
+            Err(format!("{s:?}: use a program name or an absolute path"))
+        }
+        "process" => Ok(()),
+        "fs.read" | "fs.write" if !abs(arg) && !arg.starts_with('~') => {
+            Err(format!("{s:?}: use an absolute path (or ~/…)"))
+        }
+        "fs.read" | "fs.write" => Ok(()),
+        "lsp" if arg.len() > 128 || arg.chars().any(|c| c.is_whitespace() || c.is_control() || c == ':') => {
+            Err(format!("{s:?}: use the server's name in its language definition"))
+        }
+        "lsp" => Ok(()),
+        // `validate_ipc_name`: the same string rules on every OS.
+        "ipc" => {
+            let pipe = arg.starts_with(r"\\.\pipe\");
+            let unix = arg.starts_with('/')
+                || arg.starts_with("~/")
+                || arg.starts_with("$TMPDIR/")
+                || arg.starts_with("$XDG_RUNTIME_DIR/");
+            let parts: Vec<&str> =
+                arg.strip_prefix(r"\\.\pipe\").unwrap_or(arg).split(if pipe { '\\' } else { '/' }).collect();
+            let bad = !(pipe || unix)
+                || arg.contains(['\0', '?'])
+                || parts.last().is_none_or(|p| p.is_empty())
+                || parts.iter().any(|p| matches!(*p, "." | ".."))
+                || parts[..parts.len().saturating_sub(1)].iter().any(|p| p.contains('*'));
+            if bad { Err(format!("{s:?}: invalid socket path")) } else { Ok(()) }
+        }
+        _ => Err(format!("capability kind {kind:?} is not covered by this replica")),
+    }
+}
+
+/// Issue #4: the same package must install on Windows, macOS and Linux, with OpenIDEA 0.1.58–0.1.60 (each OS' own
+/// absolute paths) and 0.1.61+ (any OS' absolute paths). The host parses `[capabilities.reasons]` keys first, then
+/// `required` and `optional`; one invalid entry rejects the package.
+#[test]
+fn every_capability_parses_on_every_os_and_host_version() {
+    let m = manifest();
+    let caps = &m["capabilities"];
+    let mut all: Vec<String> = caps["reasons"].as_table().unwrap().keys().cloned().collect();
+    for list in ["required", "optional"] {
+        all.extend(caps[list].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    for os in [Os::Unix, Os::Windows] {
+        for any_platform in [false, true] {
+            for cap in &all {
+                if let Err(e) = parse_capability(os, any_platform, cap) {
+                    panic!("{os:?} (any-platform paths: {any_platform}) rejects the manifest: {e}");
+                }
+            }
+        }
+    }
+    // No absolute path at all: a grant for one OS' absolute path grants nothing on another OS anyway; `~` is the home
+    // directory where the plugin runs (the Linux side of a WSL or SSH project).
+    for cap in &all {
+        let arg = cap.split_once(':').map_or("", |(_, a)| a);
+        assert!(!is_absolute_on(Os::Unix, arg) && !is_absolute_on(Os::Windows, arg), "{cap}: absolute path");
+    }
+    // The replica rejects what the host rejects (the 0.1.5 manifest on Windows ≤ 0.1.60).
+    let old = parse_capability(Os::Windows, false, "fs.read:/private/var/tmp").unwrap_err();
+    assert!(old.contains("use an absolute path (or ~/…)"), "{old}");
+    assert!(parse_capability(Os::Windows, false, "process:/bin/chmod").is_err());
+    assert!(parse_capability(Os::Windows, true, "fs.read:/private/var/tmp").is_ok());
+    assert!(parse_capability(Os::Unix, false, r"fs.read:C:\x").is_err());
+    assert!(parse_capability(Os::Windows, false, "fs.read:~/.cache/bazel").is_ok());
+    assert!(parse_capability(Os::Windows, false, "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*").is_ok());
+}
+
 #[test]
 fn referenced_files_exist_and_are_well_formed() {
     let m = manifest();

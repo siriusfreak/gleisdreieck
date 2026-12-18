@@ -114,19 +114,19 @@ fn model_languages_in_index(cx: &JobCx<'_>) -> bool {
         .any(|t| !t.external && ["java_", "kt_jvm_", "scala_", "py_"].iter().any(|k| t.kind.starts_with(k)))
 }
 
-/// The `fs.read` grants the plugin declares for Bazel output bases (plugin.toml).
-pub const OUTPUT_BASE_GRANTS: [&str; 2] = ["fs.read:~/.cache/bazel", "fs.read:/private/var/tmp"];
+/// The `fs.read` grants the plugin declares for Bazel output bases (plugin.toml). Only `~`-relative ones: OpenIDEA
+/// 0.1.60 and older reject a manifest with an absolute POSIX path (`fs.read:/private/var/tmp`, declared up to 0.1.5)
+/// on Windows, also for a WSL or SSH project whose plugins run on Linux. `~` is the home directory where the plugin
+/// runs (the remote machine for a remote project). macOS' default output base (`/private/var/tmp`) is read by
+/// gleisdreieck-daemon only.
+pub const OUTPUT_BASE_GRANTS: [&str; 1] = ["fs.read:~/.cache/bazel"];
 
 /// The declared `fs.read` grant that covers an output base: `~/.cache/bazel` (Bazel's default on Linux, and on
-/// any OS with `--output_user_root=~/.cache/bazel`), `/private/var/tmp` (the default on macOS); `None` when no
-/// declared grant covers it (only gleisdreieck-daemon can read it then). `~` is the home directory of the user
-/// running the IDE, recognised as `/Users/<name>`, `/home/<name>` or `/root`.
+/// any OS with `--output_user_root=<home>/.cache/bazel`); `None` when no declared grant covers it (only
+/// gleisdreieck-daemon can read it then; macOS' default `/private/var/tmp` among them). `~` is the home directory of
+/// the user running the plugin, recognised as `/Users/<name>`, `/home/<name>` or `/root`.
 pub fn output_base_grant(output_base: &str) -> Option<&'static str> {
     let ob = gd_core::paths::normalize(output_base);
-    let under = |dir: &str| ob == dir || ob.starts_with(&format!("{dir}/"));
-    if under("/private/var/tmp") || under("/var/tmp") {
-        return OUTPUT_BASE_GRANTS.get(1).copied();
-    }
     let i = ob.find("/.cache/bazel")?;
     let home = ob.get(..i)?;
     let rest = ob.get(i + "/.cache/bazel".len()..)?;
@@ -1017,10 +1017,10 @@ impl SyncJob {
                     ),
                     None => (
                         format!(
-                            "Your Bazel output base ({ob}) is outside the directories this plugin may read (~/.cache/bazel \
-                             and /private/var/tmp; set by --output_user_root or --output_base). Install \
-                             gleisdreieck-daemon, which reads it directly. Until then the sync is query-only: targets \
-                             only, no language-server files."
+                            "Your Bazel output base ({ob}) is outside the directory this plugin may read \
+                             (~/.cache/bazel; set by --output_user_root or --output_base). Install gleisdreieck-daemon, \
+                             which reads it directly (on macOS, Bazel's default /private/var/tmp is read only by the \
+                             daemon). Until then the sync is query-only: targets only, no language-server files."
                         ),
                         vec![UiAction::new("How to install the daemon", "daemon-install-help")],
                     ),
@@ -2668,8 +2668,9 @@ mod tests {
         assert_eq!(g("/Users/me/.cache/bazel/_bazel_me/0123abcd"), Some("fs.read:~/.cache/bazel"));
         assert_eq!(g("/home/me/.cache/bazel/_bazel_me/0123abcd"), Some("fs.read:~/.cache/bazel"));
         assert_eq!(g("/root/.cache/bazel/_bazel_root/x"), Some("fs.read:~/.cache/bazel"));
-        assert_eq!(g("/private/var/tmp/_bazel_me/0123abcd"), Some("fs.read:/private/var/tmp"));
-        assert_eq!(g("/var/tmp/_bazel_me/0123abcd"), Some("fs.read:/private/var/tmp"));
+        // macOS' default: no declared grant since 0.1.6 (an absolute POSIX path breaks the manifest on Windows).
+        assert_eq!(g("/private/var/tmp/_bazel_me/0123abcd"), None);
+        assert_eq!(g("/var/tmp/_bazel_me/0123abcd"), None);
         assert_eq!(g("/Volumes/build/bazel/_bazel_me/x"), None);
         assert_eq!(g("/Users/me/.cache/bazelisk/x"), None);
         assert_eq!(g("/srv/ci/.cache/bazel/x"), None, "not a home directory");

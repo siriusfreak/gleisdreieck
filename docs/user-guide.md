@@ -50,7 +50,7 @@ missing tells you which one it needs and offers [Grant access].
 |---|---|---|
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
 | `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/`, the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
-| `fs.read:~/.cache/bazel` or `fs.read:/private/var/tmp` — grant the one your output base is under ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
+| `fs.read:~/.cache/bazel` — only covers an output base under `~/.cache/bazel` ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
 | `editor.read` | Finds the target under the caret (Copy Label, Jump to BUILD, Build/Target actions) | Those actions ask for a target |
 | `clipboard` | Copy Target Label, *Copy Self-Check Report* | — |
@@ -62,19 +62,26 @@ missing tells you which one it needs and offers [Grant access].
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
-| `process:/bin/chmod` | Makes the Go packages driver script executable when you click *Configure Go* or confirm *Apply Recommended IDE Settings* in a Go workspace, without the daemon ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
+| `process:chmod` | Makes the Go packages driver script executable when you click *Configure Go* or confirm *Apply Recommended IDE Settings* in a Go workspace, without the daemon ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
 
 The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
 
 ### Which `fs.read` grant
 
-Run `bazel info output_base` in the repository. The grant you need depends on that path, not on your operating system:
+Run `bazel info output_base` in the repository (in a WSL or SSH project: on that machine, where the plugin runs).
+With [gleisdreieck-daemon](#large-repositories-gleisdreieck-daemon) no grant is needed: it reads any output base
+itself. Without it:
 
 | Output base starts with | Grant |
 |---|---|
-| `~/.cache/bazel/` (Linux default; any OS with `--output_user_root=~/.cache/bazel` in a `.bazelrc`) | `fs.read:~/.cache/bazel` |
-| `/private/var/tmp/` (macOS default) | `fs.read:/private/var/tmp` |
-| anything else (another `--output_user_root` or `--output_base`) | none can cover it: install [gleisdreieck-daemon](#large-repositories-gleisdreieck-daemon), which reads it directly |
+| `~/.cache/bazel/` (Linux default, also in WSL; macOS with `startup --output_user_root=/Users/<you>/.cache/bazel` in `~/.bazelrc`) | `fs.read:~/.cache/bazel` |
+| `/private/var/tmp/` (macOS default) | none: install the daemon (the Homebrew formula does), or move the output user root under `~/.cache/bazel` as above (Bazel then starts over with a new output base: the first build is a full one) |
+| anything else (another `--output_user_root` or `--output_base`) | none can cover it: install the daemon, which reads it directly |
+
+Up to 0.1.5 the plugin also declared `fs.read:/private/var/tmp`. OpenIDEA 0.1.60 and older reject an absolute POSIX
+path in a manifest on Windows (also for a WSL or SSH project, whose plugins run on Linux), so the package did not
+install there ([#4](https://github.com/siriusfreak/gleisdreieck/issues/4)). The plugin now declares only
+`~`-relative paths and program names.
 
 When the grant is missing, the sync warns "Bazel sync cannot read the output base" and names the grant to approve, or
 says that none matches. The status item then reads *Bazel: synced (query only)*.
@@ -259,7 +266,7 @@ touched. Later syncs leave the file alone while a driver is configured; if you d
 next such sync writes it again **without a notice** (the notice is shown once per project). To keep it out, set
 `GOPACKAGESDRIVER = "off"` (gopls then uses `go list`) or a driver of your own, or do not grant `project.write`.
 *Apply Recommended IDE Settings* includes the same Go keys in the diff it shows; without the daemon, confirming it also
-writes the driver script and makes it executable (`process:/bin/chmod`).
+writes the driver script and makes it executable (`process:chmod`).
 *Bazel: Configure Go Packages Driver (gopls)* writes the same settings by hand.
 
 **gopls started before the driver existed** (a project opened before the first sync, or before the daemon update)
@@ -273,7 +280,7 @@ and `builtin` into queries that match nothing. Every gopls request runs Bazel, s
 holds Bazel's lock.
 
 Without gleisdreieck-daemon (in-IDE engine) the old flow applies: one notification with [Configure Go], which writes
-the script and the settings (making the script executable needs the optional `process:/bin/chmod` grant, or the
+the script and the settings (making the script executable needs the optional `process:chmod` grant, or the
 `chmod 755 …` command it shows), then reopen the project.
 
 ## Editing Bazel files

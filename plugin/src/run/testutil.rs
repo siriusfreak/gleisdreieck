@@ -16,7 +16,7 @@ pub const ALL_CAPS: &[&str] = &[
     "clipboard",
     "editor.read",
     "run.output",
-    "fs.read:/private/var/tmp",
+    "fs.read:~/.cache/bazel",
 ];
 
 /// A target summary.

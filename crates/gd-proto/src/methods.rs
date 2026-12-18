@@ -434,7 +434,7 @@ pub const SELF_CHECK_GRANTS: [&str; 9] = [
     "project.write",
     "process:bazel",
     "process:gleisdreieck-daemon",
-    "process:/bin/chmod",
+    "process:chmod",
     "fs.read:~/.cache/bazel",
     "lsp:java-analyzer",
     "lsp:jdtls",

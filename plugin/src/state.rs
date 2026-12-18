@@ -150,7 +150,7 @@ pub enum UpdateSide {
 }
 
 /// Granted capabilities (13c): `Context::capabilities` at activate, exactly as the host lists them (value
-/// capabilities such as `process:bazel` or `fs.read:/private/var/tmp` included).
+/// capabilities such as `process:bazel` or `fs.read:~/.cache/bazel` included).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CapSet(pub(crate) BTreeSet<String>);
 

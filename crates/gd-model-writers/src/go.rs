@@ -10,7 +10,7 @@
 //! @<rules_go>//go/tools/gopackagesdriver`), with the plugin's tool tag.
 //!
 //! The script must be executable. The daemon writes it with mode [`DRIVER_MODE`]; the in-IDE engine cannot set file
-//! modes, so the plugin runs [`CHMOD_PROGRAM`] (optional capability `process:/bin/chmod`) or shows [`chmod_hint`].
+//! modes, so the plugin runs [`CHMOD_PROGRAM`] (optional capability `process:chmod`) or shows [`chmod_hint`].
 
 use gd_sync::model::GoDriver;
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -21,8 +21,10 @@ pub const DRIVER_REL: &str = ".bazelbsp/gopackagesdriver.sh";
 pub const DRIVER_TOOL_TAG: &str = "gleisdreieck:gopackagesdriver";
 /// File mode of the script.
 pub const DRIVER_MODE: u32 = 0o755;
-/// The program the plugin runs to make the script executable (capability `process:/bin/chmod`).
-pub const CHMOD_PROGRAM: &str = "/bin/chmod";
+/// The program the plugin runs to make the script executable (capability `process:chmod`: the host finds it on `PATH`
+/// where the project is and pins it when granted). 0.1.5 declared `process:/bin/chmod`, an absolute POSIX path that
+/// OpenIDEA 0.1.60 and older reject on Windows, so the package did not install there.
+pub const CHMOD_PROGRAM: &str = "chmod";
 /// `.gitignore` entry of the project settings once they carry the (absolute, per-machine) driver path.
 pub const SETTINGS_GITIGNORE_ENTRY: &str = "/.openidea/settings.toml";
 /// Persisted flag (engine `meta.onboarding`, daemon `RootMeta.onboarding`): the "Configure Go" notification was shown

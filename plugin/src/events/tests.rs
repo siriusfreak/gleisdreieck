@@ -19,7 +19,7 @@ const ALL: &[&str] = &[
     "clipboard",
     "editor.read",
     "run.output",
-    "fs.read:/private/var/tmp",
+    "fs.read:~/.cache/bazel",
 ];
 const NO_PROGRAM: &[&str] = &["project.read", "project.write", "events", "storage"];
 
