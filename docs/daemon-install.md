@@ -104,7 +104,7 @@ fixed tags**:
 # once, ever: the launcher
 cargo install --locked --git https://github.com/siriusfreak/gleisdreieck --tag launcher-v1 gd-launcher
 # now and for every upgrade (use the newest daemon-v* tag)
-cargo install --locked --profile daemon --git https://github.com/siriusfreak/gleisdreieck --tag daemon-v0.2.0 gd-daemon
+cargo install --locked --profile daemon --git https://github.com/siriusfreak/gleisdreieck --tag daemon-v0.2.1 gd-daemon
 ```
 
 Both programs land in `~/.cargo/bin`. A launcher built with cargo has its own hash, which is fine: OpenIDEA pins
@@ -128,11 +128,15 @@ The plugin decides per project root with the setting **Engine** (`engine`). `aut
 whenever it is reachable. `daemon` always uses the daemon, `inIde` never does. Command palette entries: *Bazel: Show Daemon
 Status*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *How to Install gleisdreieck-daemon*.
 
-If the daemon is not installed, the plugin uses its in-IDE engine without a message (the status bar tooltip says
-`Engine: in-IDE … gleisdreieck-daemon is not installed`; large repositories get a notification with [Install
-instructions]). OpenIDEA cannot tell a daemon that is not installed from one installed after the permission was
-allowed, so the plugin says **"gleisdreieck-daemon was installed after you allowed it"** only when it has seen a daemon
-on this machine before. Then clear 'process:gleisdreieck-daemon' in Settings › Plugins and select it again. If
+If you allowed `process:gleisdreieck-daemon` but OpenIDEA did not find the program on its PATH at that moment, the
+plugin uses its in-IDE engine and says **"OpenIDEA did not find gleisdreieck-daemon"** once per project, with the way to
+choose the file ([Troubleshooting](#gleisdreieck-daemon-was-not-found-on-path-openideas-log-bazel-runs-in-the-ide)).
+OpenIDEA cannot tell a daemon that is not installed from one it did not find, so the notification covers both; when the
+plugin has seen a daemon on this machine before it says **"gleisdreieck-daemon was installed after you allowed it"**
+instead. Without the permission and without a daemon, the in-IDE engine is used without a message (the status bar
+tooltip says why; large repositories get a notification with [Install instructions]). Commands that only the daemon
+runs (*Show Daemon Log*, *Rebuild Index*, …) say so in a notification, and *Bazel: Run Self-Check* runs the checks it
+can in the IDE (written to the Bazel output). If
 **"gleisdreieck-daemon changed since you approved it"** appears, the launcher file was replaced. Confirm it again in
 Settings › Plugins. This happens only after `--force-launcher`, a new launcher major version, or re-running the cargo
 launcher command.
@@ -164,8 +168,8 @@ A running daemon notices the new engine within a minute. At its next idle moment
 engine, keeping the same process id, and the IDE reconnects by itself. Nothing has to be approved again, because the
 launcher does not change.
 
-While the versions are 0.x, the daemon accepts only the plugin of its own version (for example plugin 0.2.0 with
-daemon 0.2.0). Update the plugin and the daemon together; with mismatched versions the plugin uses its in-IDE engine
+While the versions are 0.x, the daemon accepts only the plugin of its own version (for example plugin 0.2.1 with
+daemon 0.2.1). Update the plugin and the daemon together; with mismatched versions the plugin uses its in-IDE engine
 and says "This plugin needs a newer gleisdreieck-daemon".
 
 ## Run it as a service (no process:gleisdreieck-daemon permission)
@@ -296,7 +300,22 @@ Deleting a workspace's state directory while its daemon is stopped forces a full
 | `incompatible` | The plugin and the daemon are too far apart in version. Update the side the IDE names. |
 | `starting` | The daemon is still starting. The IDE retries by itself. |
 
-The IDE cannot start the daemon ("not found on PATH when this permission was allowed"): see the rule at the top.
+### "gleisdreieck-daemon was not found on PATH" (OpenIDEA's log), Bazel runs in the IDE
+
+OpenIDEA resolves a `process:` permission **once, when you allow it**, on the PATH of your **login shell**
+(`$SHELL -ilc`, read when OpenIDEA starts; the desktop app starts with the PATH it cached at its previous start and
+refreshes the cache in the background, so a PATH change reaches it only at the second start). When the program is not
+on that PATH at that moment, the permission is granted without a program, and installing the daemon later does not
+change that. The plugin then shows **"OpenIDEA did not find gleisdreieck-daemon"** (since 0.2.1; once per project, and
+again on *Bazel: Connect to Daemon*). Typical causes: `~/.local/bin` (install.sh) is added to PATH only in a file the
+login shell does not read, OpenIDEA was started before the install, or the plugin was installed before the daemon.
+
+Fix it once in OpenIDEA, without restarting: **Settings › Plugins › Bazel (gleisdreieck) › `process:gleisdreieck-daemon`
+› Choose executable…** and select `~/.local/bin/gleisdreieck-daemon` (install.sh) or
+`/opt/homebrew/bin/gleisdreieck-daemon` (Homebrew), then run *Bazel: Connect to Daemon*. Or put the directory on your
+login shell's PATH (`install.sh --add-to-path` appends `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`, or
+`~/.bash_profile`/`~/.profile` for bash), quit and reopen OpenIDEA twice, and click *Reset executable* next to the
+permission. install.sh checks your login shell the way OpenIDEA does and prints which of these you need.
 
 ## Uninstall
 

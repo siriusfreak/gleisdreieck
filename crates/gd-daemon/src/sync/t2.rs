@@ -1426,6 +1426,7 @@ pub fn finish_sync(
     )?;
     let s = &f.consent.settings.wire;
     let mut model_note: Option<String> = None;
+    let mut model_skip: Vec<String> = Vec::new();
     let mut owned: Vec<(String, u64)> = Vec::new();
     // `.bazelbsp/flags`: the sync's flags for every helper that runs Bazel (docs/DESIGN-v4-lsp.md §1.2).
     if may_write {
@@ -1469,6 +1470,10 @@ pub fn finish_sync(
         log.extend(m.warnings.iter().map(|w| format!("model: {w}")));
         log.extend(rep.log_lines());
         if !rep.errors.is_empty() {
+            model_skip.push("write_error".to_string());
+        }
+        model_skip.extend(rep.user_owned.iter().map(|f| format!("user_owned:{f}")));
+        if !rep.errors.is_empty() {
             model_note = Some(format!("language-server files not written ({})", rep.errors.join("; ")));
             ctx.notify(
                 Audience::Root(f.root.to_string()),
@@ -1509,6 +1514,8 @@ pub fn finish_sync(
         None
     };
     if let Some(reason) = reason {
+        model_skip
+            .push(if f.consent.may_write_project() { "write_eclipse_off" } else { "no_project_write" }.to_string());
         log.push(format!("language-server files not written: {reason}"));
         model_note = Some(format!("language-server files not written: {reason}"));
         ctx.notify(
@@ -1522,6 +1529,25 @@ pub fn finish_sync(
             vec![action("Show log", "show-log")],
             Some("model-not-written"),
         );
+    }
+    // 0.2.1: JVM files on disk that this sync did not (re)write because its scope has no Java/Kotlin target (a project
+    // view without the JVM directories): they still describe an older scope (often the in-IDE engine's).
+    if m.java.is_none()
+        && !f.partial
+        && [".classpath", gd_model_writers::kotlin_lsp::WORKSPACE_JSON]
+            .iter()
+            .any(|r| Path::new(f.root).join(r).is_file())
+    {
+        model_skip.push("no_jvm_targets_in_scope".to_string());
+        log.push(
+            "no Java or Kotlin target in the sync's scope: .classpath and workspace.json were not rewritten (they \
+             describe an earlier scope); add the JVM directories to the project view"
+                .to_string(),
+        );
+    }
+    if !f.partial {
+        let skip = model_skip.clone();
+        let _ = ctx.update_meta(f.root, |mm| mm.model_skip = skip);
     }
     let mut extra_channels = Vec::new();
     if let Some(d) = &m.go_driver {

@@ -317,3 +317,39 @@ fn idle_collects_make_no_host_read() {
     client.with(|c| c.collect_with(&mut IpcBudget::tick(), None, 2));
     assert!(peer.stats().reads > n);
 }
+
+/// 0.2.1 (the user's "too many requests to the daemon" while a long Bazel command held the daemon): a daemon that
+/// answers nothing for a long time. Editor lookups, polls and command calls keep coming; abandoned requests free their
+/// slots after [`ABANDONED_SLOT_MS`], so the pending set stays bounded and requests go out again, and a command call
+/// never fails with `Full` once the stale slots are gone.
+#[test]
+fn a_stalled_daemon_does_not_pile_up_requests() {
+    let peer = ScriptedPeer::default();
+    let client = ready_client(peer.clone());
+    peer.silence();
+    let params = methods::LabelsParams { labels: vec!["//a:b".into()] };
+    let mut max_pending = 0;
+    let mut full_after_window = 0;
+    for i in 0..3000u64 {
+        client.with(|c| {
+            let r = c.call::<methods::TargetBrief>(&params, &mut IpcBudget::editor());
+            assert!(r.is_err());
+            if matches!(r, Err(CallError::Full)) && i * 50 > ABANDONED_SLOT_MS + 1000 && i % 200 == 0 {
+                full_after_window += 1;
+            }
+            if i % 20 == 0 {
+                let _ = c.send::<methods::Ping>(&methods::NoParams {}, Purpose::Discard, &mut IpcBudget::tick());
+            }
+            max_pending = max_pending.max(c.pending_count());
+        });
+        peer.advance(50);
+    }
+    assert!(max_pending < MAX_PENDING, "bounded: {max_pending}");
+    // Every 10 s window frees the editor slots again: a command call gets out (and times out quietly).
+    peer.advance(ABANDONED_SLOT_MS + 1000);
+    let r =
+        client.with(|c| c.call::<methods::Status>(&methods::RootRef { root: "/ws".into() }, &mut IpcBudget::tick()));
+    assert!(matches!(r, Err(CallError::Timeout)), "{r:?}");
+    assert!(client.with(|c| c.stats.evicted) > 0);
+    let _ = full_after_window;
+}

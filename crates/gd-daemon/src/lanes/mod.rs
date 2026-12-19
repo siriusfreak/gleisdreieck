@@ -839,13 +839,39 @@ impl Driver {
                 }
                 let who = pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
                 let to = spec.root.clone().map_or(Audience::All, Audience::Root);
+                // 0.2.1: say which command blocks and offer to stop it (the user could not interrupt it).
+                let what = pid
+                    .and_then(|p| {
+                        let out = std::process::Command::new("ps")
+                            .args(["-o", "command=", "-p", &p.to_string()])
+                            .output()
+                            .ok()?;
+                        let c = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        (!c.is_empty()).then(|| c.chars().take(160).collect::<String>())
+                    })
+                    .map(|c| format!(": {c}"))
+                    .unwrap_or_default();
                 let ev = Event::Status {
                     text: format!("queued behind another Bazel command{who}"),
-                    tooltip: format!("\"{}\" waits for the Bazel server lock.", spec.title),
+                    tooltip: format!("\"{}\" waits for the Bazel server lock{what}.", spec.title),
                     phase: Phase::Unknown,
                     busy: true,
                 };
-                self.sink.emit(to, ev);
+                self.sink.emit(to.clone(), ev);
+                self.sink.emit(
+                    to,
+                    Event::Notify {
+                        level: gd_proto::Level::Info,
+                        title: format!("Waiting for another Bazel command{who}"),
+                        body: format!(
+                            "\"{}\" waits until the Bazel command holding the server lock finishes{what}. \
+                             \"Cancel running Bazel command\" can interrupt it.",
+                            spec.title
+                        ),
+                        actions: vec![crate::sync::action("Cancel running Bazel command", "sync-cancel")],
+                        key: Some("lock-busy".into()),
+                    },
+                );
             }
         }
     }

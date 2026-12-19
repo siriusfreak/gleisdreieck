@@ -6,6 +6,7 @@
 //! daemon-e2e bench …      WP27 benchmark driver of scripts/perf-daemon.sh (see bench.rs)
 //! daemon-e2e e2e …        daemon-mode e2e against real Bazel, compared with the v2.1 goldens (e2e.rs)
 //! daemon-e2e reopen …     after a daemon restart: index served from disk, no new full T1 (e2e.rs)
+//! daemon-e2e nested …     a project view below the root chosen during the session (0.2.1, e2e.rs)
 //! daemon-e2e scale …      end-to-end Ref run on a generated workspace: T1, sync, search, owners (scale.rs)
 //! daemon-e2e lsp …        v4 language-server steps on a fixture copy (lsp.rs; tools/lsp-probe/run.sh)
 //! ```
@@ -24,8 +25,9 @@ mod scale;
 
 fn usage() -> String {
     format!(
-        "usage: daemon-e2e <bench|e2e|reopen|scale|lsp> …\n{}\n{}\n{}\n(bench: see `daemon-e2e bench`)",
+        "usage: daemon-e2e <bench|e2e|reopen|nested|scale|lsp> …\n{}\n{}\n{}\n{}\n(bench: see `daemon-e2e bench`)",
         e2e::USAGE,
+        e2e::NESTED_USAGE,
         scale::USAGE,
         lsp::USAGE
     )
@@ -54,6 +56,7 @@ fn main() {
         Some("bench") => bench::cli(rest),
         Some("e2e") => run(e2e::e2e, rest),
         Some("reopen") => run(e2e::reopen, rest),
+        Some("nested") => run(e2e::nested, rest),
         Some("scale") => run(scale::scale, rest),
         Some("lsp") => run(lsp::lsp, rest),
         _ => {

@@ -77,9 +77,10 @@ fn user_files_are_left_alone_by_the_sync() {
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
     write(&mut io, &mut meta, ALL);
-    // The user edits the classpath and pyright config; a hand-written .project without our record.
+    // The user's own classpath (no generated mark) and pyright config; a hand-written .project without our record.
     io.add_project_file(ROOT, DOT_CLASSPATH, "<classpath><!-- mine --></classpath>\n");
     io.add_project_file(ROOT, PYRIGHT, "{\"typeCheckingMode\": \"strict\"}\n");
+    io.add_project_file(ROOT, DOT_PROJECT, "<projectDescription><name>mine</name></projectDescription>\n");
     meta.written.remove(DOT_PROJECT);
     let before = io.write_log().len();
     let rep = write(&mut io, &mut meta, ALL);
@@ -132,8 +133,14 @@ fn jdtls_filter_in_dot_project_keeps_it_ours() {
     let rep = write_files(&mut io, "/other/renamed", &mut renamed_meta, &m, "", ALL);
     assert!(rep.unchanged.contains(&DOT_PROJECT.to_string()), "ours after the rewrite: {rep:?}");
 
-    // Another edit is still the user's.
+    // Another edit of a file that keeps our "do not edit" mark is rewritten (0.2.1); without the mark it is the user's.
     io.add_project_file(ROOT, DOT_PROJECT, &touched.replace("javanature", "javanature-x"));
+    let rep = write(&mut io, &mut meta, ALL);
+    assert!(rep.user_owned.is_empty() && rep.written.contains(&DOT_PROJECT.to_string()), "{rep:?}");
+    let marked = io.project_file(ROOT, DOT_PROJECT).unwrap().to_string();
+    let unmarked: String =
+        marked.lines().filter(|l| !l.contains(gd_model_writers::GENERATED_MARK)).map(|l| format!("{l}\n")).collect();
+    io.add_project_file(ROOT, DOT_PROJECT, &unmarked.replace("javanature", "javanature-x"));
     let rep = write(&mut io, &mut meta, ALL);
     assert_eq!(rep.user_owned, vec![DOT_PROJECT]);
 }
@@ -523,12 +530,11 @@ fn workspace_json_is_written_with_kotlin_and_respects_ownership() {
     let rep = write_files(&mut io3, ROOT, &mut meta3, &model, "", EXPLICIT);
     assert_eq!(rep.user_owned, vec![WORKSPACE_JSON.to_string()]);
     assert_eq!(io3.project_file(ROOT, WORKSPACE_JSON), Some("{\"version\": 2, \"projects\": {}}\n"));
-    // Our file without a recorded hash (plugin storage reset): kept by the sync, replaced by the explicit request.
+    // Our file without a recorded hash (plugin storage reset): it carries our mark, so the sync replaces it (0.2.1;
+    // before, only the explicit request did and the stale model stayed).
     let mut io4 = FakeIo::new();
     io4.add_project_file(ROOT, WORKSPACE_JSON, &text.replace("\"app\"", "\"old\""));
     let rep = write_files(&mut io4, ROOT, &mut Meta::new(ROOT), &model, "", ALL);
-    assert_eq!(rep.user_owned, vec![WORKSPACE_JSON.to_string()]);
-    let rep = write_files(&mut io4, ROOT, &mut Meta::new(ROOT), &model, "", EXPLICIT);
     assert!(rep.written.contains(&WORKSPACE_JSON.to_string()), "{rep:?}");
     assert_eq!(io4.project_file(ROOT, WORKSPACE_JSON), Some(text.as_str()));
 }

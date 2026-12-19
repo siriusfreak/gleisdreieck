@@ -1,0 +1,9 @@
+{
+  "d": 500,
+  "m": "bazel.interrupt",
+  "p": {
+    "pid": 3561,
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

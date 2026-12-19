@@ -9,7 +9,7 @@
 //!   connect fails: process grant → Ensuring (ensure from the next tick; starting/lock_failed/no JSON/host kill →
 //!                  stay Ensuring with backoff 250 ms, 1 s, 2 s, 4 s …; fallback codes → Fallback(code))
 //!                  start error "…not found on PATH when this permission was allowed…" → Fallback(Unpinned) when a
-//!                  daemon was seen (installed after the grant), else Fallback(NotInstalled)
+//!                  daemon was seen (installed after the grant), else Fallback(NotOnPath)
 //!                  start error "changed since it was approved" → Fallback(PinChanged)
 //!                  start error: the approved file is missing → Fallback(NotInstalled)
 //!                  (commands that submit a job while this is pending start `ensure` at once and are queued until
@@ -642,7 +642,7 @@ pub fn start_ensure(p: &mut Gleisdreieck, root: &str) -> Result<(), FallbackReas
             if text.contains(UNPINNED_TEXT) {
                 // The host cannot tell "not installed" from "installed after the grant" (the grant pins nothing in
                 // both cases). Only a daemon seen before says it is installed.
-                return Err(if daemon_seen(p, root) { FallbackReason::Unpinned } else { FallbackReason::NotInstalled });
+                return Err(if daemon_seen(p, root) { FallbackReason::Unpinned } else { FallbackReason::NotOnPath });
             }
             if text.contains(PIN_CHANGED_TEXT) {
                 return Err(FallbackReason::PinChanged);
@@ -923,6 +923,14 @@ pub fn to_fallback(p: &mut Gleisdreieck, root: &str, reason: FallbackReason, ctx
     persist_roots(p);
     notify_once(p, root, &reason, ctx);
     super::flush_queued(p, root, ctx);
+}
+
+/// Whether the once-per-root notification of `reason` was shown already (in this or an earlier session).
+pub fn notice_shown(p: &Gleisdreieck, root: &str, reason: &FallbackReason) -> bool {
+    let large = p.engine.project(root).is_some_and(gd_engine::ProjectState::is_large);
+    let key = messages::onboarding_key(reason, large);
+    let mut io = crate::hostio::SdkHostIo::new(&p.caps);
+    gd_engine::persist::Meta::load(&mut io, root).is_some_and(|m| m.onboarding.get(&key).copied().unwrap_or(false))
 }
 
 fn notify_once(p: &mut Gleisdreieck, root: &str, reason: &FallbackReason, ctx: &openidea_plugin::Invocation) {

@@ -52,8 +52,8 @@ pub const NO_TARGET_TITLE: &str = "No Bazel target owns this file";
 
 #[derive(Default)]
 struct JvmUi {
-    /// Roots where kotlin-lsp has been asked to reload (or was not running).
-    reloaded: BTreeSet<String>,
+    /// Per root: the `workspace.json` hash kotlin-lsp was last asked to reload (or was not running for).
+    reloaded: BTreeMap<String, String>,
     /// Roots whose project files were checked after a sync.
     checked: BTreeSet<String>,
     /// (root, directory) pairs whose focused JVM file was checked since the last sync of the root.
@@ -88,6 +88,14 @@ fn written(p: &Gleisdreieck, root: &str) -> BTreeSet<String> {
     gd_engine::persist::Meta::load(&mut io, root).map(|m| m.written.into_keys().collect()).unwrap_or_default()
 }
 
+/// The recorded hash of `workspace.json` of `root` (changes with every rewrite).
+fn workspace_json_hash(p: &Gleisdreieck, root: &str) -> String {
+    let mut io = SdkHostIo::new(&p.caps);
+    gd_engine::persist::Meta::load(&mut io, root)
+        .and_then(|m| m.written.get(kotlin_lsp::WORKSPACE_JSON).cloned())
+        .unwrap_or_default()
+}
+
 /// After a successful sync or model write of `root`.
 pub fn after_model_job(p: &Gleisdreieck, root: &str) {
     // The model, the index and the project view may have changed: focused files are checked again.
@@ -113,19 +121,22 @@ fn reload_kotlin_lsp(p: &Gleisdreieck, root: &str) {
         crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: not sent (no lsp:kotlin-lsp grant)"));
         return;
     }
-    if with(|s| s.reloaded.contains(root)) {
+    // 0.2.1: after every rewrite of workspace.json (a new project view, the first daemon sync after the in-IDE
+    // engine), not once per session: kotlin-lsp kept the old modules.
+    let hash = workspace_json_hash(p, root);
+    if with(|s| s.reloaded.get(root) == Some(&hash)) {
         return;
     }
     let Some(project) = host::project_of(root) else { return };
     match project.language_server_request(KOTLIN_LSP, RELOAD_METHOD, Some(r#"{"initializationOptions":{}}"#)) {
         Ok(_) => {
             crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: acknowledged"));
-            with(|s| s.reloaded.insert(root.to_string()));
+            with(|s| s.reloaded.insert(root.to_string(), hash.clone()));
         }
         // Not running: it reads workspace.json when it starts.
         Err(Error::NotFound(_)) => {
             crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: not running (reads it at start)"));
-            with(|s| s.reloaded.insert(root.to_string()));
+            with(|s| s.reloaded.insert(root.to_string(), hash.clone()));
         }
         Err(e) => {
             crate::selfcheck::record_nudge(format!("kotlin-lsp {RELOAD_METHOD}: {e}"));

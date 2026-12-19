@@ -18,6 +18,7 @@ pub mod hostio;
 pub mod jvm;
 #[cfg(test)]
 mod manifest_lint;
+pub mod navindex;
 pub mod prof;
 pub mod run;
 pub mod selfcheck;

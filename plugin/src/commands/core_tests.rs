@@ -215,10 +215,15 @@ fn load_project_view_stores_the_override() {
     let key = gd_engine::persist::keys::pv(&gd_engine::persist::root_hash(ROOT));
     assert_eq!(h.storage().get(&key).map(String::as_str), Some("tools/team.bazelproject"));
     let sent = h.notifications_with_actions();
+    // 0.2.1: the view takes effect at once: a sync starts with it (in-IDE here; in daemon mode after root.update).
     assert!(
-        sent.iter().any(|n| n.notification.title == "Bazel project view changed" && n.actions[0].command == "sync")
+        sent.iter().any(|n| n.notification.title == "Bazel project view changed"
+            && n.notification.body.contains("tools/team.bazelproject")),
+        "{sent:?}"
     );
-    assert!(matches!(run(&mut p, &h, "load-project-view", Some("/project/BUILD.bazel")), Err(Error::Invalid(_))));
+    // A non-.bazelproject argument and no project view among the editor/selection: the project's views are offered.
+    let _ = run(&mut p, &h, "load-project-view", Some("/project/BUILD.bazel"));
+    assert!(matches!(run(&mut p, &h, "load-project-view", Some("/other/x.bazelproject")), Err(Error::Invalid(_))));
     assert!(matches!(run(&mut p, &h, "load-project-view", Some("/other/x.bazelproject")), Err(Error::Invalid(_))));
 }
 

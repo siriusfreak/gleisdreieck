@@ -239,12 +239,14 @@ pub fn rename(
 }
 
 /// Whether the host's document index holds every Starlark file of the root: the BUILD index is complete and the
-/// project has at most `NavigationIndex` `MAX_FILES` (20 000, OpenIDEA 0.1.61) such files.
+/// project has at most `NavigationIndex` `MAX_FILES` (20 000, OpenIDEA 0.1.61) such files, within the plugin's own
+/// budget, and no document got fewer anchors than it has (crate::navindex).
 pub fn host_index_covers(p: &Gleisdreieck, root: &str) -> bool {
     p.build_index
         .get(root)
         .and_then(crate::buildindex::RootIndex::starlark_files)
-        .is_some_and(|n| n <= HOST_INDEX_FILES)
+        .is_some_and(|n| n <= HOST_INDEX_FILES.min(crate::navindex::FILE_BUDGET))
+        && p.nav_budget.complete(root)
 }
 
 /// Files one plugin's index graph covers per project (OpenIDEA `plugins::navigation::MAX_FILES`).

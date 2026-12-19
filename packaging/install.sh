@@ -18,6 +18,9 @@
 #   --base-url URL       download base (default: https://github.com/<repo>/releases/download)
 #   --target TRIPLE      platform (default: detected; aarch64/x86_64 apple-darwin or unknown-linux-gnu)
 #   --force-launcher     replace an existing, different launcher (you must then approve it again in the IDE)
+#   --add-to-path        when your login shell does not find the launcher (OpenIDEA resolves process: programs on the
+#                        PATH of your login shell), append `export PATH="<bin-dir>:$PATH"` to your login profile
+#                        (~/.zprofile for zsh, ~/.bash_profile or ~/.profile for bash, else ~/.profile); once
 #   --service            also install a per-user service for --workspace (launchd agent on macOS, systemd user unit
 #                        on Linux) running `gleisdreieck-daemon serve`: the plugin then needs only the ipc: grant
 #   --workspace DIR      the Bazel workspace of --service, --uninstall-service, --print-service
@@ -36,7 +39,7 @@ set -eu
 REPO="${GLEISDREIECK_REPO:-siriusfreak/gleisdreieck}"
 VERSION="${GLEISDREIECK_VERSION:-}"
 BIN_DIR="${GLEISDREIECK_BIN_DIR:-$HOME/.local/bin}"
-BASE_URL="" FROM="" TARGET="" FORCE_LAUNCHER=0 SERVICE=0 WORKSPACE="" ALIASES="" TRUST=0 NO_START=0
+BASE_URL="" FROM="" TARGET="" FORCE_LAUNCHER=0 ADD_TO_PATH=0 SERVICE=0 WORKSPACE="" ALIASES="" TRUST=0 NO_START=0
 PRINT_SERVICE=0 UNINSTALL_SERVICE=0 UNINSTALL=0 OS=""
 LAUNCHER=gleisdreieck-daemon
 ENGINE=gleisdreieckd
@@ -61,6 +64,7 @@ while [ $# -gt 0 ]; do
         --base-url) BASE_URL="${2:?--base-url needs a value}"; shift 2 ;;
         --target) TARGET="${2:?--target needs a value}"; shift 2 ;;
         --force-launcher) FORCE_LAUNCHER=1; shift ;;
+        --add-to-path) ADD_TO_PATH=1; shift ;;
         --service) SERVICE=1; shift ;;
         --workspace) WORKSPACE="${2:?--workspace needs a directory}"; shift 2 ;;
         --alias) ALIASES="$ALIASES${2:?--alias needs a directory}
@@ -471,15 +475,84 @@ install_binaries() {
             if [ -n "$on_path" ] && [ "$on_path" != "$dest_l" ]; then
                 warn "another $LAUNCHER comes first on PATH: $on_path (the IDE approves the one it finds on PATH)"
             fi ;;
-        *)
-            say ""
-            say "$BIN_DIR is not on your PATH. Add it, for example:"
-            say "  echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> ~/.zshrc     # or ~/.bashrc, ~/.profile"
-            say "or choose $dest_l for 'process:gleisdreieck-daemon' in Settings > Plugins." ;;
     esac
+    ide_path_hint "$dest_l"
     say ""
     say "Install gleisdreieck-daemon first, then install or update the plugin. If the plugin was installed first,"
-    say "re-select 'process:gleisdreieck-daemon' in Settings > Plugins (docs/daemon-install.md)."
+    say "choose $dest_l for 'process:gleisdreieck-daemon' in Settings > Plugins (Choose executable...)"
+    say "(docs/daemon-install.md)."
+}
+
+# The login profile --add-to-path writes to.
+login_profile() {
+    case "$(basename "${SHELL:-/bin/sh}")" in
+        zsh) printf '%s' "${ZDOTDIR:-$HOME}/.zprofile" ;;
+        bash) if [ -f "$HOME/.bash_profile" ]; then printf '%s' "$HOME/.bash_profile"; else printf '%s' "$HOME/.profile"; fi ;;
+        *) printf '%s' "$HOME/.profile" ;;
+    esac
+}
+
+# Prints what `command -v $LAUNCHER` finds in your login shell, the way OpenIDEA reads PATH (`$SHELL -ilc`, at most
+# 10 s, no terminal); prints `?` when the shell cannot be asked.
+login_shell_finds() {
+    sh_bin="${SHELL:-}"
+    if [ -z "$sh_bin" ] || [ ! -x "$sh_bin" ]; then printf '?'; return 0; fi
+    out="$WORK/login-shell"
+    : > "$out"
+    "$sh_bin" -ilc "printf '__GD__%s__GD__' \"\$(command -v $LAUNCHER 2>/dev/null)\"" </dev/null >"$out" 2>/dev/null &
+    pid=$!
+    n=0
+    while kill -0 "$pid" 2>/dev/null; do
+        n=$((n + 1))
+        if [ "$n" -gt 100 ]; then kill "$pid" 2>/dev/null; printf '?'; return 0; fi
+        sleep 0.1
+    done
+    wait "$pid" 2>/dev/null || true
+    found="$(sed -n 's/.*__GD__\(.*\)__GD__.*/\1/p' "$out" | tail -1)"
+    if grep -q '__GD__' "$out"; then printf '%s' "$found"; else printf '?'; fi
+}
+
+# OpenIDEA starts `process:` programs it found on the PATH of your login shell when you allowed the permission. A
+# directory that only an interactive non-login rc file adds, or none at all, leaves the permission without a program
+# (OpenIDEA's log: "process:gleisdreieck-daemon: gleisdreieck-daemon was not found on PATH") and the plugin uses its
+# in-IDE engine. Checks that and says what to do; --add-to-path fixes the profile.
+ide_path_hint() {
+    dest="$1"
+    found="$(login_shell_finds)"
+    if [ -n "$found" ] && [ "$found" != "?" ] && [ -d "$(dirname "$found")" ]; then
+        found="$(cd "$(dirname "$found")" && pwd -P)/$(basename "$found")"
+    fi
+    if [ "$found" = "$dest" ]; then
+        say "Your login shell finds $dest: OpenIDEA does too (after its next start)."
+        return 0
+    fi
+    if [ -n "$found" ] && [ "$found" != "?" ]; then
+        warn "your login shell finds another $LAUNCHER first: $found (OpenIDEA approves that one)"
+        return 0
+    fi
+    profile="$(login_profile)"
+    line="export PATH=\"$BIN_DIR:\$PATH\"  # gleisdreieck install.sh"
+    if [ "$found" = "?" ]; then
+        say ""
+        say "Could not ask your login shell (\$SHELL=${SHELL:-unset}) whether it finds $LAUNCHER."
+    elif [ "$ADD_TO_PATH" = 1 ]; then
+        if grep -qF "$line" "$profile" 2>/dev/null; then
+            say "$profile already adds $BIN_DIR to PATH"
+        else
+            printf '\n%s\n' "$line" >> "$profile"
+            say "Added $BIN_DIR to PATH in $profile"
+        fi
+        say "Quit and reopen OpenIDEA twice (it starts with the PATH it cached last time), or choose the file now:"
+    else
+        say ""
+        say "OpenIDEA will not find $LAUNCHER: $BIN_DIR is not on the PATH of your login shell, which OpenIDEA uses"
+        say "to resolve 'process:gleisdreieck-daemon' (adding it only to ~/.zshrc of another shell is not enough)."
+        say "Either run install.sh again with --add-to-path (adds to $profile:"
+        say "  $line"
+        say "then quit and reopen OpenIDEA twice), or choose the file once in OpenIDEA:"
+    fi
+    say "  Settings > Plugins > Bazel (gleisdreieck) > process:gleisdreieck-daemon > Choose executable... > $dest"
+    say "then run 'Bazel: Connect to Daemon'."
 }
 
 uninstall_binaries() {

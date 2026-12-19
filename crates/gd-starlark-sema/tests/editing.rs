@@ -392,7 +392,6 @@ fn index_edges_of_build_and_bzl_files() {
             "@@//pkg:b @ \"b\"",
             "@@//x/y:z @ \"z\"",
             "@dep//:lib @ \"lib\"",
-            "@@//pkg:src.cc @ \"src.cc\"",
             "@@//pkg:defs.bzl#other @ \"alias\"",
         ]
     );
@@ -416,6 +415,49 @@ fn index_edges_of_build_and_bzl_files() {
     w.unknown = true;
     let (p, a) = w.parse();
     assert_eq!(index_edges(&p, &a, &w), Default::default());
+}
+
+/// OpenIDEA 0.1.61 rejects a whole document with more than 4 096 definitions + references or a key longer than
+/// 1 024 bytes ("invalid navigation anchors", seen on a third-party `.bzl` listing thousands of archives): the indexer
+/// stays within [`MAX_ANCHORS`] in total, never emits plain strings that are no label (checksums, URLs, file names)
+/// and drops over-long keys.
+#[test]
+fn index_edges_stay_within_the_host_limits() {
+    use gd_starlark_sema::{MAX_ANCHORS, MAX_KEY_BYTES};
+    // A mellanox-like .bzl: many symbols, each an archive with a checksum, URLs and labels.
+    let mut bzl = String::from("load(\"@bazel_tools//tools/build_defs/repo:http.bzl\", \"http_archive\")\n");
+    for i in 0..3000 {
+        bzl.push_str(&format!(
+            "PKG_{i} = \"pkg{i}\"\ndef repo_{i}():\n    http_archive(name = \"r{i}\", sha256 = \"{:064x}\", \
+             urls = [\"https://example.com/{i}.tgz\"], build_file = \"@//third_party:r{i}.BUILD\")\n",
+            i
+        ));
+    }
+    let w = TestWorld::new("third_party/mellanox/mellanox.bzl", &bzl).file("third_party/mellanox/BUILD", "");
+    let (p, a) = w.parse();
+    let e = index_edges(&p, &a, &w);
+    assert!(e.definitions.len() + e.references.len() <= MAX_ANCHORS, "{}", e.definitions.len() + e.references.len());
+    assert!(e.definitions.len() >= MAX_ANCHORS / 2, "definitions come first");
+    assert!(e.references.iter().all(|(k, _)| !k.contains("example.com") && !k.ends_with(&format!("{:064x}", 7))));
+    // The load statement wins over the label strings when the cap bites.
+    assert!(e.references.iter().any(|(k, _)| k.ends_with("http.bzl#http_archive")));
+
+    // Plain strings in a BUILD file: only names of targets defined here.
+    let text = "x(name = \"a\", srcs = [\"a.go\", \"b\"], deps = [\"a\", \"sub:t\", \"https://x/y\"])\n";
+    let w = TestWorld::new("pkg/BUILD", text);
+    let (p, a) = w.parse();
+    let keys: Vec<String> = index_edges(&p, &a, &w).references.into_iter().map(|(k, _)| k).collect();
+    assert_eq!(keys, ["@@//pkg:a", "@@//pkg/sub:t"]);
+
+    // An over-long label is dropped, the rest of the file is kept; duplicates collapse.
+    let long = format!("//{}:t", "p/".repeat(MAX_KEY_BYTES));
+    let text = format!("x(name = \"a\", deps = [\"{long}\", \":a\"])\nx(name = \"a\")\n");
+    let w = TestWorld::new("pkg/BUILD", &text);
+    let (p, a) = w.parse();
+    let e = index_edges(&p, &a, &w);
+    assert!(e.definitions.iter().chain(&e.references).all(|(k, _)| k.len() <= MAX_KEY_BYTES));
+    assert_eq!(e.references.len(), 1);
+    assert_eq!(e.definitions.len(), 2, "two calls, two ranges");
 }
 
 // --- injections -------------------------------------------------------------------------------------------------------

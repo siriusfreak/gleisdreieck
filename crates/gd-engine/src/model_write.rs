@@ -218,7 +218,13 @@ pub(crate) fn write_files(
             }
             c => (c, Vec::new()),
         };
-        let own = gd_model_writers::ownership(current.as_deref(), recorded(meta, rel));
+        let mut own = gd_model_writers::ownership(current.as_deref(), recorded(meta, rel));
+        if own == gd_model_writers::Ownership::User
+            && current.as_deref().is_some_and(|c| gd_model_writers::carries_mark(rel, c))
+        {
+            // 0.2.1: a generated file with our mark is rewritten by a sync even without (or with a different) record.
+            own = gd_model_writers::Ownership::Ours;
+        }
         let text = match generate(&m, rel, root, current.as_deref(), own, explicit) {
             Ok(Some(t)) => t,
             Ok(None) => {

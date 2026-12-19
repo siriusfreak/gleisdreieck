@@ -104,7 +104,8 @@ fn an_unreadable_file_is_not_sent() {
 fn an_unlisted_jdk_is_retried_without_module_jdks() {
     let _h = MockHost::install().with_capabilities(&caps(&[CAP]));
     let mut calls: Vec<ProjectStructure> = Vec::new();
-    let out = send(&sample(), |s| {
+    let mut refused = false;
+    let out = send(&sample(), &mut refused, |s| {
         calls.push(s.clone());
         if s.modules.iter().any(|m| m.jdk.is_some()) {
             Err(Error::Invalid("module \".\": \"/ob/external/remotejdk21\" is not a JDK the IDE lists".into()))
@@ -115,14 +116,92 @@ fn an_unlisted_jdk_is_retried_without_module_jdks() {
     .unwrap();
     assert_eq!(out, Outcome::Applied { roots: 3, excluded: 2, libraries: 1, modules: 1, jdk: false });
     assert_eq!(calls.len(), 2);
+    assert!(refused);
     assert_eq!(calls[1].modules[0].jdk, None);
     assert_eq!(calls[1].modules[0].language_level.as_deref(), Some("21"), "the level stays");
     // Any other refusal is not retried.
     let mut n = 0;
-    let err = send(&sample(), |_| {
+    let err = send(&sample(), &mut refused, |_| {
         n += 1;
         Err(Error::Invalid("two libraries are named \"x\"".into()))
     });
     assert!(err.is_err());
     assert_eq!(n, 1);
+}
+
+fn jdk(path: &str, version: Option<&str>, active: bool) -> SdkInfo {
+    SdkInfo {
+        kind: "jdk".into(),
+        name: format!("jdk {}", version.unwrap_or("?")),
+        path: format!("{path}/bin/java"),
+        version: version.map(str::to_string),
+        source: "user".into(),
+        home: Some(path.into()),
+        active,
+    }
+}
+
+/// The user's log: `remotejdk25_macos_aarch64 is not a JDK the IDE lists` on every sync. With `build.read` a listed JDK
+/// of the same major version replaces it (the active one first); without a match the module JDK is left out.
+#[test]
+fn an_unlisted_toolchain_jdk_becomes_a_listed_one_of_the_same_version() {
+    let mut c = sample();
+    c.modules[0].jdk = Some("/ob/external/rules_java++toolchains+remotejdk25_macos_aarch64".into());
+    let listed = [
+        jdk("/Library/Java/JavaVirtualMachines/zulu-21.jdk/Contents/Home", Some("21.0.5"), true),
+        jdk("/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home", Some("25.0.1"), false),
+        jdk("/Users/u/.sdkman/candidates/java/25.0.1-oracle", Some("25.0.1"), true),
+    ];
+    let chosen = choose_jdks(&c, &listed);
+    assert_eq!(chosen.modules[0].jdk.as_deref(), Some("/Users/u/.sdkman/candidates/java/25.0.1-oracle"));
+    // A listed toolchain home stays.
+    let mut c2 = sample();
+    c2.modules[0].jdk = Some(listed[1].home.clone().unwrap());
+    assert_eq!(choose_jdks(&c2, &listed).modules[0].jdk, c2.modules[0].jdk);
+    // No JDK of that version: left to the IDE; the level stays.
+    let out = choose_jdks(&c, &listed[..1]);
+    assert_eq!(out.modules[0].jdk, None);
+    assert_eq!(out.modules[0].language_level.as_deref(), Some("21"));
+    // `local_jdk` has no version in its name: the module's language level decides.
+    c.modules[0].jdk = Some("/ob/external/local_jdk".into());
+    assert_eq!(
+        choose_jdks(&c, &listed).modules[0].jdk.as_deref(),
+        Some("/Library/Java/JavaVirtualMachines/zulu-21.jdk/Contents/Home")
+    );
+    assert_eq!(major_of("1.8.0_392"), Some(8));
+    assert_eq!(major_of("openjdk 17.0.2"), Some(17));
+    assert_eq!(toolchain_major("/x/remote_jdk17_linux"), Some(17));
+}
+
+/// Through the host: with `build.read` the contribution is accepted at once with a listed JDK; without it the refusal
+/// is retried once and later syncs of the session leave module JDKs out at once (one log line, not one per sync).
+#[test]
+fn the_module_jdk_is_settled_once_per_session() {
+    forget(ROOT);
+    let c = caps(&[CAP, SDKS_CAP]);
+    let h = MockHost::install().with_capabilities(&c);
+    h.set_sdks(vec![jdk("/jdks/temurin-21", Some("21.0.5"), false)]);
+    h.add_file(&file(), &sample().to_json());
+    let out = apply(&plugin(&c), ROOT);
+    assert!(matches!(out, Outcome::Applied { jdk: true, .. }), "{out:?}");
+    assert_eq!(h.project_structure().unwrap().modules[0].jdk.as_deref(), Some("/jdks/temurin-21"));
+
+    forget(ROOT);
+    let h = MockHost::install().with_capabilities(&caps(&[CAP]));
+    let mut sent: Vec<Option<String>> = Vec::new();
+    let mut host_set = |s: &ProjectStructure| {
+        sent.push(s.modules[0].jdk.clone());
+        if s.modules[0].jdk.is_some() {
+            Err(Error::Invalid("\"/x\" is not a JDK the IDE lists".into()))
+        } else {
+            Ok(())
+        }
+    };
+    let out = send_for(ROOT, &sample(), None, &mut host_set).unwrap();
+    assert!(matches!(out, Outcome::Applied { jdk: false, .. }), "{out:?}");
+    let out = send_for(ROOT, &sample(), None, &mut host_set).unwrap();
+    assert!(matches!(out, Outcome::Applied { jdk: false, .. }), "{out:?}");
+    assert_eq!(sent.len(), 3, "the second sync sends without the JDK at once: {sent:?}");
+    let logs = h.logs().iter().filter(|(_, l)| l.contains("without module JDKs")).count();
+    assert_eq!(logs, 1, "logged once");
 }

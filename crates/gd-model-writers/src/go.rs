@@ -84,6 +84,10 @@ pub fn is_our_shim(text: &str) -> bool {
     text.lines().take(3).any(|l| l.starts_with(SHIM_MARKER))
 }
 
+/// `grep -E` pattern (shell-quoted) of Bazel errors that mean "interrupted, not failed": the driver retries once.
+const RETRY_PATTERN: &str = "'exit status (255|37)|Server terminated abruptly|server crashed|was interrupted|Another command \
+                             \\(pid=?[0-9]+\\) is running|Bazel server died|connect to the server'";
+
 /// Project-relative path of the driver's log (bounded: rotated to `.1` above [`LOG_MAX_BYTES`]).
 pub const LOG_REL: &str = ".bazelbsp/gopackagesdriver.log";
 /// Project-relative path of the driver's last-run state ([`DriverState`]).
@@ -214,14 +218,29 @@ pub fn driver_script(d: &GoDriver) -> String {
          err=\"$tmp/err.$$\"\n\
          printf '=== %s pid %s: %s\\n' \"$(date '+%Y-%m-%d %H:%M:%S')\" \"$$\" \"$req\" >> \"$log\"\n",
     );
+    // 0.2.1: one retry when Bazel was interrupted rather than failed (the user's gopls run: "bazel build failed: exit
+    // status 255" while a sync or the self-check ran Bazel on the same output base; 255/37 or a server that
+    // restarted or terminated). Bazel's own reason (its ERROR lines) goes to the log either way.
     s.push_str(&format!(
-        "\"$bazel\" run \"${{flags[@]}}\" --tool_tag={DRIVER_TOOL_TAG} -- @{repo}//go/tools/gopackagesdriver \"${{args[@]}}\" \
-         > \"$out\" 2> \"$err\"\n"
+        "attempt=1\n\
+         while :; do\n\
+         \x20 \"$bazel\" run \"${{flags[@]}}\" --tool_tag={DRIVER_TOOL_TAG} -- @{repo}//go/tools/gopackagesdriver \"${{args[@]}}\" \
+         > \"$out\" 2> \"$err\"\n\
+         \x20 rc=$?\n\
+         \x20 cat \"$err\" >> \"$log\"\n\
+         \x20 if [ \"$attempt\" -eq 1 ] && ! {{ [ \"$rc\" -eq 0 ] && [ -s \"$out\" ]; }} && \\\n\
+         \x20    {{ [ \"$rc\" -eq 255 ] || [ \"$rc\" -eq 37 ] || grep -qE {RETRY_PATTERN} \"$err\"; }}; then\n\
+         \x20   printf '\\n=== exit %s: Bazel was interrupted (%s); retrying once\\n' \"$rc\" \\\n\
+         \x20     \"$(grep -E {RETRY_PATTERN} \"$err\" | tail -n 1 | cut -c1-300)\" >> \"$log\"\n\
+         \x20   attempt=2\n\
+         \x20   sleep \"${{GLEISDREIECK_DRIVER_RETRY_S:-5}}\"\n\
+         \x20   continue\n\
+         \x20 fi\n\
+         \x20 break\n\
+         done\n"
     ));
     s.push_str(
-        "rc=$?\n\
-         cat \"$err\" >> \"$log\"\n\
-         printf '\\n=== exit %s, %s bytes, %ss\\n' \"$rc\" \"$(wc -c < \"$out\" | tr -d ' ')\" \"$(( $(date +%s) - start ))\" >> \"$log\"\n\
+        "printf '\\n=== exit %s, %s bytes, %ss\\n' \"$rc\" \"$(wc -c < \"$out\" | tr -d ' ')\" \"$(( $(date +%s) - start ))\" >> \"$log\"\n\
          if [ \"$rc\" -eq 0 ] && [ -s \"$out\" ]; then\n\
          \x20 cat \"$out\"\n\
          \x20 rm -f \"$out\" \"$err\"\n\

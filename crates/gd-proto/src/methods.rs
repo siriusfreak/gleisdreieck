@@ -177,6 +177,13 @@ methods! {
     /// codes, numbers, tool versions and salted path hashes, first line [`SELF_CHECK_TXT_MARKER`]), then notifies.
     /// Added in 0.1.4.
     SelfCheckStart = "selfcheck.start", Job, 4 * KIB, false, SelfCheckParams => JobId;
+    /// #51 Who holds the Bazel server lock of the root's output base (`<output_base>/lock`): the client's pid and
+    /// command line, whether it is one of the daemon's own jobs or a gleisdreieck helper. `None` = nobody (0.2.1).
+    BazelLock = "bazel.lock", Command, 16 * KIB, false, RootRef => Option<BazelLockHolder>;
+    /// #52 Interrupts the Bazel client holding the root's server lock with SIGINT (Bazel stops the command; the
+    /// server keeps running), after checking that `pid` still holds the lock and is a `bazel` client of this user
+    /// (0.2.1). The daemon's own jobs are cancelled like `job.cancel`.
+    BazelInterrupt = "bazel.interrupt", Job, 64, false, BazelInterruptParams => ();
 }
 
 /// Calls `$m! { $crate::methods::HelloM, … }` with every method type in catalogue order (for generated dispatch tables
@@ -202,7 +209,8 @@ macro_rules! for_each_method {
             $crate::methods::ModelIdeSettingsPreview, $crate::methods::ModelApplyIdeSettings,
             $crate::methods::ModelAddGitignore, $crate::methods::ModelFiles, $crate::methods::IndexRepo,
             $crate::methods::DiagnosticsGet, $crate::methods::ScopeSuggest, $crate::methods::ModelConfigureGo,
-            $crate::methods::GensrcCheck, $crate::methods::BuildGenerated, $crate::methods::SelfCheckStart
+            $crate::methods::GensrcCheck, $crate::methods::BuildGenerated, $crate::methods::SelfCheckStart,
+            $crate::methods::BazelLock, $crate::methods::BazelInterrupt
         }
     };
 }
@@ -446,6 +454,50 @@ pub const SELF_CHECK_GRANTS: [&str; 10] = [
 /// The language servers the self-check asks about (`lsp:<name>` grants, `SelfCheckParams::servers`).
 pub const SELF_CHECK_SERVERS: [&str; 4] = ["java-analyzer", "jdtls", "kotlin-lsp", "gopls"];
 
+/// What the checked file is: `source` (a language a Bazel target compiles), `project_view`, `build` (BUILD, `.bzl`,
+/// MODULE/WORKSPACE files) or `other` (documents, configuration).
+pub fn self_check_file_kind(file: &str) -> &'static str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    if ext == "bazelproject" {
+        return "project_view";
+    }
+    if matches!(
+        name,
+        "BUILD" | "BUILD.bazel" | "MODULE.bazel" | "WORKSPACE" | "WORKSPACE.bazel" | "WORKSPACE.bzlmod" | "REPO.bazel"
+    ) || matches!(ext, "bzl" | "bazelrc" | "star")
+        || name == ".bazelrc"
+    {
+        return "build";
+    }
+    const SOURCE: [&str; 24] = [
+        "java", "kt", "kts", "scala", "groovy", "go", "py", "pyi", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx",
+        "m", "mm", "rs", "ts", "tsx", "js", "proto", "swift",
+    ];
+    if SOURCE.contains(&ext) { "source" } else { "other" }
+}
+
+/// Prefix of the run line of a self-check report: `run: plugin=0.2.1 daemon=0.2.1 ran_at_ms=1797…` (0.2.1).
+pub const SELF_CHECK_RUN_PREFIX: &str = "run: ";
+
+/// `ran_at_ms` of a report's run line, if any.
+pub fn self_check_ran_at_ms(report: &str) -> Option<u64> {
+    let line = report.lines().find(|l| l.starts_with(SELF_CHECK_RUN_PREFIX))?;
+    line.split_whitespace().find_map(|w| w.strip_prefix("ran_at_ms="))?.parse().ok()
+}
+
+/// The report with its run time as an age (`ran_at_ms=…` → `ran 7 min ago`), for showing and copying.
+pub fn self_check_with_age(report: &str, now_ms: u64) -> String {
+    let Some(at) = self_check_ran_at_ms(report) else { return report.to_string() };
+    let secs = now_ms.saturating_sub(at) / 1000;
+    let age = match secs {
+        0..=119 => format!("ran {secs} s ago"),
+        120..=7199 => format!("ran {} min ago", secs / 60),
+        _ => format!("ran {} h ago", secs / 3600),
+    };
+    report.replacen(&format!("ran_at_ms={at}"), &age, 1)
+}
+
 /// Format version of the self-check reports. 2 (0.1.5): the shareable report is an allow-list with salted path
 /// hashes. Reports without the current marker line (0.1.4 wrote raw names into `.bazelbsp/self-check.txt`) are never
 /// copied by the plugin and are deleted by the daemon.
@@ -613,6 +665,34 @@ pub struct JobRef {
     pub job: JobId,
 }
 
+/// The holder of a Bazel server lock (`bazel.lock`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct BazelLockHolder {
+    /// The Bazel client's pid (from `<output_base>/lock`, alive).
+    pub pid: u32,
+    /// One of the daemon's own jobs (its title in `job_title`).
+    pub ours: bool,
+    /// The daemon job's title when `ours`.
+    pub job_title: String,
+    /// A gleisdreieck helper (`--tool_tag=gleisdreieck:…`, e.g. the Go packages driver gopls runs).
+    pub helper: bool,
+    /// The client's command line (`ps`), at most 300 characters; stays on this machine (never in shareable text).
+    pub command: String,
+    /// How long the lock has been held, when the lock file says (ms).
+    pub held_ms: Option<u64>,
+}
+
+/// `bazel.interrupt` parameters.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct BazelInterruptParams {
+    /// Root.
+    pub root: String,
+    /// The pid `bazel.lock` named (must still hold the lock).
+    pub pid: u32,
+}
+
 /// `job.output` parameters.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 #[serde(default)]
@@ -724,7 +804,7 @@ mod tests {
 
     #[test]
     fn catalogue_is_complete_and_unique() {
-        assert_eq!(ALL.len(), 54);
+        assert_eq!(ALL.len(), 56);
         let names: BTreeSet<&str> = ALL.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), ALL.len(), "duplicate method name");
         let boot: Vec<&str> = ALL.iter().filter(|m| m.bootstrap).map(|m| m.name).collect();

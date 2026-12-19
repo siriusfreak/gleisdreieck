@@ -1534,3 +1534,20 @@ impl World for OtherWorld<'_, '_> {
 #[cfg(test)]
 #[allow(clippy::string_slice)]
 pub(crate) mod tests;
+
+/// The loaded project view of `root` (in-IDE engine; `None` in daemon mode and before the first sync). The document
+/// index's budget uses its directories (crate::navindex).
+pub fn project_view<'a>(p: &'a crate::state::Gleisdreieck, root: &str) -> Option<&'a gd_projectview::ProjectView> {
+    p.engine.project(root).and_then(|s| s.view.as_ref()).map(|v| &v.view)
+}
+
+/// The in-IDE engine's sync state of `root` for the in-IDE self-check: status text, the failure message of a failed
+/// sync, whether the repository is large, and the number of targets known.
+pub fn local_sync_state(p: &crate::state::Gleisdreieck, root: &str) -> Option<(String, Option<String>, bool, usize)> {
+    let s = p.engine.project(root)?;
+    let failed = match &s.status {
+        gd_engine::SyncStatus::Failed(m) => Some(m.clone()),
+        _ => None,
+    };
+    Some((s.status.status_text().to_string(), failed, s.is_large(), s.index.targets.len()))
+}

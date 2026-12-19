@@ -85,3 +85,38 @@ per plugin and project.
 | R1 | [#11157](https://github.com/l0ng-ai/openidea/issues/11157) | Editor: plugin syntax-provider highlights are never re-requested after an empty answer (remote windows stay uncoloured) | gleisdreieck#2. Worked around in 0.1.6 with `ui-mode = "Python"` for Starlark. The issue has the analysis and a headless repro (`openidea-server --stdio`, 0.1.60/0.1.61). |
 | R2 | — (fixed upstream in 0.1.61: `is_absolute_on_any_platform`) | a manifest with an absolute POSIX `fs.read:`/`process:` path is invalid on Windows | gleisdreieck#4; 0.1.58–0.1.60 desktops on Windows reject the package, also for WSL/SSH projects. Nothing to file. 0.1.6 declares no absolute paths; 0.2.0 requires 0.1.61 and declares `fs.read:/private/var/tmp` (macOS) again. |
 
+
+## 0.2.1 (drafted 2026-12-19, not filed)
+
+| Id | Title | Why |
+|---|---|---|
+| S1 | Document indexer: per-plugin graph limits (20 000 files, 200 000 associations per project) are too low for monorepos, and every skipped document logs a WARN | See the draft below. |
+
+### S1 draft: "Plugin document index: 200 000 associations / 20 000 files per plugin and project are too low for monorepos; one WARN per skipped document floods the log"
+
+**OpenIDEA 0.1.61**, `crates/ide-host/src/plugins/navigation.rs`: a plugin's navigation graph per project and window
+holds at most `MAX_FILES = 20_000` documents (further ones are skipped silently) and `MAX_GRAPH_EDGES = 200_000`
+associations; `index_navigation_batch` then skips every further document with
+`tracing::warn!("navigation association limit reached; skipping document")`. `plugin_navigation_files` also truncates
+the inventory at 20 000 paths.
+
+A Bazel monorepo has tens of thousands of BUILD files (a user's: 55 000; Google-scale repositories far more) with
+20–40 anchors each (one definition per target, one reference per label in `deps`), so the graph fills after ~6 000
+files and **54 412 WARN lines** (one per document and indexing pass) made up most of a 55 000-line IDE log in one day.
+Find Usages and Rename then silently miss most BUILD files. gleisdreieck 0.2.1 works around it with its own budget
+(18 000 files / 160 000 anchors, synced directories and `.bzl` files first, definitions only beyond that), so the
+graph never overflows, but the bound is the host's.
+
+Requests:
+
+1. Log the limit once per plugin and project (with the counts), not once per document.
+2. Make the limits proportional to the project (or configurable, e.g. `[navigation] maxAssociations`), or store
+   associations compactly enough (interned keys) to allow ~5 million per project; a key is shared by many anchors.
+3. Tell the plugin: return the remaining budget in the indexer call (or a `navigation.budget()` host function), so a
+   plugin can prioritize instead of guessing the host's constants.
+4. Optionally let the plugin evict: a `navigation.forget(paths)` so that a plugin can move its budget to the files the
+   user works on (synced scope) instead of the first ones the walk reaches.
+
+Repro: `openidea-server --stdio` 0.1.61 with a generated workspace of 55 000 packages (`cargo xtask gen-scale
+--targets 250000 --packages 55000`), `plugin_navigation_files` + `plugin_navigation_index` over the inventory with
+gleisdreieck 0.2.0: 14 911 "association limit reached" warnings in one pass (0 with 0.2.1).

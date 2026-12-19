@@ -1,0 +1,8 @@
+{
+  "d": 800,
+  "m": "bazel.lock",
+  "p": {
+    "root": "/src/mono/app"
+  },
+  "x": 0
+}

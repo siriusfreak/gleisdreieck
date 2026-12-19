@@ -744,7 +744,7 @@ fn go_driver_script_for_both_repo_names() {
         assert!(s.starts_with("#!/usr/bin/env bash\n"), "{s}");
         assert!(
             s.contains(&format!(
-                "\n\"$bazel\" run \"${{flags[@]}}\" --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"${{args[@]}}\" > \"$out\" 2> \"$err\"\n"
+                "\n  \"$bazel\" run \"${{flags[@]}}\" --tool_tag=gleisdreieck:gopackagesdriver -- @{repo}//go/tools/gopackagesdriver \"${{args[@]}}\" > \"$out\" 2> \"$err\"\n"
             )),
             "{s}"
         );
@@ -814,7 +814,9 @@ fn go_driver_script_runs_logs_and_reports_errors() {
     std::fs::write(&s, &script).unwrap();
     std::fs::write(
         d.join("bin/bazel"),
-        "#!/bin/sh\necho 'Loading: 0 packages' >&2\nif [ -n \"$FAKE_EMPTY\" ]; then printf 'error: unable to lookup package: found no labels' >&2; exit 0; fi\n\
+        "#!/bin/sh\necho 'Loading: 0 packages' >&2\n\
+         if [ -n \"$FAKE_FLAKY\" ] && [ ! -e \"$FAKE_FLAKY\" ]; then touch \"$FAKE_FLAKY\"; echo 'gopackagesdriver: bazel build failed: exit status 255' >&2; exit 0; fi\n\
+         if [ -n \"$FAKE_EMPTY\" ]; then printf 'error: unable to lookup package: found no labels' >&2; exit 0; fi\n\
          printf '%s|' \"$@\"\necho\necho \"B=$GOPACKAGESDRIVER_BAZEL_BUILD_FLAGS\"\necho \"Q=$GOPACKAGESDRIVER_BAZEL_QUERY_FLAGS\"\n\
          echo \"S=$GOPACKAGESDRIVER_BAZEL_QUERY_SCOPE\"\necho \"T=$GOTAGS\"\n",
     )
@@ -877,6 +879,17 @@ fn go_driver_script_runs_logs_and_reports_errors() {
     assert!(err.contains("error: unable to lookup package: found no labels") && err.contains("gopackagesdriver.log"));
     let state = go::DriverState::parse(&std::fs::read_to_string(d.join(go::STATE_REL)).unwrap()).unwrap();
     assert!(state.failed() && state.error.contains("found no labels"), "{state:?}");
+    // 0.2.1: Bazel interrupted (the user's "bazel build failed: exit status 255" while a sync ran): one retry, logged.
+    let flaky = d.join("flaky");
+    let (code, out, _) =
+        run("file=a.go", &[("FAKE_FLAKY", flaky.to_str().unwrap()), ("GLEISDREIECK_DRIVER_RETRY_S", "0")]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.starts_with("run|"), "{out}");
+    let log = std::fs::read_to_string(d.join(go::LOG_REL)).unwrap();
+    assert!(
+        log.contains("Bazel was interrupted (gopackagesdriver: bazel build failed: exit status 255); retrying once"),
+        "{log}"
+    );
     // No Bazel on PATH: a clear error.
     let mut c = std::process::Command::new("/bin/bash");
     let o = c.arg(&s).arg("file=a.go").current_dir(&d).env("PATH", "/usr/bin:/bin").output().unwrap();

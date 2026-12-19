@@ -25,7 +25,9 @@ class GleisdreieckDaemon < Formula
   def caveats
     <<~EOS
       Install gleisdreieck-daemon first, then install or update the OpenIDEA plugin. If the plugin was
-      installed first, re-select 'process:gleisdreieck-daemon' in Settings > Plugins.
+      installed first, or OpenIDEA logs "gleisdreieck-daemon was not found on PATH" (it reads PATH from
+      your login shell), choose #{HOMEBREW_PREFIX}/bin/gleisdreieck-daemon for 'process:gleisdreieck-daemon'
+      in Settings > Plugins > Bazel (gleisdreieck) > Choose executable..., then run Bazel: Connect to Daemon.
 
       A running daemon picks up an upgraded engine by itself when it is idle (same pid, clients reconnect).
       Docs: https://github.com/@REPO@/blob/main/docs/daemon-install.md

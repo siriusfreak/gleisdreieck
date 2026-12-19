@@ -75,7 +75,7 @@ pub fn core(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>)
     }
     if crate::selfcheck::handles(id) {
         let root = bazel_root(p, ctx)?;
-        return crate::selfcheck::run(p, ctx, &root, id);
+        return crate::selfcheck::run(p, ctx, &root, id, arg);
     }
     if id == crate::jvm::UNIGNORE_CMD {
         let root = bazel_root(p, ctx)?;
@@ -419,24 +419,65 @@ fn load_project_view(
     root: &str,
     arg: Option<&str>,
 ) -> Result<Option<String>, Error> {
-    let path = arg_paths(ctx, arg)
+    // The file: the argument or the project-tree selection, else the active editor, else a pick of the project's
+    // project views (0.2.1: from Search Everywhere the selection may be a directory, and the editor another file).
+    let from_ctx = arg_paths(ctx, arg)
         .into_iter()
-        .next()
-        .or_else(|| ctx.editor().map(|e| gd_core::paths::normalize(&e.path())))
-        .ok_or_else(|| Error::Invalid("select a .bazelproject file".to_string()))?;
-    if !path.ends_with(".bazelproject") {
-        return Err(Error::Invalid(format!("{path} is not a .bazelproject file")));
-    }
+        .chain(ctx.editor().map(|e| gd_core::paths::normalize(&e.path())))
+        .find(|p| p.ends_with(".bazelproject"));
+    let path = match from_ctx {
+        Some(p) => p,
+        None => {
+            let found = crate::world::ProjectFs::for_root(root)
+                .and_then(|fs| crate::world::HostFs::find(&fs, "**/*.bazelproject", 500).ok())
+                .unwrap_or_default();
+            let items: Vec<PickItem> = found
+                .iter()
+                .filter_map(|f| gd_core::paths::strip_root(root, f).map(|r| (f, r)))
+                .map(|(f, r)| PickItem::new(f, r))
+                .collect();
+            if items.is_empty() {
+                return Err(Error::Invalid("no .bazelproject file in this project".to_string()));
+            }
+            match host::pick("Use this project view", &items)? {
+                Some(p) => p,
+                None => return Ok(None),
+            }
+        }
+    };
     let rel = gd_core::paths::strip_root(root, &path)
         .filter(|r| !r.is_empty())
         .ok_or_else(|| Error::Invalid(format!("{path} is outside the project")))?
         .to_string();
     host::storage::set(&gd_engine::persist::keys::pv(&gd_engine::persist::root_hash(root)), &rel)?;
     let setting = events::settings_of(p, root).project_view_file;
-    let body = if setting.trim().is_empty() {
-        format!("The next sync uses {rel}.")
-    } else {
-        format!("Stored {rel}, but the setting 'projectViewFile' ({setting}) still takes precedence.")
+    if !setting.trim().is_empty() && setting.trim() != rel {
+        crate::effects::notify(
+            Some(root),
+            true,
+            gd_engine::Level::Warning,
+            "Bazel project view not changed",
+            &format!(
+                "Stored {rel}, but the setting 'projectViewFile' ({setting}) takes precedence. Clear the setting to use \
+                 {rel}."
+            ),
+            &[gd_engine::UiAction::new("Open settings", "open-settings")],
+        );
+        return Ok(Some(rel));
+    }
+    // 0.2.1: the daemon reads the override from `root.open`; tell it now (it kept the old view before), then sync
+    // with the new view in whichever engine serves the root.
+    let daemon = crate::daemon::push_root_update(p, root);
+    if !daemon {
+        let s = events::settings_of(p, root);
+        let mut io = crate::hostio::SdkHostIo::new(&p.caps);
+        let tick = p.engine.refresh_run_configs(&mut io, root, &s);
+        crate::effects::apply(p, root, tick.effects, ctx);
+    }
+    let synced = submit(p, ctx, root, Request::Sync { build: false });
+    let body = match &synced {
+        Ok(_) => format!("Syncing with {rel}{}.", if daemon { " (gleisdreieck-daemon)" } else { "" }),
+        Err(e) => format!("The next sync uses {rel} (sync not started: {e})."),
     };
     crate::effects::notify(
         Some(root),
@@ -444,12 +485,8 @@ fn load_project_view(
         gd_engine::Level::Info,
         "Bazel project view changed",
         &body,
-        &[gd_engine::UiAction::new("Sync", "sync")],
+        &[gd_engine::UiAction::new("Show log", "show-log")],
     );
-    let s = events::settings_of(p, root);
-    let mut io = crate::hostio::SdkHostIo::new(&p.caps);
-    let tick = p.engine.refresh_run_configs(&mut io, root, &s);
-    crate::effects::apply(p, root, tick.effects, ctx);
     Ok(Some(rel))
 }
 

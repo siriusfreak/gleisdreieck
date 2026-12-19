@@ -3,7 +3,7 @@
 Runs **OpenIDEA 0.1.61** (plugin API 1.24, rpc protocol 5; the official `openidea-server-macos-aarch64.gz` of the
 v0.1.61 release, unpacked to `~/Downloads/openidea-server-0.1.61/openidea-server` after checking its `.sha256`) on
 this Mac without a desktop window, installs our plugin package (`plugin/`) into it and drives it. For agents testing
-gleisdreieck end to end. gleisdreieck 0.2.0 needs API 1.24; to run the older 0.1.58 nightly (protocol 4) set
+gleisdreieck end to end. gleisdreieck 0.2.x needs API 1.24; to run the older 0.1.58 nightly (protocol 4) set
 `GD_NIGHTLY_DIR=~/Downloads/openidea-nightly-20261205 GD_RPC_PROTOCOL=4`. The sections below were written against
 that nightly; what changed for 0.1.61 is listed first.
 
@@ -16,6 +16,12 @@ that nightly; what changed for 0.1.61 is listed first.
 - Document index: the frontend drives it, so in host mode call `plugin_navigation_files` (the matched files, by
   extension and by `filenames`) and then `plugin_navigation_index '{"paths":[…],"request":N}'` before
   `lsp_references` / `lsp_rename` (`onPartial` is a channel too).
+- Document index at scale (0.2.1): `plugin_navigation_files` truncates its inventory at 20 000 paths; feed it to
+  `plugin_navigation_index` in batches of 128 (the frontend's `INDEX_BATCH_SIZE`) and count "association limit" /
+  "invalid navigation anchors" lines in the server log. A `cargo xtask gen-scale --targets 250000 --packages 55000
+  --emit workspace` tree reproduces the monorepo case (0.2.0: 14 911 skipped documents in one pass, 0.2.1: none).
+  Without `gleisdreieck-daemon` on PATH, `process:gleisdreieck-daemon` is granted without a program, like a desktop
+  whose login-shell PATH lacks `~/.local/bin`: the plugin shows "OpenIDEA did not find gleisdreieck-daemon".
 - Language servers: `host-call.sh <port> ASYNC tools_install '{"name":"java-analyzer","request":1,"onEvent":{"$channel":1}}'`
   (and `kotlin-lsp`) installs them into `<home>/data/tools`; `lsp_goto` then answers from the real servers.
 

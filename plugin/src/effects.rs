@@ -500,6 +500,9 @@ fn nudge_jdtls(p: &Gleisdreieck, root: &str) {
     let params = serde_json::json!({ "uri": file_uri(&gd_core::paths::join(root, ".project")) }).to_string();
     match project.language_server_notify("jdtls", "java/projectConfigurationUpdate", Some(&params)) {
         Ok(()) => crate::selfcheck::record_nudge("jdtls java/projectConfigurationUpdate: sent".into()),
+        Err(openidea_plugin::Error::NotFound(_)) => {
+            crate::selfcheck::record_nudge("jdtls java/projectConfigurationUpdate: not running".into());
+        }
         Err(e) => {
             crate::selfcheck::record_nudge(format!("jdtls java/projectConfigurationUpdate: {e}"));
             host::log(LogLevel::Debug, &format!("gleisdreieck: jdtls nudge: {e}"));

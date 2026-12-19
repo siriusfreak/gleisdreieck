@@ -233,6 +233,10 @@ pub struct LspState {
 impl LspState {
     /// The status line: `Language servers: up to date`, or `Language servers: stale(options): +--config=ci`.
     pub fn status_line(&self) -> String {
+        if self.generation == 0 && self.channels.is_empty() {
+            // 0.2.1: a state without any sync is not "up to date" (a self-check printed SYNC_NEVER_RAN next to it).
+            return "Language servers: no sync yet".to_string();
+        }
         let mut worst: Option<(&ChannelState, &str, &str)> = None;
         if self.state != ChannelState::Fresh {
             worst = Some((&self.state, self.reason.as_str(), ""));
@@ -299,6 +303,8 @@ mod tests {
     #[test]
     fn status_lines() {
         let mut s = LspState::default();
+        assert_eq!(s.status_line(), "Language servers: no sync yet");
+        s.generation = 1;
         assert_eq!(s.status_line(), "Language servers: up to date");
         s.channels.push(ChannelStatus {
             file: "gensrc".into(),

@@ -63,6 +63,7 @@ missing tells you which one it needs and offers [Grant access].
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
+| `build.read` | Lists the JDKs OpenIDEA knows, so that Project Structure gives modules a listed JDK of the Bazel Java toolchain's version (since 0.2.1) | When the toolchain's JDK (for example `remotejdk25_macos_aarch64`) is not one the IDE lists, the module JDK is left to the IDE |
 | `process:chmod` | Makes the Go packages driver script executable when you click *Configure Go* or confirm *Apply Recommended IDE Settings* in a Go workspace, without the daemon ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
 
 The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
@@ -324,7 +325,7 @@ Full instructions, Cargo builds, running it as a login service (then the plugin 
 remote projects and troubleshooting: [`daemon-install.md`](daemon-install.md).
 
 With the setting `engine = auto` (default) the plugin uses the daemon whenever it is reachable and its in-IDE engine
-otherwise; the status bar tooltip says which (`Engine: daemon 0.2.0 (pid …)`). Commands: *Show Daemon Status*,
+otherwise; the status bar tooltip says which (`Engine: daemon 0.2.1 (pid …)`). Commands: *Show Daemon Status*,
 *Connect to Daemon*, *Restart Daemon*, *Stop Daemon*, *Show Daemon Log*, *Rebuild Target Index*.
 
 **Large-repo mode.** When the estimated analysis closure of the project view is above `largeRepoTargets` (default

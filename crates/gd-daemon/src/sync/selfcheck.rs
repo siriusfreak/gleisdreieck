@@ -384,8 +384,11 @@ pub fn run(ctx: &Ctx, p: &SelfCheckParams) -> (usize, usize) {
         servers: p.servers.clone(),
     }));
     let file = p.file.as_deref().map(|f| f.trim_start_matches('/').to_string()).filter(|f| !f.is_empty());
-    checks.push(last_sync(&meta.lsp));
-    checks.push(model_files(&root));
+    if let Some(c) = ctx.consent(&root) {
+        checks.push(project_view(&c.settings.wire.project_view_file, c.pv_override.as_deref()));
+    }
+    checks.push(last_sync(&meta.lsp, model_files_age(&root)));
+    checks.push(model_files(&root, &meta.model_skip));
     if let Some(f) = &file {
         let owners = ctx.index.snapshot().map(|snap| {
             let ws_rel = ctx.consent(&root).map(|c| c.workspace_rel.clone()).unwrap_or_default();
@@ -518,7 +521,7 @@ fn read(root: &str, rel: &str) -> Option<String> {
     std::fs::read_to_string(Path::new(root).join(rel)).ok()
 }
 
-fn ago(s: u64) -> String {
+pub(crate) fn ago(s: u64) -> String {
     match s {
         0..=119 => format!("{s} s ago"),
         120..=7199 => format!("{} min ago", s / 60),
@@ -588,9 +591,50 @@ fn known_channel(file: &str) -> Option<&'static str> {
         .copied()
 }
 
-/// 2a. The language-server state of the last sync.
-pub fn last_sync(lsp: &LspState) -> Check {
+/// 1b. Which project view the daemon uses (0.2.1): the setting `projectViewFile`, the one chosen with "Bazel: Use This
+/// Project View", or the default lookup.
+pub fn project_view(setting: &str, chosen: Option<&str>) -> Check {
     let t0 = Instant::now();
+    let chosen = chosen.map(str::trim).filter(|c| !c.is_empty());
+    let (code, file, how) = if !setting.trim().is_empty() {
+        ("PV_SETTING", setting.trim(), "the setting projectViewFile")
+    } else if let Some(c) = chosen {
+        ("PV_CHOSEN", c, "chosen with Bazel: Use This Project View")
+    } else {
+        ("PV_DEFAULT", ".bazelproject / .bazelbsp/.bazelproject", "the default lookup")
+    };
+    Check::new("Project view", Status::Info, code, t0)
+        .fact(Fact::Path("file", Hashed::of(file)))
+        .fact(nested_flag(file))
+        .detail(format!("{file} ({how})"))
+}
+
+fn nested_flag(file: &str) -> Fact {
+    Fact::Flag("nested", file.trim_start_matches("./").contains('/') && !file.starts_with(".bazelbsp/"))
+}
+
+/// Seconds since the newest language-server file was written (`None`: there is none).
+pub fn model_files_age(root: &str) -> Option<u64> {
+    MODEL_FILES.iter().filter_map(|rel| file_info(root, rel)).map(|(_, age)| age).min()
+}
+
+/// 2a. The language-server state of the last sync. `files_age`: the newest model file's age ([`model_files_age`]), to
+/// tell "never synced" from "synced by the in-IDE engine before the daemon took over".
+pub fn last_sync(lsp: &LspState, files_age: Option<u64>) -> Check {
+    let t0 = Instant::now();
+    if lsp.generation == 0
+        && let Some(age) = files_age
+    {
+        return Check::new("Last sync", Status::Info, "SYNC_NOT_WITH_DAEMON", t0)
+            .fact(num("generation", 0))
+            .fact(Fact::Code("files_from", "in_ide_engine"))
+            .fact(num("files_age_s", age))
+            .detail(format!(
+                "no sync with the daemon yet; the language-server files are from the in-IDE engine (written {})",
+                ago(age)
+            ))
+            .hint("Run Bazel: Sync Project once with the daemon");
+    }
     let (status, code, hint) = if lsp.generation == 0 {
         (Status::Fail, "SYNC_NEVER_RAN", "Run Bazel: Sync Project; the language-server files are written by a sync")
     } else if lsp.state != ChannelState::Fresh || lsp.channels.iter().any(|c| c.state != ChannelState::Fresh) {
@@ -617,8 +661,23 @@ pub fn last_sync(lsp: &LspState) -> Check {
     c.hint(hint)
 }
 
-/// 2b. The generated model files: size, age, counts.
-pub fn model_files(root: &str) -> Check {
+/// A reason code of `RootMeta::model_skip` as fixed words: (reason, file).
+fn skip_code(s: &str) -> (&'static str, Option<&'static str>) {
+    let (reason, file) = s.split_once(':').map_or((s, None), |(r, f)| (r, Some(f)));
+    let reason = match reason {
+        "no_jvm_targets_in_scope" => "no_jvm_targets_in_scope",
+        "user_owned" => "user_owned",
+        "write_eclipse_off" => "write_eclipse_off",
+        "no_project_write" => "no_project_write",
+        "write_error" => "write_error",
+        _ => "other",
+    };
+    (reason, file.and_then(known_channel))
+}
+
+/// 2b. The generated model files: size, age, counts. `skipped`: why the last committed sync did not write some of
+/// them (`RootMeta::model_skip`).
+pub fn model_files(root: &str, skipped: &[String]) -> Check {
     let t0 = Instant::now();
     let mut facts = Vec::new();
     let mut d = Vec::new();
@@ -694,7 +753,24 @@ pub fn model_files(root: &str) -> Check {
             d.push(format!("competing build file at the root: {f}"));
         }
     }
-    let (status, code, hint) = if missing_java {
+    for sk in skipped {
+        let (reason, file) = skip_code(sk);
+        facts.push(Fact::Line("not written by the last sync"));
+        facts.push(Fact::Code("reason", reason));
+        if let Some(f) = file {
+            facts.push(Fact::Code("file", f));
+        }
+        d.push(format!("not written by the last sync: {sk}"));
+    }
+    let (status, code, hint) = if !skipped.is_empty() {
+        (
+            Status::Fail,
+            "MODEL_NOT_WRITTEN_BY_LAST_SYNC",
+            "The last sync left language-server files unwritten (reason above): no_jvm_targets_in_scope = add the \
+             Java/Kotlin directories to the project view; user_owned = run Bazel: Regenerate Language Server Files; \
+             no_project_write / write_eclipse_off = grant project.write / turn writeEclipseFiles on; then sync",
+        )
+    } else if missing_java {
         (
             Status::Fail,
             "JAVA_ANALYZER_TOML_MISSING",
@@ -718,7 +794,19 @@ pub fn model_files(root: &str) -> Check {
 /// 2c. Which model covers the checked file; `owners` = its owning Bazel targets (`None` = no index).
 pub fn coverage(root: &str, file: &str, owners: Option<Vec<String>>) -> Check {
     let t0 = Instant::now();
-    let mut facts = vec![Fact::Path("file", Hashed::of(file))];
+    let kind = file_kind(file);
+    if kind != "source" {
+        // 0.2.1: a project view, BUILD/.bzl file or document has no owning target by nature (the user's focused
+        // dts/.bazelproject was reported as NO_OWNING_TARGET FAIL).
+        return Check::new("Coverage of the checked file", Status::Skip, "COVERAGE_NOT_A_SOURCE", t0)
+            .fact(Fact::Path("file", Hashed::of(file)))
+            .fact(Fact::Code("file_kind", kind))
+            .detail(format!(
+                "file {file}: a {} file, not a source of a Bazel target; focus a source file to check its coverage",
+                kind.replace('_', " ")
+            ));
+    }
+    let mut facts = vec![Fact::Path("file", Hashed::of(file)), Fact::Code("file_kind", kind)];
     let mut d = vec![format!("file {file}")];
     let mut covered_any = false;
     // (code, text)
@@ -863,6 +951,11 @@ pub fn coverage(root: &str, file: &str, owners: Option<Vec<String>>) -> Check {
     c.facts = facts;
     c.detail = d;
     c
+}
+
+/// What the checked file is (gd_proto::methods::self_check_file_kind).
+pub fn file_kind(file: &str) -> &'static str {
+    gd_proto::methods::self_check_file_kind(file)
 }
 
 /// The Go load mode gopls asks for (name, files, compiled files, imports, deps, sizes, module, embed files).
@@ -1340,6 +1433,15 @@ fn run_probe(root: &str, file: Option<&str>, cmd: std::process::Command, init: V
     pr
 }
 
+/// Whether a server error says that another process holds its database or cache (RocksDB `LOCK`, IntelliJ's
+/// "Another process holds the database", a locked system directory).
+fn cache_locked(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("another process holds")
+        || t.contains("lock: resource temporarily unavailable")
+        || t.contains("is locked by")
+}
+
 /// 4. A headless server's result.
 pub fn server_check(server: Server, pr: &Probe, root: &str) -> Check {
     let t0 = Instant::now();
@@ -1357,9 +1459,16 @@ pub fn server_check(server: Server, pr: &Probe, root: &str) -> Check {
         c
     };
     if let Some(e) = &pr.start_error {
+        if cache_locked(e) || pr.messages.iter().any(|(_, m)| cache_locked(m)) {
+            // 0.2.1: the IDE's own kotlin-lsp holds its per-workspace index; the headless check is not the place to
+            // fight it (the user's 0.2.0 report said "Reinstall the server").
+            return Check::new(title, Status::Skip, "SERVER_CACHE_IN_USE", t0)
+                .detail(format!("not probed: the IDE's running server holds its cache ({e})"))
+                .hint("The IDE's server is running and holds its cache: nothing to fix; close the project in the IDE to probe headless");
+        }
         return Check::new(title, Status::Fail, "SERVER_DID_NOT_START", t0)
             .detail(format!("did not start: {e}"))
-            .hint("Reinstall the server from the IDE's language-server status");
+            .hint("See the detail in Open report; if the server's files are damaged, reinstall it from the IDE's language-server status");
     }
     let base = |status, code| {
         Check::new(title, status, code, t0)
@@ -1469,6 +1578,16 @@ fn jvm_servers(root: &str, file: Option<&str>, out: &mut Vec<Check>) {
         let sys = std::env::temp_dir().join(format!("gd-selfcheck-kotlin-{}", gd_proto::paths::hash16(root)));
         let mut cmd = std::process::Command::new(&bin);
         cmd.arg("--stdio").arg(format!("--system-path={}", sys.display()));
+        // 0.2.1: kotlin-lsp keeps its per-workspace index under the user's caches
+        // (~/Library/Caches/JetBrains/IntelliJServer/workspaces/<id>/…) even with --system-path, where the IDE's
+        // running kotlin-lsp holds the RocksDB LOCK. A private home (user.home, HOME, XDG_CACHE_HOME) moves those
+        // caches out of its way.
+        let home = sys.join("home");
+        let _ = std::fs::create_dir_all(home.join(".cache"));
+        let opts = std::env::var("JAVA_TOOL_OPTIONS").unwrap_or_default();
+        cmd.env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("JAVA_TOOL_OPTIONS", format!("{opts} -Duser.home={}", home.display()).trim());
         let f = file.filter(|_| ext == "kt");
         let pr = run_probe(root, f, cmd, Value::Null, false);
         out.push(server_check(Server::KotlinLsp, &pr, root));
@@ -1481,15 +1600,60 @@ fn jvm_servers(root: &str, file: Option<&str>, out: &mut Vec<Check>) {
 }
 
 /// The fixed form of a nudge result the plugin recorded (`kotlin-lsp intellij/reloadWorkspace: acknowledged`).
-fn nudge_outcome(n: &str) -> &'static str {
-    let o = n.rsplit_once(": ").map_or("", |(_, o)| o);
+pub fn nudge_outcome(n: &str) -> &'static str {
+    if let Some(ps) = n.strip_prefix("project structure: ") {
+        return structure_outcome(ps);
+    }
+    let o = n.split_once(": ").map_or("", |(_, o)| o);
+    let lower = o.to_ascii_lowercase();
     match o {
         "sent" => "sent",
         "acknowledged" => "acknowledged",
         _ if o.starts_with("not running") => "not_running",
         _ if o.starts_with("not sent") => "not_sent",
+        // The host's "not found" for a server that is not running (0.2.0 reported it as an error).
+        _ if lower.contains("not running") || lower.starts_with("not found") || lower.contains("no running") => {
+            "not_running"
+        }
         _ => "error",
     }
+}
+
+/// The outcome of a Project Structure line (`plugin/src/structure.rs` `Outcome::line`).
+fn structure_outcome(s: &str) -> &'static str {
+    match s {
+        _ if s.starts_with("applied") => "applied",
+        _ if s.starts_with("not sent") => "not_sent",
+        _ if s.starts_with("no model") => "no_model",
+        _ if s.starts_with("unchanged") => "unchanged",
+        _ if s.starts_with("cleared") => "cleared",
+        _ if s.starts_with("not applied") => "error",
+        _ => "other",
+    }
+}
+
+/// The counts of an applied Project Structure line: `applied (26 roots, 8 excluded, 450 libraries, 1 modules, module
+/// JDK left to the IDE)` → facts (numbers and a fixed `jdk` word only).
+fn structure_facts(s: &str) -> Vec<Fact> {
+    let mut out = Vec::new();
+    let inner = s.split_once('(').and_then(|(_, r)| r.rsplit_once(')')).map_or("", |(i, _)| i);
+    for part in inner.split(", ") {
+        let mut w = part.split_whitespace();
+        if let (Some(n), Some(k)) = (w.next().and_then(|n| n.parse::<i64>().ok()), w.next()) {
+            let key = match k {
+                "roots" => "roots",
+                "excluded" => "excluded",
+                "libraries" => "libraries",
+                "modules" => "modules",
+                _ => continue,
+            };
+            out.push(Fact::Num(key, n));
+        }
+    }
+    if s.starts_with("applied") {
+        out.push(Fact::Code("jdk", if inner.contains("module JDK left to the IDE") { "ide" } else { "module" }));
+    }
+    out
 }
 
 /// 5. The plugin's nudge results.
@@ -1501,6 +1665,14 @@ pub fn nudges(list: &[String]) -> Check {
     }
     let mut c = Check::new(TITLE, Status::Info, "NUDGES_SENT", t0).fact(num("count", list.len()));
     for n in list {
+        if let Some(ps) = n.strip_prefix("project structure: ") {
+            c = c.fact(Fact::Line("project_structure")).fact(Fact::Code("outcome", structure_outcome(ps)));
+            for f in structure_facts(ps) {
+                c = c.fact(f);
+            }
+            c = c.detail(n.clone());
+            continue;
+        }
         let server = SELF_CHECK_SERVERS.iter().find(|s| n.split(' ').next() == Some(**s)).copied().unwrap_or("other");
         c = c.fact(Fact::Line(server)).fact(Fact::Code("outcome", nudge_outcome(n))).detail(n.clone());
     }
@@ -1538,7 +1710,25 @@ pub fn render_full(checks: &[Check], p: &SelfCheckParams, root: &str) -> String 
 fn summary(checks: &[Check], p: &SelfCheckParams) -> String {
     let pass = checks.iter().filter(|c| c.status == Status::Pass).count();
     let fail = checks.iter().filter(|c| c.status == Status::Fail).count();
-    format!("{pass} passed, {fail} failed, {} checks{}\n\n", checks.len(), if p.active { "" } else { " (quick)" })
+    format!(
+        "{}{pass} passed, {fail} failed, {} checks{}\n\n",
+        run_line(p),
+        checks.len(),
+        if p.active { "" } else { " (quick)" }
+    )
+}
+
+/// The report's run line (0.2.1): versions and the run time as milliseconds since the epoch, which the plugin turns
+/// into an age ("ran 7 min ago") when it opens or copies the report, so a copied report never carries a clock time
+/// and an old report is recognised as old (`gd_proto::methods::SELF_CHECK_RUN_PREFIX`).
+fn run_line(p: &SelfCheckParams) -> String {
+    format!(
+        "{}plugin={} daemon={} ran_at_ms={}\n",
+        gd_proto::methods::SELF_CHECK_RUN_PREFIX,
+        Version::of(&p.plugin_version).0,
+        Version::of(env!("CARGO_PKG_VERSION")).0,
+        crate::config::now_ms()
+    )
 }
 
 fn fact_text(f: &Fact) -> String {
@@ -1596,6 +1786,91 @@ pub fn render_shareable(checks: &[Check], p: &SelfCheckParams) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The user's 0.2.0 report: the IDE's kotlin-lsp held its RocksDB LOCK and the headless check failed with "Reinstall
+    /// the server". That is a SKIP now.
+    #[test]
+    fn a_cache_held_by_the_ides_server_is_skipped() {
+        let pr = Probe {
+            start_error: Some(
+                "initialize failed: Another process holds the database /u/Library/Caches/JetBrains/IntelliJServer/\
+                 workspaces/abc/index/kotlin-server/rocks/v667/LOCK"
+                    .into(),
+            ),
+            ..Default::default()
+        };
+        let c = server_check(Server::KotlinLsp, &pr, "/r");
+        assert_eq!((c.status, c.code), (Status::Skip, "SERVER_CACHE_IN_USE"));
+        let pr = Probe { start_error: Some("No such file or directory".into()), ..Default::default() };
+        let c = server_check(Server::KotlinLsp, &pr, "/r");
+        assert_eq!((c.status, c.code), (Status::Fail, "SERVER_DID_NOT_START"));
+        assert!(!c.hint.starts_with("Reinstall"));
+    }
+
+    #[test]
+    fn coverage_of_non_source_files_is_skipped_with_their_kind() {
+        for (f, kind) in [
+            ("dts/.bazelproject", "project_view"),
+            ("a/BUILD.bazel", "build"),
+            ("tools/defs.bzl", "build"),
+            ("README.md", "other"),
+        ] {
+            let c = coverage("/nonexistent", f, Some(Vec::new()));
+            assert_eq!((c.status, c.code), (Status::Skip, "COVERAGE_NOT_A_SOURCE"), "{f}");
+            let txt = render_shareable(std::slice::from_ref(&c), &SelfCheckParams::default());
+            assert!(txt.contains(&format!("file_kind={kind}")), "{txt}");
+        }
+        let c = coverage("/nonexistent", "a/Main.java", Some(Vec::new()));
+        assert_eq!((c.status, c.code), (Status::Fail, "NO_OWNING_TARGET"));
+        assert!(c.facts.contains(&Fact::Code("file_kind", "source")));
+    }
+
+    /// The user's 0.2.0 shareable report rendered a Project Structure success as "other: outcome=error" and a jdtls
+    /// that was not running as "jdtls: outcome=error". The shareable and the full rendering agree on every nudge kind.
+    #[test]
+    fn shareable_nudges_agree_with_the_full_report() {
+        let cases = [
+            (
+                "project structure: applied (26 roots, 8 excluded, 450 libraries, 1 modules, module JDK left to the IDE)",
+                "project_structure",
+                "applied",
+            ),
+            (
+                "project structure: applied (3 roots, 2 excluded, 1 libraries, 1 modules)",
+                "project_structure",
+                "applied",
+            ),
+            (
+                "project structure: not sent (no project.structure grant; the files are the model)",
+                "project_structure",
+                "not_sent",
+            ),
+            ("project structure: not applied (refused as invalid)", "project_structure", "error"),
+            ("project structure: no model yet", "project_structure", "no_model"),
+            ("jdtls java/projectConfigurationUpdate: not running", "jdtls", "not_running"),
+            ("jdtls java/projectConfigurationUpdate: not found: language server jdtls", "jdtls", "not_running"),
+            ("jdtls java/projectConfigurationUpdate: sent", "jdtls", "sent"),
+            ("kotlin-lsp intellij/reloadWorkspace: acknowledged", "kotlin-lsp", "acknowledged"),
+            ("kotlin-lsp intellij/reloadWorkspace: not running (reads it at start)", "kotlin-lsp", "not_running"),
+            ("kotlin-lsp intellij/reloadWorkspace: not sent (no lsp:kotlin-lsp grant)", "kotlin-lsp", "not_sent"),
+            ("kotlin-lsp intellij/reloadWorkspace: failed: timeout", "kotlin-lsp", "error"),
+        ];
+        let list: Vec<String> = cases.iter().map(|(n, _, _)| n.to_string()).collect();
+        let c = nudges(&list);
+        let p = SelfCheckParams::default();
+        let txt = render_shareable(std::slice::from_ref(&c), &p);
+        let md = render_full(std::slice::from_ref(&c), &p, "/work/ws");
+        for (n, line, outcome) in cases {
+            assert!(txt.contains(&format!("- {line}: outcome={outcome}")), "{n} → {line}/{outcome} in\n{txt}");
+            assert!(md.contains(n), "{n}");
+        }
+        assert!(!txt.contains("other:"), "{txt}");
+        assert!(
+            txt.contains("project_structure: outcome=applied roots=26 excluded=8 libraries=450 modules=1 jdk=ide"),
+            "{txt}"
+        );
+        assert!(txt.contains("modules=1 jdk=module"), "{txt}");
+    }
 
     #[test]
     fn versions_and_hashes_carry_no_names() {
@@ -1725,8 +2000,17 @@ mod tests {
             reason: "SentinelLabelTarget over the cap".into(),
             ..Default::default()
         });
-        checks.push(last_sync(&lsp));
-        checks.push(model_files(&root));
+        checks.push(last_sync(&lsp, None));
+        checks.push(last_sync(&gd_sync::config::LspState::default(), Some(452_156)));
+        checks.push(model_files(&root, &[]));
+        checks.push(model_files(
+            &root,
+            &[
+                "user_owned:.classpath".into(),
+                "no_jvm_targets_in_scope".into(),
+                "user_owned:SentinelFileName.toml".into(),
+            ],
+        ));
         let owners = Some(vec!["//PaymentsBackend:SentinelLabelTarget".to_string(), "@SentinelRepoName//:x".into()]);
         checks.push(coverage(&root, "PaymentsBackend/src/LedgerEntry.java", owners.clone()));
         checks.push(coverage(&root, "PaymentsBackend/SentinelTargetKind/Ledger.kt", owners.clone()));

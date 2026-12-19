@@ -561,6 +561,8 @@ pub fn requests() -> Vec<Sample> {
                 nudges: vec![],
             },
         ),
+        p::<m::BazelLock>("", m::RootRef { root: s("/src/mono/app") }),
+        p::<m::BazelInterrupt>("", m::BazelInterruptParams { root: s("/src/mono/app"), pid: 3561 }),
         p::<m::IndexRepo>("", m::IndexRepoParams { root: s("/src/mono/app"), repo: s("@rules_java") }),
         p::<m::DiagnosticsGet>(
             "",
@@ -901,6 +903,18 @@ pub fn replies() -> Vec<Sample> {
         r::<m::GensrcCheck>("", vec![s("//java/apt:values")]),
         r::<m::BuildGenerated>("", 21),
         r::<m::SelfCheckStart>("", 22),
+        r::<m::BazelLock>(
+            "",
+            Some(m::BazelLockHolder {
+                pid: 3561,
+                ours: false,
+                job_title: String::new(),
+                helper: false,
+                command: s("bazel build //svc/..."),
+                held_ms: Some(65_000),
+            }),
+        ),
+        r::<m::BazelInterrupt>("", ()),
         r::<m::ModelFiles>(
             "",
             vec![

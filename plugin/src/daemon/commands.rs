@@ -79,6 +79,23 @@ pub fn run(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) 
         _ => {}
     }
     let root = root_of(ctx)?;
+    // 0.2.1: a command decides a pending engine choice first (it may start `ensure`), and one that only the daemon can
+    // run says why there is none instead of failing with "not connected to gleisdreieck-daemon".
+    if id != cmd::CONNECT && id != cmd::RESTART {
+        super::advance_pending(p, ctx, &root);
+    }
+    if let Some(what) = daemon_only(id)
+        && !connected(p, &root)
+    {
+        let starting = super::decision_pending(p, &root);
+        let reason = match mode(p, &root) {
+            Mode::Fallback(r) => Some(r),
+            _ => None,
+        };
+        let n = messages::needs_daemon_notice(what, reason.as_ref(), starting);
+        crate::effects::notify(Some(&root), true, n.level, &n.title, &n.body, &n.actions);
+        return Ok(None);
+    }
     let mut budget = IpcBudget::command();
     match id {
         cmd::CONNECT => connect(p, &root, ctx, &mut budget),
@@ -134,6 +151,44 @@ pub fn run(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) 
     }
 }
 
+/// 0.2.1: a busy daemon ("too many requests in flight", a timeout of the command's 1 s while a long Bazel command
+/// holds it) is not a failure: one notification says to try again, the command returns quietly.
+fn busy_notice(root: &str, e: &super::client::CallError) -> bool {
+    if !super::client::is_transient(e) {
+        return false;
+    }
+    crate::effects::notify(
+        Some(root),
+        true,
+        gd_engine::Level::Info,
+        "gleisdreieck-daemon is busy",
+        "It is working on a long request (a sync or a queued Bazel command) and did not answer within a second. \
+         Try again in a moment; the status bar shows when it is done.",
+        &[gd_engine::UiAction::new("Daemon status", cmd::STATUS)],
+    );
+    true
+}
+
+fn busy_or_err(root: &str, e: super::client::CallError) -> Result<Option<String>, Error> {
+    if busy_notice(root, &e) { Ok(None) } else { Err(Error::Failed(e.to_string())) }
+}
+
+/// The user-facing name of a command only the daemon can run (`None`: the command works without one).
+fn daemon_only(id: &str) -> Option<&'static str> {
+    Some(match id {
+        cmd::LOG => "Show Daemon Log",
+        cmd::ENABLE_ANALYSIS => "Enable Analysis",
+        cmd::INDEX_REBUILD => "Rebuild Index",
+        cmd::SUGGEST_SCOPE => "Suggest Scope",
+        cmd::BUILD_GENERATED => "Build generated sources",
+        _ => return None,
+    })
+}
+
+fn connected(p: &mut Gleisdreieck, root: &str) -> bool {
+    link(p, root).client.as_ref().is_some_and(|c| c.with(|c| c.ready()))
+}
+
 fn client_of(p: &mut Gleisdreieck, root: &str) -> Result<super::Client, Error> {
     link(p, root)
         .client
@@ -155,7 +210,7 @@ fn job<M: gd_proto::Method<Reply = gd_proto::JobId>>(
     want_tick(p, root, ctx, super::TICK_FAST_MS);
     match r {
         Ok(job) => Ok(Some(job.to_string())),
-        Err(e) => Err(Error::Failed(e.to_string())),
+        Err(e) => busy_or_err(root, e),
     }
 }
 
@@ -189,7 +244,7 @@ pub fn configure_go(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> Resul
             crate::effects::notify(Some(root), true, level, title, &body, &actions);
             Ok(None)
         }
-        Err(e) => Err(Error::Failed(e.to_string())),
+        Err(e) => busy_or_err(root, e),
     }
 }
 
@@ -223,7 +278,7 @@ pub fn self_check(
             crate::effects::notify(Some(root), true, Level::Warning, "Self-check not started", &body, &actions);
             Ok(None)
         }
-        Err(e) => Err(Error::Failed(e.to_string())),
+        Err(e) => busy_or_err(root, e),
     }
 }
 
@@ -251,6 +306,7 @@ fn connect(
     ctx: &Invocation,
     budget: &mut IpcBudget,
 ) -> Result<Option<String>, Error> {
+    let not_on_path_shown = bootstrap::notice_shown(p, root, &crate::state::FallbackReason::NotOnPath);
     {
         let l = link(p, root);
         l.stopped = false;
@@ -284,6 +340,24 @@ fn connect(
         // The silent small-repository fallback does not answer an explicit "Connect to daemon".
         let n = messages::not_installed_notice();
         crate::effects::notify(Some(root), true, n.level, &n.title, &n.body, &n.actions);
+    }
+    let reason = crate::state::FallbackReason::NotOnPath;
+    if mode(p, root) == Mode::Fallback(reason.clone())
+        && not_on_path_shown
+        && let Some(n) = messages::fallback_notice(&reason, large)
+    {
+        // Shown once per root by the fallback; an explicit "Connect to daemon" answers again.
+        crate::effects::notify(Some(root), true, n.level, &n.title, &n.body, &n.actions);
+    }
+    if !matches!(mode(p, root), Mode::Fallback(_) | Mode::Daemon) {
+        crate::effects::notify(
+            Some(root),
+            true,
+            gd_engine::Level::Info,
+            "Connecting to gleisdreieck-daemon",
+            "The daemon is starting for this workspace; the status bar shows when it is connected.",
+            &[],
+        );
     }
     Ok(Some(format!("{:?}", mode(p, root))))
 }
@@ -417,9 +491,12 @@ fn status(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Op
 fn log(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Option<String>, Error> {
     let client = client_of(p, root)?;
     let after = link(p, root).log_offset;
-    let page = client
+    let page = match client
         .with(|c| c.call::<m::DaemonLog>(&m::LogParams { after_offset: after, max_bytes: LOG_PAGE }, budget))
-        .map_err(|e| Error::Failed(e.to_string()))?;
+    {
+        Ok(v) => v,
+        Err(e) => return busy_or_err(root, e),
+    };
     link(p, root).log_offset = page.next;
     out(&page.text);
     if !page.eof {
@@ -439,9 +516,12 @@ fn suggest_scope(
     let files = ws_paths(p, root, ctx, arg);
     let from =
         if files.is_empty() { gd_proto::ScopeFrom::WorkingSet } else { gd_proto::ScopeFrom::OpenFiles { files } };
-    let s = client
+    let s = match client
         .with(|c| c.call::<m::ScopeSuggest>(&m::ScopeSuggestParams { root: root.to_string(), from }, budget))
-        .map_err(|e| Error::Failed(e.to_string()))?;
+    {
+        Ok(v) => v,
+        Err(e) => return busy_or_err(root, e),
+    };
     out(&format!(
         "[gleisdreieck] suggested project view (≈ {} targets, analysis closure ≈ {}):\n{}\n",
         messages::thousands(s.targets_estimate),
@@ -453,16 +533,79 @@ fn suggest_scope(
 
 fn cancel(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Option<String>, Error> {
     let client = client_of(p, root)?;
-    let jobs = client
-        .with(|c| c.call::<m::JobList>(&m::JobListParams { root: Some(root.to_string()) }, budget))
-        .map_err(|e| Error::Failed(e.to_string()))?;
+    // 0.2.1: the command that holds the Bazel lock may not be ours (the user saw "queued behind another Bazel
+    // command (pid 3561)"): name it and offer to interrupt it (SIGINT, as Ctrl-C in a terminal).
+    let holder = client
+        .with(|c| c.call::<m::BazelLock>(&m::RootRef { root: root.to_string() }, budget))
+        .ok()
+        .flatten()
+        .filter(|h| !h.ours);
+    if let Some(h) = holder {
+        let held = h.held_ms.map(|ms| format!(", running for {}", age_text(ms))).unwrap_or_default();
+        let who = if h.helper {
+            "a gleisdreieck helper (the Go packages driver that gopls runs)"
+        } else {
+            "a Bazel command the IDE did not start (a terminal, a script or another tool)"
+        };
+        let ok = host::confirm(
+            "Interrupt the Bazel command holding the lock?",
+            &format!(
+                "pid {}{held}:\n{}\n\nIt is {who}. Interrupting sends it Ctrl-C (SIGINT): Bazel stops that command and \
+                 keeps its server; the IDE's queued work runs next.",
+                h.pid, h.command
+            ),
+        )?;
+        if !ok {
+            return Ok(None);
+        }
+        let mut b = IpcBudget::command();
+        let params = m::BazelInterruptParams { root: root.to_string(), pid: h.pid };
+        return match client.with(|c| c.call::<m::BazelInterrupt>(&params, &mut b)) {
+            Ok(()) => {
+                crate::effects::notify(
+                    Some(root),
+                    true,
+                    gd_engine::Level::Info,
+                    "Bazel command interrupted",
+                    &format!("Sent Ctrl-C to the Bazel client pid {}; Bazel stops it within a few seconds.", h.pid),
+                    &[],
+                );
+                Ok(Some(h.pid.to_string()))
+            }
+            Err(e) => busy_or_err(root, e),
+        };
+    }
+    let jobs = match client.with(|c| c.call::<m::JobList>(&m::JobListParams { root: Some(root.to_string()) }, budget)) {
+        Ok(v) => v,
+        Err(e) => return busy_or_err(root, e),
+    };
     let Some(job) = jobs.iter().find(|j| j.started_ms.is_some()).or(jobs.first()).map(|j| j.job) else {
+        crate::effects::notify(
+            Some(root),
+            true,
+            gd_engine::Level::Info,
+            "No Bazel command is running",
+            "Nothing of this project runs or waits in gleisdreieck-daemon, and no other Bazel command holds the lock.",
+            &[],
+        );
         return Ok(None);
     };
     client.with(|c| {
         let _ = c.send::<m::JobCancel>(&m::JobRef { job }, Purpose::Other(root.to_string(), "job"), budget);
     });
     Ok(Some(job.to_string()))
+}
+
+/// `65 000` → `1 min 5 s`.
+fn age_text(ms: u64) -> String {
+    let s = ms / 1000;
+    if s < 120 {
+        format!("{s} s")
+    } else if s < 7200 {
+        format!("{} min {} s", s / 60, s % 60)
+    } else {
+        format!("{} h", s / 3600)
+    }
 }
 
 #[cfg(test)]

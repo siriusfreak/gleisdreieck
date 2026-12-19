@@ -18,13 +18,16 @@
 #   reopen   `gleisdreieck-daemon stop`, `ensure` again, daemon-e2e reopen: index served at once, base unchanged (no
 #            full T1), sync state, run configurations and model-file ownership survive (§13.3 item 3, U-30), and
 #            `@rules_java//` completes at once without indexing the repository again
+#   nested   (ws-multilang, 0.2.1) daemon-e2e nested: a project view below the root (team/ide/.bazelproject) chosen
+#            during the session (root.update), stale in-IDE model files without an ownership record: Sync writes the
+#            JVM model for the view; the self-check names the view and fails loudly for a view without JVM targets
 #   scale    (with --gen) end-to-end Ref run on a generated workspace (`cargo xtask gen-scale … --emit
 #            workspace,query-ndjson`): daemon-e2e scale — first full T1, Sync of the whole workspace with an
 #            editor-class probe running, then the WP27 search/owners/lookup suite; results TSV for `daemon-e2e bench
 #            report` (§12.1 WP31 Ref: "R100k end-to-end sync + search + owners")
 #
 # Usage: scripts/e2e-daemon.sh [options] [multilang|minimal|all]...       (default: multilang; none with --gen)
-#   --only LIST           scenarios (comma list of e2e,reopen)
+#   --only LIST           scenarios (comma list of e2e,reopen,nested)
 #   --work DIR            scratch root (default /tmp/gd-e2e-daemon; HOME=<work>/home must stay ≤ 54 characters)
 #   --output-user-root D  Bazel --output_user_root (default <work>/bazel)
 #   --repository-cache D  Bazel --repository_cache for the copies (default: none; e.g. a clone of a warm cache)
@@ -235,6 +238,14 @@ run_ws() {
     "$BIN/daemon-e2e" reopen --socket "$socket" --workspace "$copy" --previous "$out/e2e/report.json" \
       --out "$out/reopen" ${ext:+--external "$ext"} 2>&1 | tee "$out/reopen.log" || rc=$?
     if ((rc == 0)); then pass "$ws reopen"; else fail "$ws reopen" "daemon-e2e exit $rc (see $out/reopen.log)"; fi
+  fi
+  if wanted nested && [[ "$ws" == ws-multilang ]]; then
+    log "$ws: a project view below the root, chosen during the session (0.2.1)"
+    socket="$(ensure_daemon "$copy" "$out/ensure3.json")" || { fail "$ws nested" "ensure failed"; return; }
+    rc=0
+    "$BIN/daemon-e2e" nested --socket "$socket" --workspace "$copy" --seed "$exp" --out "$out/nested" \
+      --timeout-s "$TIMEOUT" 2>&1 | tee "$out/nested.log" || rc=$?
+    if ((rc == 0)); then pass "$ws nested"; else fail "$ws nested" "daemon-e2e exit $rc (see $out/nested.log)"; fi
   fi
   if ((!KEEP)); then
     launcher stop --project "$copy" > /dev/null 2>&1 || true

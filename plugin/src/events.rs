@@ -669,6 +669,7 @@ pub fn on_project_closed(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) {
     p.exported.forget(&root);
     p.ui.forget(&root);
     p.build_index.forget(&root);
+    p.nav_budget.forget_root(&root);
     p.world_cache.forget_root(&root);
     crate::structure::forget(&root);
     crate::hostio::forget_root(&root);

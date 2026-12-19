@@ -170,8 +170,17 @@ fn action_commands() {
     let mut io = crate::hostio::SdkHostIo::new(&p.caps);
     let meta = gd_engine::persist::Meta::load(&mut io, ROOT).unwrap();
     assert_eq!(meta.onboarding.get("daemon.keep_in_ide"), Some(&true));
-    // Without a connection the daemon commands fail clearly; status still answers.
-    assert!(run(&mut p, cmd::LOG, &ctx, None).is_err());
+    // Without a connection a daemon-only command says why in a notification (0.2.1: no "not connected" error that
+    // the window may not show); status still answers.
+    assert!(run(&mut p, cmd::LOG, &ctx, None).unwrap().is_none());
+    let n = host.notifications();
+    let last = n.last().expect("a notification");
+    assert!(last.title.contains("Show Daemon Log needs gleisdreieck-daemon"), "{last:?}");
+    for c in [cmd::INDEX_REBUILD, cmd::SUGGEST_SCOPE, cmd::ENABLE_ANALYSIS, cmd::BUILD_GENERATED] {
+        let before = host.notifications().len();
+        assert!(run(&mut p, c, &ctx, Some("//a:b")).unwrap().is_none(), "{c}");
+        assert_eq!(host.notifications().len(), before + 1, "{c}: visible feedback");
+    }
     assert!(run(&mut p, cmd::STATUS, &ctx, None).unwrap().is_some());
 }
 

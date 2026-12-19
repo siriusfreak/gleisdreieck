@@ -269,6 +269,20 @@ pub enum Ownership {
     User,
 }
 
+/// Whether `text`, the current content of the generated file `rel` (root-relative), still carries this generator's
+/// "generated … do not edit" mark: `.project`, `.classpath`, the JDT preferences, `workspace.json`,
+/// `java-analyzer.toml`; never `pyrightconfig.json` (no mark; merged instead). Since 0.2.1 a sync rewrites such a
+/// file even when its ownership record is missing or differs ([`ownership`] = `User`): the mark says it is ours. A
+/// file whose mark the user removed stays theirs.
+pub fn carries_mark(rel: &str, text: &str) -> bool {
+    match rel.rsplit('/').next().unwrap_or(rel) {
+        ".project" | ".classpath" | "org.eclipse.jdt.core.prefs" => text.contains(GENERATED_MARK),
+        "workspace.json" => kotlin_lsp::looks_generated(text),
+        "java-analyzer.toml" => java_analyzer::looks_generated(text),
+        _ => false,
+    }
+}
+
 /// `fnv1a64` of the last write decides whether the current file is still ours: absent → [`Ownership::Absent`]; equal
 /// to the recorded hash → [`Ownership::Ours`]; otherwise (changed, or no record) → [`Ownership::User`].
 pub fn ownership(current: Option<&str>, last_written_hash: Option<u64>) -> Ownership {

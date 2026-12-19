@@ -296,6 +296,16 @@ impl Wiring {
         let c = self.ctx.clone();
         table.register::<m::JobList, _>(move |_cx, p| Ok(job_list(&c, p.root.as_deref())));
         let c = self.ctx.clone();
+        table.register::<m::BazelLock, _>(move |cx, p| {
+            root_consent(cx, &p.root)?;
+            super::bazel_lock::holder(&c, &p.root)
+        });
+        let c = self.ctx.clone();
+        table.register::<m::BazelInterrupt, _>(move |cx, p| {
+            bazel_consent(cx, &p.root)?;
+            super::bazel_lock::interrupt(&c, &p.root, p.pid)
+        });
+        let c = self.ctx.clone();
         table.register::<m::JobCancel, _>(move |_cx, p| {
             cancel_job(&c, p.job);
             Ok(())
@@ -620,6 +630,10 @@ fn model_write(c: &Ctx, session: u64, consent: &RootConsent, files: &[gd_proto::
         return Ok(job);
     }
     let rep = t2::write_model_files(c, &root, &saved.model, &saved.prefix, want);
+    if rep.errors.is_empty() {
+        // The explicit write replaced what the last sync had to leave alone.
+        let _ = c.update_meta(&root, |m| m.model_skip.retain(|s| !s.starts_with("user_owned:") && s != "write_error"));
+    }
     for l in rep.log_lines() {
         c.output(job, to.clone(), &format!("[gleisdreieck] {l}\n"));
     }
@@ -726,6 +740,12 @@ fn shutdown(c: &Ctx) {
     }
 }
 
+/// Whether the daemon has never committed a sync of `root`.
+fn meta_never_synced(c: &Ctx, root: &str) -> bool {
+    let m = c.meta(root);
+    m.last_sync_ms.is_none() && m.lsp.generation == 0
+}
+
 /// The server extension of WP24b.
 pub struct SyncExtension {
     ctx: Arc<Ctx>,
@@ -800,6 +820,26 @@ impl Extension for SyncExtension {
                     Some("t2-resume"),
                 );
             }
+        }
+        // 0.2.1: switched from the in-IDE engine to the daemon: the language-server files are the in-IDE engine's
+        // and the daemon has no sync state (its self-check said SYNC_NEVER_RAN). Offer the first daemon sync once
+        // (never started by itself: a large repository is never synced automatically, D26).
+        if meta_never_synced(c, &root)
+            && let Some(age) = super::selfcheck::model_files_age(&root)
+            && !c.with_root(&root, |e| std::mem::replace(&mut e.first_sync_offered, true))
+        {
+            c.notify(
+                Audience::Root(root.clone()),
+                Level::Info,
+                "No sync with gleisdreieck-daemon yet",
+                &format!(
+                    "The language-server files of this project were written by the in-IDE engine ({}). Sync once \
+                     with the daemon so that they follow its index and Bazel's current configuration.",
+                    super::selfcheck::ago(age)
+                ),
+                vec![super::action("Sync", "sync")],
+                Some("daemon-first-sync"),
+            );
         }
         // docs/DESIGN-v4-lsp.md §1.4: a model of an older version needs a sync; the options are checked once per
         // daemon run (no Bazel command unless the rc files or the lockfile changed since the sync).

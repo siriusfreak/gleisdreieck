@@ -1,0 +1,13 @@
+{
+  "ag": 7,
+  "e": 118,
+  "g": 42,
+  "r": {
+    "command": "bazel build //svc/...",
+    "held_ms": 65000,
+    "helper": false,
+    "job_title": "",
+    "ours": false,
+    "pid": 3561
+  }
+}

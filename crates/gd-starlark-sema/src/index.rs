@@ -12,8 +12,12 @@ use gd_label::{Label, PackageSpec, Repo, TargetSpec};
 use gd_starlark_syntax::ast::Expr;
 use gd_starlark_syntax::{FileKind, Parse, query};
 
-/// The host accepts at most 4 096 anchors per document (research note §16.3).
-const MAX_EDGES: usize = 4096;
+/// Most definitions + references of one document. OpenIDEA rejects a whole document with more than 4 096
+/// (`plugins::navigation::MAX_EDGES`, 0.1.61: "invalid navigation anchors"), and every anchor counts against the
+/// plugin's 200 000 associations per project: half of the host's bound is plenty for any hand-written file.
+pub const MAX_ANCHORS: usize = 2048;
+/// Longest key the host accepts (`plugins::navigation`: `key.len() > 1024` is invalid).
+pub const MAX_KEY_BYTES: usize = 1024;
 
 struct Own {
     /// `@@repo` (or `@@` for the main repository).
@@ -109,28 +113,34 @@ pub(crate) fn index_edges(p: &Parse, a: &Analysis, w: &dyn World) -> IndexEdges 
         }
     }
 
-    // References: load modules and symbols.
+    // References, most useful first: the load statements (modules and symbol names), label strings, then the reads
+    // of loaded symbols, up to [`MAX_ANCHORS`] in total with the definitions.
+    let mut loads = Vec::new();
+    let mut reads = Vec::new();
     for l in &a.loads {
         let Some((module, _, content)) = &l.module else { continue };
         let Some((mkey, mrange)) = label_key(&own, module, *content) else { continue };
-        out.references.push((mkey.clone(), mrange));
+        loads.push((mkey.clone(), mrange));
         for s in &l.symbols {
             if s.name.is_empty() {
                 continue;
             }
             let key = format!("{mkey}#{}", s.name);
-            out.references.push((key.clone(), s.name_content));
+            loads.push((key.clone(), s.name_content));
             if let Some(b) = s.binding {
                 for r in a.reads_of(b) {
-                    out.references.push((key.clone(), r.range));
+                    reads.push((key.clone(), r.range));
                 }
             }
         }
     }
-    // References: label-position strings (outside `name = …`, visibility and load statements).
-    let names: Vec<TextRange> =
-        query::top_level_calls(&p.file).iter().filter_map(|c| c.name).map(|n| n.range).collect();
-    let names: std::collections::HashSet<TextRange> = names.into_iter().collect();
+    // Label-position strings (outside `name = …`, visibility and load statements). A plain name (`"lib"`, `"a.go"`)
+    // counts only in a BUILD file and only when this file defines a target of that name: everything else is a
+    // source file, a URL, a checksum or some other string, and keys without a definition only cost the host's budget.
+    let calls = query::top_level_calls(&p.file);
+    let names: std::collections::HashSet<TextRange> = calls.iter().filter_map(|c| c.name).map(|n| n.range).collect();
+    let defined: std::collections::HashSet<&str> =
+        calls.iter().filter_map(|c| c.name.as_ref()).map(|n| n.value.as_str()).collect();
     let mut strings = Vec::new();
     util::for_each_expr(&p.file, &mut |e| {
         if let Expr::Str(s) = e {
@@ -139,8 +149,9 @@ pub(crate) fn index_edges(p: &Parse, a: &Analysis, w: &dyn World) -> IndexEdges 
     });
     // One pass for the argument contexts (a `string_at` per literal would be quadratic in the file size).
     let contexts = util::arg_string_contexts(&p.file);
+    let mut labels = Vec::new();
     for s in strings {
-        if out.references.len() >= MAX_EDGES {
+        if labels.len() >= MAX_ANCHORS {
             break;
         }
         if names.contains(&s.range) {
@@ -150,18 +161,35 @@ pub(crate) fn index_edges(p: &Parse, a: &Analysis, w: &dyn World) -> IndexEdges 
         if ctx.is_some_and(crate::nav::is_name_or_visibility) {
             continue;
         }
-        // Plain relative names count as labels only as call arguments (or list elements of arguments).
-        let looks_like_label =
-            s.value.starts_with("//") || s.value.starts_with('@') || s.value.starts_with(':') || ctx.is_some();
-        if !looks_like_label {
+        let v = s.value.as_str();
+        let explicit = v.starts_with("//") || v.starts_with('@') || v.starts_with(':');
+        let relative = ctx.is_some()
+            && kind == FileKind::Build
+            && (defined.contains(v) || (v.contains(':') && !v.contains("://")));
+        if !(explicit || relative) {
             continue;
         }
-        if let Some(e) = label_key(&own, &s.value, s.content_range) {
-            out.references.push(e);
+        if let Some(e) = label_key(&own, v, s.content_range) {
+            labels.push(e);
         }
     }
-    out.definitions.truncate(MAX_EDGES);
-    out.references.truncate(MAX_EDGES);
+    let mut seen = std::collections::HashSet::new();
+    let mut keep = |e: &(String, TextRange)| !e.0.is_empty() && e.0.len() <= MAX_KEY_BYTES && seen.insert(e.clone());
+    out.definitions.retain(&mut keep);
+    // Definitions first, but a quarter stays for references (a file's load statements at least).
+    out.definitions.truncate(MAX_ANCHORS - MAX_ANCHORS / 4);
+    let mut room = MAX_ANCHORS - out.definitions.len();
+    for group in [loads, labels, reads] {
+        for e in group {
+            if room == 0 {
+                break;
+            }
+            if keep(&e) {
+                out.references.push(e);
+                room -= 1;
+            }
+        }
+    }
     out.references.sort_by_key(|(_, r)| r.start);
     out
 }

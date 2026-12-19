@@ -1,11 +1,11 @@
 id = "gleisdreieck.bazel"
 name = "Bazel (gleisdreieck)"
-version = "0.2.0"
+version = "0.2.1"
 description = "Bazel for OpenIDEA: project sync with the IntelliJ aspect, targets tool window, run/test/debug with a test tree, gutters, build problems, and Starlark/.bazelproject/.bazelrc/.bazelversion editing. A port of JetBrains' hirschgarten."
 authors = ["gleisdreieck contributors"]
 license = "Apache-2.0"
 homepage = "https://github.com/siriusfreak/gleisdreieck"
-change-notes = "0.2.0 — requires OpenIDEA 0.1.61 or later (plugin API 1.24; older OpenIDEA keeps 0.1.6). Project Structure from the Bazel model (new optional permission project.structure): source, test, resource and generated folders, excluded bazel-* folders, Bazel's jars with sources under External Libraries, one module per classpath world. Find Usages and Rename across BUILD/WORKSPACE files and .bazelrc configs (--config uses) through OpenIDEA's index. macOS: the optional fs.read:/private/var/tmp grant is back, so the in-IDE engine reads Bazel's default output base again. Update gleisdreieck-daemon to 0.2.0 together with the plugin (brew upgrade or install.sh)."
+change-notes = "0.2.1 — fixes from a large monorepo (OpenIDEA 0.1.61 or later). Find Usages and Rename across BUILD files no longer overflow OpenIDEA's document index (200 000 anchors and 20 000 files per plugin and project): the indexer emits only labels (no file names, checksums or URLs) and keeps a budget with the synced directories and .bzl files first, so the IDE log is no longer flooded with \"navigation association limit reached\". A large .bzl file is no longer rejected as \"invalid navigation anchors\" (at most 4 096 anchors per file, every range checked). When OpenIDEA did not find gleisdreieck-daemon on its PATH as you allowed process:gleisdreieck-daemon, a notification says how to choose ~/.local/bin/gleisdreieck-daemon in Settings › Plugins; daemon-only commands explain why they cannot run, and Bazel: Run Self-Check runs its in-IDE checks without the daemon. Project Structure: a module JDK the IDE lists with the Bazel toolchain's version (new optional low-risk permission build.read), else left to the IDE, logged once. Daemon mode: a Sync rewrites the in-IDE engine's .classpath/workspace.json (Java and Kotlin navigation), Use This Project View takes effect at once, the Bazel command you are queued behind can be interrupted, a busy daemon no longer shows errors, the Go driver retries an interrupted Bazel once, and the self-check reports the project view, why a model file was not written and its own age. Update gleisdreieck-daemon to 0.2.1 together with the plugin; install.sh checks your login shell's PATH (--add-to-path)."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/bazel.svg"
 engines.openidea = "^1.24"
@@ -18,7 +18,7 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
             "fs.read:~/.cache/bazel", "fs.read:/private/var/tmp", "run.output", "clipboard", "editor.read", "lsp:jdtls",
             "lsp:kotlin-lsp", "lsp:java-analyzer", "lsp:gopls",
             "ipc:~/.cache/gleisdreieck/run/*", "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*", "process:gleisdreieck-daemon",
-            "process:chmod", "project.structure"]
+            "process:chmod", "project.structure", "build.read"]
 
 [capabilities.reasons]
 "process:bazel" = "Runs bazel (info, query, mod, build, test, run) for project sync, builds and run configurations."
@@ -38,6 +38,7 @@ optional = ["process:bazel", "process:bazelisk", "process:buildifier", "project.
 "ipc:$XDG_RUNTIME_DIR/gleisdreieck/*" = "Talks to gleisdreieck-daemon when your home directory is on a network filesystem (Linux)."
 "process:gleisdreieck-daemon" = "Starts gleisdreieck-daemon for the open Bazel workspace when it is not running yet."
 "project.structure" = "After every sync, gives OpenIDEA's Project Structure the Bazel model: source, test, resource and generated-source folders; excluded folders (bazel-*, .bazelbsp internals, project-view exclusions); Bazel's jars with source jars as libraries (External Libraries); one module per classpath world with its Java level and dependencies. In memory only, never written to .openidea/settings.toml, under your own settings; removed when the plugin is disabled. Without it the generated files stay the model."
+"build.read" = "Lists the JDKs OpenIDEA knows (only that list: build.sdks of kind jdk), so that Project Structure can give each module a JDK the IDE lists with the version of Bazel's Java toolchain. Without it the module JDK is left to the IDE when the toolchain's JDK is not one it lists."
 "process:chmod" = "Runs chmod (from PATH, usually /bin/chmod) to make the generated Go packages driver (.bazelbsp/gopackagesdriver.sh) executable when you click Configure Go or confirm Apply Recommended IDE Settings in a Go workspace (without the daemon), so that gopls can run it. Only that file, only on your click. Without it you run the chmod command yourself."
 
 # ---------------- languages ----------------
@@ -307,6 +308,10 @@ command = "jump-to-build"
 [[contributes.menus]]
 menu = "editor.context"
 command = "target-actions"
+[[contributes.menus]]
+menu = "editorTab.context"
+command = "load-project-view"
+when = "resourceExtname == .bazelproject || resourceFilename == .bazelproject"
 [[contributes.menus]]
 menu = "editorTab.context"
 command = "sync-path"

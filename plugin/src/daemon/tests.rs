@@ -302,8 +302,9 @@ fn ensure_fallback_codes() {
 #[test]
 fn ensure_start_errors() {
     let cases = [
-        // No daemon was ever seen: "not on PATH when allowed" means it is not installed (silent for small repos).
-        (Error::Failed(UNPINNED_HOST_TEXT.into()), FallbackReason::NotInstalled),
+        // No daemon was ever seen: "not on PATH when allowed" — not installed, or not on OpenIDEA's PATH (0.2.1: one
+        // notice with the way to choose the file).
+        (Error::Failed(UNPINNED_HOST_TEXT.into()), FallbackReason::NotOnPath),
         (Error::Failed("gleisdreieck-daemon changed since it was approved".into()), FallbackReason::PinChanged),
         (Error::Denied("process:gleisdreieck-daemon".into()), FallbackReason::NoProcessGrant),
         // The approved file was removed (stable 0.1.58: `pin.verify` → `Denied("<cap>: <path>: <io error>")`).
@@ -369,25 +370,27 @@ fn unpinned_is_installed_after_the_grant_only_when_a_daemon_was_seen() {
     h.tick();
     assert_eq!(h.mode(), Mode::Fallback(FallbackReason::Unpinned));
     drop(h);
-    // Nothing seen: not installed, no notice on a small repository, the tooltip says so.
+    // Nothing seen (the user's 0.2.0 log: installed in ~/.local/bin, which OpenIDEA's PATH lacked): one notice, also on
+    // a small repository, that says how to choose the file; the tooltip says so too.
     let mut h = H::new(&[IPC, PROC]);
     h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
     h.adopt();
     h.tick();
-    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotInstalled));
-    assert!(h.notices().is_empty(), "{:?}", h.notices());
-    assert!(engine_tooltip(&h.p, ROOT).ends_with("gleisdreieck-daemon is not installed"));
-    // "Connect to daemon" answers with the not-installed notice: [Install instructions] [Open permissions].
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotOnPath));
+    let n = messages::fallback_notice(&FallbackReason::NotOnPath, false).unwrap();
+    assert_eq!(h.notices(), [(n.title.clone(), n.body.clone())]);
+    assert!(n.body.contains("Choose executable") && n.body.contains("~/.local/bin/gleisdreieck-daemon"));
+    assert_eq!(
+        n.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(),
+        [messages::cmd::OPEN_PERMISSIONS, messages::cmd::INSTALL_HELP, messages::cmd::KEEP_IN_IDE]
+    );
+    assert!(engine_tooltip(&h.p, ROOT).contains("not on OpenIDEA's PATH"));
+    // "Connect to daemon" answers again with the same notice (the once-per-root one was shown already).
     h.net.script_ensure(EnsureScript::StartError(Error::Failed(UNPINNED_HOST_TEXT.into())));
     let ctx = h.ctx();
     commands::run(&mut h.p, messages::cmd::CONNECT, &ctx, None).unwrap();
-    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotInstalled), "decided within the command");
-    let n = messages::not_installed_notice();
-    assert_eq!(h.notices(), [(n.title.clone(), n.body.clone())]);
-    assert_eq!(
-        n.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(),
-        [messages::cmd::INSTALL_HELP, messages::cmd::OPEN_PERMISSIONS]
-    );
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotOnPath), "decided within the command");
+    assert_eq!(h.notices(), [(n.title.clone(), n.body.clone()), (n.title.clone(), n.body.clone())]);
 }
 
 /// Post-release: with `process:gleisdreieck-daemon` and `ipc:` granted but the daemon not installed, "Bazel: Sync"
@@ -403,11 +406,12 @@ fn a_sync_right_after_opening_without_an_installed_daemon_runs_in_ide() {
     let ctx = h.ctx();
     let r = crate::events::submit(&mut h.p, &ctx, ROOT, Request::Sync { build: false });
     assert!(matches!(r, Ok(Some(_))), "a local job id: {r:?}");
-    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotInstalled));
+    assert_eq!(h.mode(), Mode::Fallback(FallbackReason::NotOnPath));
     assert!(!is_daemon(&h.p, ROOT));
     assert!(h.p.engine.busy(ROOT), "the in-IDE engine runs the sync");
     assert_eq!(h.net.starts().len(), 1);
-    assert!(h.notices().is_empty(), "no user-visible error: {:?}", h.notices());
+    let n = messages::fallback_notice(&FallbackReason::NotOnPath, false).unwrap();
+    assert_eq!(h.notices(), [(n.title, n.body)], "no error, only the how-to-choose-the-file notice");
     assert_wait_within("submit", 1_000_000);
 }
 

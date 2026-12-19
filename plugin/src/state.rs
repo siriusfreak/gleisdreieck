@@ -23,6 +23,8 @@ pub struct Gleisdreieck {
     pub(crate) world_cache: crate::world::WorldCache,
     /// Per root: package dirs + BUILD file paths (13a).
     pub(crate) build_index: crate::buildindex::BuildIndex,
+    /// Per root: what the document indexer gave the host (0.2.1, crate::navindex).
+    pub(crate) nav_budget: crate::navindex::NavBudget,
     pub(crate) builtins_version: Option<&'static str>,
     /// Expanded keys, filter (All|Runnable|Testable), per view (13b).
     pub(crate) ui: crate::ui::targets::TreeState,
@@ -93,18 +95,23 @@ pub enum FallbackReason {
     Forced,
     /// No `ipc:` grant.
     NoIpcGrant,
-    /// `gleisdreieck-daemon` is not installed: the approved program is missing, the launcher finds no engine
-    /// (`engine_missing`), or the grant has no program (host: "was not found on PATH when this permission was
-    /// allowed") and no daemon was ever seen (`bootstrap::daemon_seen`).
+    /// `gleisdreieck-daemon` is not installed: the approved program is missing or the launcher finds no engine
+    /// (`engine_missing`).
     NotInstalled,
     /// No `process:gleisdreieck-daemon` grant (and no running daemon).
     NoProcessGrant,
     /// The host refuses the launcher: "changed since it was approved".
     PinChanged,
+    /// The `process:` grant has no program (host: "was not found on PATH when this permission was allowed") and no
+    /// daemon was ever seen (0.2.1): either it is not installed, or OpenIDEA's PATH did not reach it when the
+    /// permission was allowed — `~/.local/bin` (install.sh) set only in a file the login shell does not read, the
+    /// IDE's cached login-shell PATH from before the install, or the daemon installed after the grant. The user
+    /// allowed the permission, so the notification says how to choose the file (Settings › Plugins).
+    NotOnPath,
     /// The `process:` grant has no pin: the launcher was not on PATH when the permission was allowed (F-M5, E-10),
     /// and it is installed now. Detected from the host's `failed` text "was not found on PATH when this permission
     /// was allowed" (`_ref/openidea/crates/ide-host/src/plugins/api.rs:1532-1540`) plus evidence of an installed
-    /// daemon (`bootstrap::daemon_seen`); without that evidence the same text means [`FallbackReason::NotInstalled`].
+    /// daemon (`bootstrap::daemon_seen`); without that evidence the same text means [`FallbackReason::NotOnPath`].
     Unpinned,
     /// The workspace's daemon runs on another host sharing this home directory (F-M8, E-24).
     OtherHost {

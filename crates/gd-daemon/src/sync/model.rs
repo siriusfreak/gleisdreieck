@@ -166,6 +166,8 @@ pub struct Report {
     pub unchanged: Vec<String>,
     /// User-owned, left alone.
     pub user_owned: Vec<String>,
+    /// Generated files (with our mark) rewritten although the ledger did not record them as last written by us.
+    pub adopted: Vec<String>,
     /// Problems.
     pub errors: Vec<String>,
     /// `(path, fnv1a64)` of every file now ours (written or unchanged) — the `ModelWritten` event.
@@ -178,6 +180,13 @@ impl Report {
         let mut out = Vec::new();
         if !self.written.is_empty() {
             out.push(format!("language-server files written: {}", self.written.join(", ")));
+        }
+        if !self.adopted.is_empty() {
+            out.push(format!(
+                "generated files rewritten although changed since our last write (they carry the generated mark; \
+                 remove that line to keep your own): {}",
+                self.adopted.join(", ")
+            ));
         }
         if !self.user_owned.is_empty() {
             out.push(format!(
@@ -492,7 +501,16 @@ pub fn write_files(
             }
             c => (c, Vec::new()),
         };
-        let own = gd_model_writers::ownership(current.as_deref(), ledger.get(rel).copied());
+        let mut own = gd_model_writers::ownership(current.as_deref(), ledger.get(rel).copied());
+        if own == Ownership::User && current.as_deref().is_some_and(|c| gd_model_writers::carries_mark(rel, c)) {
+            // 0.2.1: a file that still carries our "generated … do not edit" mark is ours to rewrite, whether its
+            // ledger record is missing (the in-IDE engine's ledger lost with the plugin's storage) or differs (a
+            // server or tool touched it). The user's report: after switching to the daemon a plain Sync left the
+            // in-IDE engine's .classpath and workspace.json, so Java and Kotlin navigation followed a stale model.
+            // A file without the mark (the user removed it, or wrote their own) stays theirs.
+            rep.adopted.push(rel.to_string());
+            own = Ownership::Ours;
+        }
         let text = match generate(&m, rel, root, current.as_deref(), own, explicit) {
             Ok(Some(t)) => t,
             Ok(None) => {

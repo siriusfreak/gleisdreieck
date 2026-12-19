@@ -219,8 +219,11 @@ pub struct IndexEdges {
     pub references: Vec<(String, TextRange)>,
 }
 
+pub use index::{MAX_ANCHORS, MAX_KEY_BYTES};
+
 /// Document-indexer edges (docs/DESIGN.md §4.7.6): O(file); uses only [`World::file_path`] and
 /// [`World::file_label`] (no other file is read, no repository mapping). Empty when the file label is unknown.
+/// At most [`MAX_ANCHORS`] definitions + references, keys of at most [`MAX_KEY_BYTES`], no duplicates.
 pub fn index_edges(p: &Parse, a: &Analysis, w: &dyn World) -> IndexEdges {
     index::index_edges(p, a, w)
 }

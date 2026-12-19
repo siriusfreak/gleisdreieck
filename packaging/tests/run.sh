@@ -104,8 +104,39 @@ check "engine installed" test -x "$H/.local/bin/gleisdreieckd"
 check "gopls shim installed, byte-identical" cmp -s "$H/.local/bin/gopackagesdriver" "$ROOT/packaging/shim/gopackagesdriver"
 check "gopls shim executable" test -x "$H/.local/bin/gopackagesdriver"
 check "launcher byte-identical to the release" cmp -s "$H/.local/bin/gleisdreieck-daemon" "$T/stage-0.1.0-v1/gleisdreieck-daemon-0.1.0-$HOST_TRIPLE/bin/gleisdreieck-daemon"
-check "PATH hint printed" grep -q 'is not on your PATH' <<<"$OUT"
+# env -i: bash as sh takes $SHELL from the password database, dash leaves it unset.
+check "login-shell hint" grep -E -q 'Could not ask your login shell|OpenIDEA will not find gleisdreieck-daemon' <<<"$OUT"
+check "Choose executable hint printed" grep -q "Choose executable... > $H/.local/bin/gleisdreieck-daemon" <<<"$OUT"
 check "install-order rule printed" grep -q 'Install gleisdreieck-daemon first' <<<"$OUT"
+# OpenIDEA resolves process: programs on the PATH of the login shell ($SHELL -ilc). The user's 0.2.0 log: "process:
+# gleisdreieck-daemon: gleisdreieck-daemon was not found on PATH" with ~/.local/bin only in an rc file the login shell
+# did not read. install.sh asks the login shell like OpenIDEA does, and --add-to-path fixes the login profile once.
+run_login() { # HOME-dir, args…
+    local home="$1"; shift
+    set +e
+    OUT="$(env -i HOME="$home" SHELL=/bin/sh PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$T" sh "$INSTALL" "$@" 2>&1)"
+    RC=$?
+    set -e
+}
+HL="$T/home-login"; mkdir -p "$HL"
+run_login "$HL" --from "$T/r1"
+check "login shell: not found → explained" grep -q 'OpenIDEA will not find gleisdreieck-daemon' <<<"$OUT"
+check "login shell: --add-to-path offered for ~/.profile" grep -q "run install.sh again with --add-to-path (adds to $HL/.profile" <<<"$OUT"
+check "login shell: nothing written without --add-to-path" test ! -e "$HL/.profile"
+run_login "$HL" --from "$T/r1" --add-to-path
+check "--add-to-path appends the export once" test "$(grep -c 'gleisdreieck install.sh' "$HL/.profile" 2>/dev/null)" = 1
+check "--add-to-path says to restart OpenIDEA" grep -q 'Quit and reopen OpenIDEA twice' <<<"$OUT"
+run_login "$HL" --from "$T/r1" --add-to-path
+check "login shell: found after --add-to-path" grep -q "Your login shell finds $HL/.local/bin/gleisdreieck-daemon" <<<"$OUT"
+check "--add-to-path is idempotent" test "$(grep -c 'gleisdreieck install.sh' "$HL/.profile")" = 1
+# A slow login shell (rc files that hang) does not hang install.sh: at most ~10 s, then "could not ask".
+printf 'sleep 30\n' > "$T/home-slow.profile"
+HS="$T/home-slow"; mkdir -p "$HS"; cp "$T/home-slow.profile" "$HS/.profile"
+start_s=$(date +%s)
+run_login "$HS" --from "$T/r1"
+check "slow login shell: gives up within 15 s" test $(( $(date +%s) - start_s )) -lt 15
+check "slow login shell: says it could not ask" grep -q 'Could not ask your login shell' <<<"$OUT"
+
 L_SHA="$(sha "$H/.local/bin/gleisdreieck-daemon")" L_INO="$(inode "$H/.local/bin/gleisdreieck-daemon")"
 E_INO="$(inode "$H/.local/bin/gleisdreieckd")"
 

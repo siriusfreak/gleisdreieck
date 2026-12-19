@@ -17,6 +17,7 @@
 //! production until WP23's writer implements the trait).
 
 pub mod bazel;
+pub mod bazel_lock;
 pub mod diags;
 pub mod flags;
 pub mod gensrc;
@@ -183,6 +184,10 @@ pub struct RootMeta {
     pub config: Option<gd_sync::config::EffectiveConfig>,
     /// The language-server state (§1.4).
     pub lsp: gd_sync::config::LspState,
+    /// Why the last committed sync did not write (all) language-server files (0.2.1; fixed reason codes such as
+    /// `no_jvm_targets_in_scope`, `user_owned:.classpath`, `write_eclipse_off`, `no_project_write`, `write_error`;
+    /// empty = everything written). The self-check fails with MODEL_NOT_WRITTEN_BY_LAST_SYNC on these.
+    pub model_skip: Vec<String>,
 }
 
 impl RootMeta {
@@ -222,6 +227,8 @@ pub struct RootEntry {
     pub guard: Option<(Instant, u64)>,
     /// The resume notification was shown in this daemon run.
     pub resume_notified: bool,
+    /// "No sync with the daemon yet" was offered (once per daemon run and root; 0.2.1).
+    pub first_sync_offered: bool,
     /// `analysis:<pkg>` notifications shown in this daemon run.
     pub asked: BTreeSet<String>,
     /// Run-configuration cache.

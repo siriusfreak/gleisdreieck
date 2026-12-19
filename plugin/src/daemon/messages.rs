@@ -61,6 +61,17 @@ fn notice(level: Level, title: &str, body: String, actions: &[(&str, &str)]) -> 
     }
 }
 
+/// Title of the [`FallbackReason::NotOnPath`] notice.
+pub const NOT_ON_PATH_TITLE: &str = "OpenIDEA did not find gleisdreieck-daemon";
+/// What to do when the `process:` grant has no program (the user's log of 0.2.0: "process:gleisdreieck-daemon:
+/// gleisdreieck-daemon was not found on PATH", although `gleisdreieck-daemon --version` worked in their terminal).
+pub const NOT_ON_PATH_BODY: &str = "Bazel runs in the IDE: when you allowed 'process:gleisdreieck-daemon', OpenIDEA \
+     did not find the program on its PATH (it reads PATH from your login shell at startup and may still use a copy \
+     from before you installed it). If you installed the daemon, open Settings › Plugins › Bazel (gleisdreieck), \
+     click Choose executable… next to process:gleisdreieck-daemon and select ~/.local/bin/gleisdreieck-daemon \
+     (install.sh) or /opt/homebrew/bin/gleisdreieck-daemon (Homebrew); then run Bazel: Connect to Daemon. If not, \
+     install it first.";
+
 const LARGE_TITLE: &str = "Large Bazel repository";
 const LARGE_BODY: &str = "This repository is too large for the in-IDE engine. Install gleisdreieck-daemon on the machine \
                           where the project is located to index all targets.";
@@ -86,6 +97,19 @@ pub fn fallback_notice(reason: &FallbackReason, large: bool) -> Option<Notice> {
             LARGE_BODY.to_string(),
             &[
                 ("Grant access", cmd::OPEN_PERMISSIONS),
+                ("Install instructions", cmd::INSTALL_HELP),
+                ("Keep in-IDE mode", cmd::KEEP_IN_IDE),
+            ],
+        ),
+        FallbackReason::NotOnPath => notice(
+            if large { Level::Warning } else { Level::Info },
+            NOT_ON_PATH_TITLE,
+            format!(
+                "{}{NOT_ON_PATH_BODY}",
+                if large { "This repository is too large for the in-IDE engine. " } else { "" }
+            ),
+            &[
+                ("Open permissions", cmd::OPEN_PERMISSIONS),
                 ("Install instructions", cmd::INSTALL_HELP),
                 ("Keep in-IDE mode", cmd::KEEP_IN_IDE),
             ],
@@ -168,11 +192,48 @@ pub fn not_installed_notice() -> Notice {
     notice(
         Level::Info,
         "gleisdreieck-daemon is not installed",
-        "Bazel runs in the IDE. To use the daemon, install gleisdreieck-daemon. If you allowed \
-         'process:gleisdreieck-daemon' before installing it, select that permission again in Settings › Plugins."
+        "Bazel runs in the IDE. To use the daemon, install gleisdreieck-daemon (Homebrew or install.sh). If it is \
+         installed, open Settings › Plugins › Bazel (gleisdreieck) and choose its file for \
+         'process:gleisdreieck-daemon' (Choose executable…: ~/.local/bin/gleisdreieck-daemon or \
+         /opt/homebrew/bin/gleisdreieck-daemon)."
             .to_string(),
         &[("Install instructions", cmd::INSTALL_HELP), ("Open permissions", cmd::OPEN_PERMISSIONS)],
     )
+}
+
+/// What a command that only gleisdreieck-daemon can run shows without one (instead of failing with "not connected"):
+/// why this window has no daemon and what to do. `starting`: the daemon is being started right now.
+pub fn needs_daemon_notice(what: &str, reason: Option<&FallbackReason>, starting: bool) -> Notice {
+    let (body, actions): (String, &[(&str, &str)]) = match reason {
+        _ if starting => (
+            format!("{what} runs in gleisdreieck-daemon, which is starting for this workspace. Try again in a moment."),
+            &[("Daemon status", cmd::STATUS)],
+        ),
+        Some(r @ (FallbackReason::NotOnPath | FallbackReason::Unpinned | FallbackReason::PinChanged)) => (
+            format!(
+                "{what} runs in gleisdreieck-daemon, which this window does not use: {}. {NOT_ON_PATH_BODY}",
+                reason_text(r)
+            ),
+            &[("Open permissions", cmd::OPEN_PERMISSIONS), ("Install instructions", cmd::INSTALL_HELP)],
+        ),
+        Some(r @ (FallbackReason::NoIpcGrant | FallbackReason::NoProcessGrant)) => (
+            format!(
+                "{what} runs in gleisdreieck-daemon, which this window does not use: {}. Allow the ipc: and \
+                 process:gleisdreieck-daemon permissions in Settings › Plugins.",
+                reason_text(r)
+            ),
+            &[("Open permissions", cmd::OPEN_PERMISSIONS), ("Install instructions", cmd::INSTALL_HELP)],
+        ),
+        Some(r) => (
+            format!("{what} runs in gleisdreieck-daemon, which this window does not use: {}.", reason_text(r)),
+            &[("Install instructions", cmd::INSTALL_HELP), ("Connect to daemon", cmd::CONNECT)],
+        ),
+        None => (
+            format!("{what} runs in gleisdreieck-daemon, which is not connected."),
+            &[("Connect to daemon", cmd::CONNECT), ("Daemon status", cmd::STATUS)],
+        ),
+    };
+    notice(Level::Warning, &format!("{what} needs gleisdreieck-daemon"), body, actions)
 }
 
 /// The one status warning when the daemon's Bazel program changed since first use (E-11, F-m5).
@@ -203,6 +264,7 @@ pub fn onboarding_key(reason: &FallbackReason, large: bool) -> String {
         FallbackReason::Forced => "forced",
         FallbackReason::NoIpcGrant => "no_ipc_grant",
         FallbackReason::NotInstalled => "not_installed",
+        FallbackReason::NotOnPath => "not_on_path",
         FallbackReason::NoProcessGrant => "no_process_grant",
         FallbackReason::PinChanged => "pin_changed",
         FallbackReason::Unpinned => "unpinned",
@@ -225,6 +287,11 @@ pub fn reason_text(reason: &FallbackReason) -> String {
         FallbackReason::Forced => "engine = inIde".into(),
         FallbackReason::NoIpcGrant => "no ipc: permission for gleisdreieck-daemon".into(),
         FallbackReason::NotInstalled => "gleisdreieck-daemon is not installed".into(),
+        FallbackReason::NotOnPath => {
+            "gleisdreieck-daemon was not on OpenIDEA's PATH when its permission was allowed (Settings › Plugins: \
+             Choose executable…)"
+                .into()
+        }
         FallbackReason::NoProcessGrant => "gleisdreieck-daemon is not running and may not be started".into(),
         FallbackReason::PinChanged => "gleisdreieck-daemon changed since it was approved".into(),
         FallbackReason::Unpinned => {

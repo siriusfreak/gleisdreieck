@@ -30,6 +30,8 @@ pub const PING_TIMEOUT_MS: u64 = 1000;
 pub const POLL_EVERY_US: u64 = 1_000_000;
 /// A tick this late (µs) is presumed lost for [`Core::provider_may_read`].
 pub const TICK_LATE_US: u64 = 100_000;
+/// An abandoned request keeps its slot at least this long (ms) after it was sent, or 4× its deadline.
+pub const ABANDONED_SLOT_MS: u64 = 10_000;
 /// Deadline assumed for overdue checks of requests sent with `d = 0` (no server deadline).
 pub const DEFAULT_OVERDUE_MS: u64 = 1000;
 
@@ -56,7 +58,7 @@ impl std::fmt::Display for CallError {
             CallError::Timeout => f.write_str("the daemon did not answer in time"),
             CallError::NoCredit => f.write_str("the daemon connection is busy"),
             CallError::Disconnected => f.write_str("not connected to gleisdreieck-daemon"),
-            CallError::Full => f.write_str("too many requests to the daemon"),
+            CallError::Full => f.write_str("gleisdreieck-daemon is busy (too many requests in flight)"),
             CallError::Rpc(e) => {
                 write!(f, "{}", if e.msg.is_empty() { format!("{:?}", e.code) } else { e.msg.clone() })
             }
@@ -170,6 +172,8 @@ pub struct ClientStats {
     pub skipped: u64,
     /// Overdue replies counted.
     pub overdue: u64,
+    /// Abandoned requests whose slot was freed before their reply ([`Core::evict_abandoned`]).
+    pub evicted: u64,
     /// Confirming pings sent.
     pub pings: u64,
     /// Cache fills applied.
@@ -294,6 +298,7 @@ impl Core {
         budget: &mut IpcBudget,
     ) -> Result<u64, CallError> {
         let editor = M::CLASS == CallClass::Editor;
+        self.evict_abandoned();
         if self.pending.len() >= MAX_PENDING
             || (editor && self.pending.values().filter(|p| p.editor).count() >= MAX_EDITOR_INFLIGHT)
         {
@@ -339,9 +344,32 @@ impl Core {
         Ok(id)
     }
 
-    /// Sends `M` and waits up to the budget for its reply.
+    /// 0.2.1: requests nobody waits for (abandoned after their caller's budget) whose reply is far overdue no longer
+    /// hold a slot of [`MAX_PENDING`] / [`MAX_EDITOR_INFLIGHT`]. On the user's large repository, editor lookups
+    /// abandoned while the daemon's handlers waited for a long Bazel command piled up until every new request failed
+    /// with "too many requests to the daemon". A late reply is skipped by id (`on_response`).
+    pub fn evict_abandoned(&mut self) {
+        let Some(conn) = self.conn.as_ref() else { return };
+        let now = conn.now_us();
+        let before = self.pending.len();
+        self.pending.retain(|_, p| {
+            !(matches!(p.purpose, Purpose::Discard)
+                && now.saturating_sub(p.sent_us) > p.d_ms.saturating_mul(4).max(ABANDONED_SLOT_MS) * 1000)
+        });
+        self.stats.evicted += (before - self.pending.len()) as u64;
+    }
+
+    /// Sends `M` and waits up to the budget for its reply. A full queue is drained (replies read, abandoned requests
+    /// evicted) and the request sent once more before [`CallError::Full`] reaches the caller.
     pub fn call<M: Method>(&mut self, params: &M::Params, budget: &mut IpcBudget) -> Result<M::Reply, CallError> {
-        let id = self.send::<M>(params, Purpose::Wait, budget)?;
+        let id = match self.send::<M>(params, Purpose::Wait, budget) {
+            Err(CallError::Full | CallError::NoCredit) => {
+                self.collect(budget, None);
+                self.evict_abandoned();
+                self.send::<M>(params, Purpose::Wait, budget)?
+            }
+            r => r?,
+        };
         self.collect(budget, Some(id));
         match self.take::<M>(id) {
             Some(r) => r,

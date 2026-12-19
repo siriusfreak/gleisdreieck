@@ -248,6 +248,21 @@ fn list_warm_roots(p: &mut Gleisdreieck) {
     }
 }
 
+/// Sends `root.update` with the current settings and project-view override now (a command's budget), when a daemon
+/// serves `root`; `false` otherwise. The daemon handles requests of a connection in order, so a job submitted next
+/// already sees the update.
+pub fn push_root_update(p: &mut Gleisdreieck, root: &str) -> bool {
+    if !is_daemon(p, root) || link(p, root).client.is_none() {
+        return false;
+    }
+    let mut budget = IpcBudget::command();
+    send_root_update(p, root, &mut budget);
+    if let Some(c) = link(p, root).client.clone() {
+        c.with(|c| c.flush(&mut budget));
+    }
+    true
+}
+
 fn send_root_update(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) {
     let Some(client) = link(p, root).client.clone() else { return };
     let params = bootstrap::root_open_params(p, root);
@@ -312,7 +327,12 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32
                 bootstrap::select(p, root, ctx, &mut budget);
             }
         }
-        Mode::Daemon => {}
+        Mode::Daemon => {
+            if !link(p, root).queued.is_empty() {
+                // Jobs a busy daemon could not take (submit_job): retried each tick.
+                flush_queued(p, root, ctx);
+            }
+        }
     }
     pump(p, root, ctx, &mut budget, POLL_WAIT_MS);
     let next = next_delay(p, root);
@@ -769,23 +789,7 @@ pub fn submit_pending(
         return None;
     }
     let _m = meter::enter("submit");
-    let mut budget = IpcBudget::command();
-    if link(p, root).client.is_none() && mode(p, root) == Mode::Probing {
-        bootstrap::select(p, root, ctx, &mut budget);
-    }
-    if link(p, root).client.is_none() && matches!(mode(p, root), Mode::Ensuring { .. }) {
-        // A user command does not wait for the `ensure` backoff.
-        let now = sys::now_ms();
-        let l = link(p, root);
-        l.next_ms = l.next_ms.min(now);
-        tick_ensuring(p, root, ctx, &mut budget, now);
-    }
-    let mut rounds = 0;
-    while rounds < 20 && !budget.exhausted() && decision_pending(p, root) && link(p, root).client.is_some() {
-        pump(p, root, ctx, &mut budget, 50);
-        rounds += 1;
-    }
-    if !decision_pending(p, root) {
+    if !advance_pending(p, ctx, root) {
         return None;
     }
     let l = link(p, root);
@@ -803,6 +807,32 @@ pub fn submit_pending(
     );
     want_tick(p, root, ctx, TICK_FAST_MS);
     Some(Ok(None))
+}
+
+/// Advances a pending engine decision of `root` within a command (≤ 1 s, like [`submit_pending`]): probes, starts
+/// `ensure` without waiting for its backoff (a start error decides at once) and waits for a handshake made now.
+/// Returns whether the decision is still pending (`ensure` still running).
+pub fn advance_pending(p: &mut Gleisdreieck, ctx: &Invocation, root: &str) -> bool {
+    if !decision_pending(p, root) {
+        return false;
+    }
+    let mut budget = IpcBudget::command();
+    if link(p, root).client.is_none() && mode(p, root) == Mode::Probing {
+        bootstrap::select(p, root, ctx, &mut budget);
+    }
+    if link(p, root).client.is_none() && matches!(mode(p, root), Mode::Ensuring { .. }) {
+        // A user command does not wait for the `ensure` backoff.
+        let now = sys::now_ms();
+        let l = link(p, root);
+        l.next_ms = l.next_ms.min(now);
+        tick_ensuring(p, root, ctx, &mut budget, now);
+    }
+    let mut rounds = 0;
+    while rounds < 20 && !budget.exhausted() && decision_pending(p, root) && link(p, root).client.is_some() {
+        pump(p, root, ctx, &mut budget, 50);
+        rounds += 1;
+    }
+    decision_pending(p, root)
 }
 
 /// Submits the jobs queued while the decision was pending, now that `root` is decided (daemon, local engine, or the
@@ -858,6 +888,7 @@ fn submit_job(
     let settings = crate::events::settings_of(p, root);
     let r = root.to_string();
     let tag = || if wait { Purpose::Wait } else { Purpose::Other(r.clone(), "job") };
+    let retry = req.clone();
     let id = client.with(|c| -> Result<Option<u64>, client::CallError> {
         let job = |mode: gd_proto::SyncMode| m::SyncStartParams { root: r.clone(), mode, interactive: true };
         Ok(Some(match req {
@@ -925,6 +956,22 @@ fn submit_job(
     let id = match id {
         Ok(Some(id)) if wait => id,
         Ok(_) => {
+            want_tick(p, root, ctx, TICK_FAST_MS);
+            return Ok(None);
+        }
+        Err(e) if client::is_transient(&e) => {
+            // 0.2.1: a busy daemon is not an error the user has to act on: the job waits in the queue and the next
+            // ticks send it ([`flush_queued`]).
+            let l = link(p, root);
+            if !l.queued.contains(&retry) && l.queued.len() < bootstrap::MAX_QUEUED {
+                l.queued.push(retry);
+            }
+            crate::effects::show_status(
+                p,
+                root,
+                "Bazel: daemon busy",
+                "gleisdreieck-daemon has many requests in flight; the Bazel job is sent as soon as it has room.",
+            );
             want_tick(p, root, ctx, TICK_FAST_MS);
             return Ok(None);
         }

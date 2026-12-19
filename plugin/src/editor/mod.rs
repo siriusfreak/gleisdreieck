@@ -198,10 +198,9 @@ pub fn injections(p: &mut Gleisdreieck, doc: &Document) -> Vec<Injection> {
 /// 1.24, the extensionless `BUILD` / `WORKSPACE` by name; `.bazelrc` files). The indexer document has no language id,
 /// so the file name decides.
 pub fn index(p: &mut Gleisdreieck, doc: &indexing::Document) -> Edges {
-    if bazelrc::indexable(&doc.path) {
-        return bazelrc::index(&doc.text);
-    }
-    starlark::index(p, doc)
+    let edges = if bazelrc::indexable(&doc.path) { bazelrc::index(&doc.text) } else { starlark::index(p, doc) };
+    // Within the host's per-document rules and the project's budget (crate::navindex).
+    crate::navindex::admit(p, &doc.path, &doc.text, edges)
 }
 
 // ---------------------------------------------------------------- events and commands
@@ -225,6 +224,7 @@ pub fn on_files_changed(p: &mut Gleisdreieck, fc: &FilesChanged) {
     }
     for path in &removed {
         p.docs.forget(path);
+        p.nav_budget.forget(path);
     }
     p.build_index.files_changed(&created, &removed);
     if let Some(r) = &root {
