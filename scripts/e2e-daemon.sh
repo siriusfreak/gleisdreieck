@@ -19,8 +19,10 @@
 #            full T1), sync state, run configurations and model-file ownership survive (§13.3 item 3, U-30), and
 #            `@rules_java//` completes at once without indexing the repository again
 #   nested   (ws-multilang, 0.2.1) daemon-e2e nested: a project view below the root (team/ide/.bazelproject) chosen
-#            during the session (root.update), stale in-IDE model files without an ownership record: Sync writes the
-#            JVM model for the view; the self-check names the view and fails loudly for a view without JVM targets
+#            during the session (root.update), in-IDE model files newer than the daemon's own records, recorded only
+#            in the shared .bazelbsp/model-files.json: Sync writes the JVM model for the view; a workspace.json the
+#            user then edits is kept (user_edited); the self-check names the view and fails loudly for a view without
+#            JVM targets
 #   scale    (with --gen) end-to-end Ref run on a generated workspace (`cargo xtask gen-scale … --emit
 #            workspace,query-ndjson`): daemon-e2e scale — first full T1, Sync of the whole workspace with an
 #            editor-class probe running, then the WP27 search/owners/lookup suite; results TSV for `daemon-e2e bench

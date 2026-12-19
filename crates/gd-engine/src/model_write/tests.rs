@@ -14,6 +14,14 @@ fn write(io: &mut FakeIo, meta: &mut Meta, want: Want) -> WriteReport {
     write_files(io, ROOT, meta, &sample_model(), "", want)
 }
 
+/// Drops every ownership record of `rel` (plugin storage and the shared `.bazelbsp/model-files.json`).
+fn forget(io: &mut FakeIo, meta: &mut Meta, rel: &str) {
+    meta.written.remove(rel);
+    let mut shared = io.project_file(ROOT, ledger::FILE).map(ledger::parse).unwrap_or_default();
+    shared.remove(rel);
+    io.add_project_file(ROOT, ledger::FILE, &ledger::render(&shared));
+}
+
 fn project_writes(io: &FakeIo) -> Vec<String> {
     io.write_log().iter().filter(|(k, _)| k == "project").map(|(_, n)| n.clone()).collect()
 }
@@ -81,10 +89,11 @@ fn user_files_are_left_alone_by_the_sync() {
     io.add_project_file(ROOT, DOT_CLASSPATH, "<classpath><!-- mine --></classpath>\n");
     io.add_project_file(ROOT, PYRIGHT, "{\"typeCheckingMode\": \"strict\"}\n");
     io.add_project_file(ROOT, DOT_PROJECT, "<projectDescription><name>mine</name></projectDescription>\n");
-    meta.written.remove(DOT_PROJECT);
+    forget(&mut io, &mut meta, DOT_PROJECT);
     let before = io.write_log().len();
     let rep = write(&mut io, &mut meta, ALL);
     assert_eq!(rep.user_owned, vec![DOT_PROJECT, DOT_CLASSPATH, PYRIGHT]);
+    assert_eq!(rep.edited, vec![DOT_CLASSPATH, PYRIGHT], ".project has no record: the user's own");
     assert!(rep.written.is_empty());
     assert_eq!(io.write_log().len(), before, "nothing written");
     assert_eq!(io.project_file(ROOT, PYRIGHT), Some("{\"typeCheckingMode\": \"strict\"}\n"));
@@ -133,16 +142,31 @@ fn jdtls_filter_in_dot_project_keeps_it_ours() {
     let rep = write_files(&mut io, "/other/renamed", &mut renamed_meta, &m, "", ALL);
     assert!(rep.unchanged.contains(&DOT_PROJECT.to_string()), "ours after the rewrite: {rep:?}");
 
-    // Another edit of a file that keeps our "do not edit" mark is rewritten (0.2.1); without the mark it is the user's.
-    io.add_project_file(ROOT, DOT_PROJECT, &touched.replace("javanature", "javanature-x"));
+    // Another edit (the mark still there) after our recorded write is the user's: kept by every sync, with the way
+    // back in the log; deleting the file hands it back.
+    let edited = touched.replace("javanature", "javanature-x");
+    io.add_project_file(ROOT, DOT_PROJECT, &edited);
     let rep = write(&mut io, &mut meta, ALL);
-    assert!(rep.user_owned.is_empty() && rep.written.contains(&DOT_PROJECT.to_string()), "{rep:?}");
+    assert_eq!((rep.user_owned.clone(), rep.edited.clone()), (vec![DOT_PROJECT.into()], vec![DOT_PROJECT.into()]));
+    assert_eq!(io.project_file(ROOT, DOT_PROJECT), Some(edited.as_str()));
+    assert!(rep.log_lines().iter().any(|l| l.contains(gd_model_writers::HAND_BACK)), "{:?}", rep.log_lines());
+    io.remove_project_file(ROOT, DOT_PROJECT);
+    let rep = write(&mut io, &mut meta, ALL);
+    assert!(rep.written.contains(&DOT_PROJECT.to_string()), "{rep:?}");
+    // No record anywhere: the full mark adopts it; without the mark it is the user's.
     let marked = io.project_file(ROOT, DOT_PROJECT).unwrap().to_string();
+    forget(&mut io, &mut meta, DOT_PROJECT);
+    io.add_project_file(ROOT, DOT_PROJECT, &marked.replace("javanature", "javanature-x"));
+    let rep = write(&mut io, &mut meta, ALL);
+    assert_eq!(rep.adopted, vec![DOT_PROJECT]);
+    assert!(rep.user_owned.is_empty() && rep.written.contains(&DOT_PROJECT.to_string()), "{rep:?}");
     let unmarked: String =
         marked.lines().filter(|l| !l.contains(gd_model_writers::GENERATED_MARK)).map(|l| format!("{l}\n")).collect();
+    forget(&mut io, &mut meta, DOT_PROJECT);
     io.add_project_file(ROOT, DOT_PROJECT, &unmarked.replace("javanature", "javanature-x"));
     let rep = write(&mut io, &mut meta, ALL);
     assert_eq!(rep.user_owned, vec![DOT_PROJECT]);
+    assert!(rep.edited.is_empty(), "{rep:?}");
 }
 
 #[test]
@@ -170,11 +194,12 @@ fn explicit_request_merges_pyright_and_replaces_only_marked_eclipse_files() {
     let mut io = FakeIo::new();
     let mut meta = Meta::new(ROOT);
     write(&mut io, &mut meta, ALL);
-    // Our classpath, edited by the user (still marked) → replaced; a hand-written .project → kept;
+    // Our classpath, edited by the user → replaced (handed back); a hand-written .project (no record, no mark) → kept;
     // a user pyrightconfig → merged, user keys kept.
     let edited = io.project_file(ROOT, DOT_CLASSPATH).unwrap().replace("</classpath>", "<!-- x --></classpath>");
     io.add_project_file(ROOT, DOT_CLASSPATH, &edited);
     io.add_project_file(ROOT, DOT_PROJECT, "<projectDescription><name>mine</name></projectDescription>\n");
+    forget(&mut io, &mut meta, DOT_PROJECT);
     io.add_project_file(
         ROOT,
         PYRIGHT,
@@ -536,7 +561,52 @@ fn workspace_json_is_written_with_kotlin_and_respects_ownership() {
     io4.add_project_file(ROOT, WORKSPACE_JSON, &text.replace("\"app\"", "\"old\""));
     let rep = write_files(&mut io4, ROOT, &mut Meta::new(ROOT), &model, "", ALL);
     assert!(rep.written.contains(&WORKSPACE_JSON.to_string()), "{rep:?}");
+    assert_eq!(rep.adopted, vec![WORKSPACE_JSON.to_string()]);
     assert_eq!(io4.project_file(ROOT, WORKSPACE_JSON), Some(text.as_str()));
+}
+
+/// Review of 0.2.1: a workspace.json the user edited after a sync wrote it is kept by every later sync (it still has
+/// the shape of ours, which 0.2.1 took as "ours"), even when the plugin's storage lost its record (the shared ledger
+/// still has it); deleting it or Regenerate hands it back.
+#[test]
+fn a_user_edited_workspace_json_is_preserved() {
+    let model = sample_kotlin_model();
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    write_files(&mut io, ROOT, &mut meta, &model, "", ALL);
+    let ours = io.project_file(ROOT, WORKSPACE_JSON).unwrap().to_string();
+    let mine = ours.replace("\"app\"", "\"app-mine\"");
+    assert_ne!(mine, ours);
+    assert!(gd_model_writers::kotlin_lsp::looks_generated(&mine), "still the shape of ours");
+    io.add_project_file(ROOT, WORKSPACE_JSON, &mine);
+    for meta in [&mut meta, &mut Meta::new(ROOT)] {
+        let rep = write_files(&mut io, ROOT, meta, &model, "", ALL);
+        assert_eq!(rep.edited, vec![WORKSPACE_JSON.to_string()], "{rep:?}");
+        assert_eq!(io.project_file(ROOT, WORKSPACE_JSON), Some(mine.as_str()));
+    }
+    let rep = write_files(&mut io, ROOT, &mut meta, &model, "", EXPLICIT);
+    assert!(rep.written.contains(&WORKSPACE_JSON.to_string()), "Regenerate hands it back: {rep:?}");
+    assert_eq!(io.project_file(ROOT, WORKSPACE_JSON), Some(ours.as_str()));
+}
+
+/// The shared ledger `.bazelbsp/model-files.json` is the record both engines read: written with every write, and
+/// enough on its own (a fresh plugin storage) to keep a file ours.
+#[test]
+fn the_shared_ledger_records_every_owned_file() {
+    let mut io = FakeIo::new();
+    let mut meta = Meta::new(ROOT);
+    write(&mut io, &mut meta, ALL);
+    let shared = ledger::parse(io.project_file(ROOT, ledger::FILE).expect("shared ledger"));
+    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, PYRIGHT] {
+        let text = io.project_file(ROOT, f).unwrap();
+        assert_eq!(shared.get(f), Some(&gd_core::fnv1a64(text.as_bytes())), "{f}");
+    }
+    // A fresh storage (plugin reinstalled): still ours, nothing reported as the user's.
+    let mut m = sample_model();
+    m.python.as_mut().unwrap().extra_paths.push("more".into());
+    let rep = write_files(&mut io, ROOT, &mut Meta::new(ROOT), &m, "", ALL);
+    assert!(rep.user_owned.is_empty() && rep.adopted.is_empty(), "{rep:?}");
+    assert!(rep.written.contains(&PYRIGHT.to_string()), "{rep:?}");
 }
 
 fn recorded_sync(io: &mut FakeIo, s: &Settings) -> Vec<Effect> {

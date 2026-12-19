@@ -35,6 +35,27 @@ pub fn is_bazel_client(command: &str) -> bool {
     name == "bazel" || name == "bazelisk" || name.starts_with("bazel-") || name.starts_with("bazel_")
 }
 
+/// Parent levels [`descends_from`] climbs: the daemon → `bazelisk` → the real Bazel client (bazelisk runs Bazel as
+/// a child and forwards signals), plus room for a wrapper script.
+const MAX_ANCESTRY: usize = 4;
+
+/// Whether `pid` is `ancestor` or one of its descendants within [`MAX_ANCESTRY`] levels (`ppid_of` = `ps -o ppid=`).
+/// Review of 0.2.1: with `bazelisk` the client holding the lock is bazelisk's child, so a parent check alone took the
+/// daemon's own command for "a Bazel command the IDE did not start".
+pub fn descends_from(pid: u32, ancestor: i32, ppid_of: &dyn Fn(u32) -> Option<i32>) -> bool {
+    let mut cur = pid as i32;
+    for _ in 0..=MAX_ANCESTRY {
+        if cur == ancestor {
+            return true;
+        }
+        match ppid_of(cur as u32) {
+            Some(p) if p > 1 && p != cur => cur = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// The current holder of `<output_base>/lock`, if any.
 pub fn holder_in(output_base: &str) -> Option<BazelLockHolder> {
     let lock = Path::new(output_base).join("lock");
@@ -51,7 +72,7 @@ pub fn holder_in(output_base: &str) -> Option<BazelLockHolder> {
     if !is_bazel_client(&command) {
         return None;
     }
-    let ppid: i32 = ps(pid, "ppid").and_then(|p| p.parse().ok()).unwrap_or(0);
+    let ours = descends_from(pid, crate::sys::getpid(), &|p| ps(p, "ppid").and_then(|v| v.trim().parse().ok()));
     let held_ms = std::fs::metadata(&lock)
         .ok()
         .and_then(|m| m.modified().ok())
@@ -68,7 +89,7 @@ pub fn holder_in(output_base: &str) -> Option<BazelLockHolder> {
     }
     Some(BazelLockHolder {
         pid,
-        ours: ppid == crate::sys::getpid(),
+        ours,
         job_title: String::new(),
         helper: command.contains("--tool_tag=gleisdreieck"),
         command: c,
@@ -141,5 +162,25 @@ mod tests {
         std::fs::write(d.join("lock"), format!("pid={}\nowner=client\n", std::process::id())).unwrap();
         assert_eq!(holder_in(d.to_str().unwrap()), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// daemon 100 → bazelisk 200 → bazel client 300 holds the lock: ours. A terminal's bazel (parent: a shell whose
+    /// parent is launchd) is not, and the walk stops at pid 1 and at the depth limit.
+    #[test]
+    fn a_bazel_client_below_bazelisk_is_the_daemons_own() {
+        let tree = |p: u32| match p {
+            300 => Some(200),
+            200 => Some(100),
+            100 => Some(1),
+            500 => Some(400),
+            400 => Some(1),
+            n if n >= 1000 => Some(n as i32 - 1),
+            _ => None,
+        };
+        assert!(descends_from(300, 100, &tree), "bazelisk's child");
+        assert!(descends_from(200, 100, &tree), "a direct child");
+        assert!(!descends_from(500, 100, &tree), "a terminal's bazel");
+        assert!(!descends_from(1010, 1000, &tree), "deeper than the limit");
+        assert!(descends_from(1004, 1000, &tree));
     }
 }

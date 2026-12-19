@@ -16,6 +16,7 @@ pub mod go;
 pub mod java_analyzer;
 mod json;
 pub mod kotlin_lsp;
+pub mod ledger;
 pub mod project_structure;
 mod settings;
 
@@ -258,39 +259,128 @@ pub fn eclipse_classpath(m: &JvmModel, o: &EclipseOpts) -> String {
 // Ownership
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Who owns a generated file (DESIGN.md §4.2.6).
+/// Who owns a generated language-server file (DESIGN.md §4.2.6; the rule of 0.2.1, decided by [`ownership`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ownership {
     /// The file does not exist: write it.
     Absent,
-    /// The file is exactly what the plugin wrote last: rewrite it.
+    /// The file is exactly what one of the engines wrote last (its hash is recorded): rewrite it.
     Ours,
-    /// Anything else: do not touch it (offer an explicit merge/overwrite action).
+    /// No engine has a record of the file, but it carries this generator's full mark (`workspace.json`: the shape of
+    /// ours, [`kotlin_lsp::looks_generated`]): a generated file whose record was lost (a cleared plugin storage or
+    /// daemon state, an older version): rewrite it and record it.
+    Adopted,
+    /// A record exists and the file differs from it: the user edited it after we wrote it. A sync keeps it (and says
+    /// so, with [`HAND_BACK`]); the explicit *Regenerate Language Server Files* replaces it (pyright: merges).
+    Edited,
+    /// No record and no mark: the user's own file. Never replaced (the explicit action merges `pyrightconfig.json`).
     User,
 }
 
-/// Whether `text`, the current content of the generated file `rel` (root-relative), still carries this generator's
-/// "generated … do not edit" mark: `.project`, `.classpath`, the JDT preferences, `workspace.json`,
-/// `java-analyzer.toml`; never `pyrightconfig.json` (no mark; merged instead). Since 0.2.1 a sync rewrites such a
-/// file even when its ownership record is missing or differs ([`ownership`] = `User`): the mark says it is ours. A
-/// file whose mark the user removed stays theirs.
+impl Ownership {
+    /// Whether a write may replace the file: absent, ours or adopted always; edited only on the explicit request.
+    pub fn may_write(self, explicit: bool) -> bool {
+        match self {
+            Ownership::Absent | Ownership::Ours | Ownership::Adopted => true,
+            Ownership::Edited => explicit,
+            Ownership::User => false,
+        }
+    }
+}
+
+/// How a user hands a kept (edited) generated file back to the plugin; part of the log line, the notification and the
+/// self-check hint.
+pub const HAND_BACK: &str =
+    "delete the file, or run Bazel: Regenerate Language Server Files, to let the plugin write it again";
+
+/// Whether `text`, the current content of the generated file `rel` (root-relative), carries this generator's full
+/// "generated … do not edit" mark, exactly as the writer puts it: the `<comment>` of `.project`, the XML comment of
+/// `.classpath`, the comment line of the JDT preferences, the first line of `java-analyzer.toml`; for `workspace.json`
+/// (JSON has no comments) the shape of ours ([`kotlin_lsp::looks_generated`]). Never `pyrightconfig.json` (no mark;
+/// merged instead). Consulted only for a file no engine has a record of ([`ownership`]).
 pub fn carries_mark(rel: &str, text: &str) -> bool {
     match rel.rsplit('/').next().unwrap_or(rel) {
-        ".project" | ".classpath" | "org.eclipse.jdt.core.prefs" => text.contains(GENERATED_MARK),
+        ".project" => text.contains(&format!("<comment>{GENERATED_MARK}</comment>")),
+        ".classpath" => text.contains(&format!("<!-- {GENERATED_MARK} -->")),
+        "org.eclipse.jdt.core.prefs" => text.lines().any(|l| l.trim_end() == format!("# {GENERATED_MARK}")),
         "workspace.json" => kotlin_lsp::looks_generated(text),
         "java-analyzer.toml" => java_analyzer::looks_generated(text),
         _ => false,
     }
 }
 
-/// `fnv1a64` of the last write decides whether the current file is still ours: absent → [`Ownership::Absent`]; equal
-/// to the recorded hash → [`Ownership::Ours`]; otherwise (changed, or no record) → [`Ownership::User`].
-pub fn ownership(current: Option<&str>, last_written_hash: Option<u64>) -> Ownership {
-    match (current, last_written_hash) {
-        (None, _) => Ownership::Absent,
-        (Some(text), Some(h)) if gd_core::fnv1a64(text.as_bytes()) == h => Ownership::Ours,
-        (Some(_), _) => Ownership::User,
+/// The ownership rule for every generated language-server file (`.project`, `.classpath`, the JDT preferences,
+/// `workspace.json`, `java-analyzer.toml`, `pyrightconfig.json`). `records` are the `fnv1a64` hashes of the last write
+/// that each available ledger holds for `rel` (the engine's own — daemon state or plugin storage — and the shared
+/// on-disk [`ledger`] both engines read and write):
+/// absent → [`Ownership::Absent`]; equal to any record → [`Ownership::Ours`]; some record but none equal →
+/// [`Ownership::Edited`] (kept); no record → [`Ownership::Adopted`] when it [`carries_mark`], else [`Ownership::User`].
+pub fn ownership(rel: &str, current: Option<&str>, records: &[Option<u64>]) -> Ownership {
+    let Some(text) = current else { return Ownership::Absent };
+    let h = gd_core::fnv1a64(text.as_bytes());
+    let mut recorded = records.iter().flatten().peekable();
+    if recorded.peek().is_none() {
+        return if carries_mark(rel, text) { Ownership::Adopted } else { Ownership::User };
     }
+    if recorded.any(|r| *r == h) { Ownership::Ours } else { Ownership::Edited }
+}
+
+/// The log lines of one write of the language-server files (both engines): written, adopted (no record, full mark),
+/// kept because edited after we wrote them (with [`HAND_BACK`]), kept as the user's own. `user_owned` includes
+/// `edited`.
+pub fn ownership_log(written: &[String], adopted: &[String], edited: &[String], user_owned: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if !written.is_empty() {
+        out.push(format!("language-server files written: {}", written.join(", ")));
+    }
+    if !adopted.is_empty() {
+        out.push(format!(
+            "generated files rewritten although no ownership record was found (they carry the plugin's generated \
+             mark; remove the mark to keep such a file as your own): {}",
+            adopted.join(", ")
+        ));
+    }
+    if !edited.is_empty() {
+        out.push(format!(
+            "language-server files kept because they were edited after the plugin wrote them ({HAND_BACK}): {}",
+            edited.join(", ")
+        ));
+    }
+    let own: Vec<&str> = user_owned.iter().filter(|f| !edited.contains(f)).map(String::as_str).collect();
+    if !own.is_empty() {
+        out.push(format!(
+            "language-server files left alone (your own: the plugin has no record of writing them and they carry no \
+             generated mark): {}",
+            own.join(", ")
+        ));
+    }
+    out
+}
+
+/// The body of the "Language-server files were not updated" notification (both engines). `user_owned` includes
+/// `edited`.
+pub fn user_owned_message(edited: &[String], user_owned: &[String]) -> String {
+    let own: Vec<&str> = user_owned.iter().filter(|f| !edited.contains(f)).map(String::as_str).collect();
+    let mut parts = Vec::new();
+    if !edited.is_empty() {
+        parts.push(format!(
+            "{} {} edited after the plugin wrote {}, so the sync kept {}: {HAND_BACK}.",
+            edited.join(", "),
+            if edited.len() == 1 { "was" } else { "were" },
+            if edited.len() == 1 { "it" } else { "them" },
+            if edited.len() == 1 { "it" } else { "them" },
+        ));
+    }
+    if !own.is_empty() {
+        parts.push(format!(
+            "{} {} your own (no generated mark), so the sync left {} alone; \"Regenerate\" merges the project paths \
+             into pyrightconfig.json and keeps other files of your own.",
+            own.join(", "),
+            if own.len() == 1 { "is" } else { "are" },
+            if own.len() == 1 { "it" } else { "them" },
+        ));
+    }
+    parts.join(" ")
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -311,8 +401,8 @@ fn pyright_exclude(m: &PyModel) -> Vec<String> {
 pub fn pyright_config(m: &PyModel, existing: Option<&str>, own: Ownership) -> Result<Option<String>, String> {
     let _ = existing;
     match own {
-        Ownership::User => Ok(None),
-        Ownership::Absent | Ownership::Ours => {
+        Ownership::Edited | Ownership::User => Ok(None),
+        Ownership::Absent | Ownership::Ours | Ownership::Adopted => {
             let mut obj = json::Object::default();
             obj.set("include", json::Json::strings(&["."]));
             obj.set("exclude", json::Json::strings(&pyright_exclude(m)));

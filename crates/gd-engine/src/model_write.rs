@@ -2,22 +2,23 @@
 //! ([`sync_writer`]), `Request::WriteModel` (command `write-model`), `Request::ApplyIdeSettings` (after the plugin's
 //! `host::confirm` of [`crate::Engine::ide_settings_preview`]) and `Request::AddGitignore`.
 //!
-//! Ownership rule for every generated file (`.project`, `.classpath`, `workspace.json`, `pyrightconfig.json`): written
-//! when absent or
-//! when `fnv1a64(current)` equals `meta.written[path]` (ours, `gd_model_writers::ownership`); otherwise it is the
-//! user's and an automatic write leaves it alone and offers, once per session, the explicit "Regenerate" action
-//! (command `write-model`). The explicit request then merges a user-owned `pyrightconfig.json`
-//! (`merge_pyright` keeps every user key) and replaces a `.project`/`.classpath` only when it still carries our
-//! [`gd_model_writers::GENERATED_MARK`] (a generated file the user edited), and a `workspace.json` only when it has
-//! the shape of ours (`kotlin_lsp::looks_generated`: JSON has no comments); a hand-written file is kept.
-//! Unchanged files are not rewritten (no needless file-watcher churn), but their hash is recorded.
+//! Ownership rule for every generated file (`.project`, `.classpath`, the JDT preferences, `workspace.json`,
+//! `pyrightconfig.json`; [`gd_model_writers::ownership`]), the same in gleisdreieck-daemon: the records are
+//! `meta.written` (plugin storage) and the shared `.bazelbsp/model-files.json` ([`gd_model_writers::ledger`]) the
+//! daemon reads and writes too. Absent, or equal to a record → written. No record anywhere → written only when the
+//! file carries our full generated mark (`workspace.json`: the shape of ours), else it is the user's. A record that
+//! differs (edited after we wrote it) → kept by a sync, which says so with the way back
+//! ([`gd_model_writers::HAND_BACK`]: delete the file or run *Regenerate*). The explicit request (command
+//! `write-model`) replaces an edited file and merges a user-owned `pyrightconfig.json` (`merge_pyright` keeps every
+//! user key); a hand-written file without our mark is kept. Unchanged files are not rewritten (no needless
+//! file-watcher churn), but their hash is recorded.
 
 use crate::engine::job::{Job, JobCx, JobEnd, Step};
 use crate::persist::Meta;
 use crate::sync::ModelWriter;
 use crate::{Engine, HostIo, IoError, JobKind, Level, UiAction};
 use gd_bazel_cli::BazelInfo;
-use gd_model_writers::{EclipseOpts, Ownership};
+use gd_model_writers::{EclipseOpts, Ownership, ledger};
 use gd_sync::model::ProjectModel;
 use gd_sync::snapshot::{Outcome, SNAPSHOT_VERSION};
 
@@ -135,8 +136,13 @@ pub(crate) struct WriteReport {
     pub written: Vec<String>,
     /// Files already up to date.
     pub unchanged: Vec<String>,
-    /// User-owned files left alone.
+    /// User-owned files left alone: edited after we wrote them, or the user's own (no record, no mark).
     pub user_owned: Vec<String>,
+    /// The part of `user_owned` the user edited after we wrote it (a record exists): handed back by deleting it or
+    /// *Regenerate* ([`gd_model_writers::HAND_BACK`]).
+    pub edited: Vec<String>,
+    /// Generated files (full mark) rewritten without any ownership record.
+    pub adopted: Vec<String>,
     /// Problems (logged / notified).
     pub errors: Vec<String>,
 }
@@ -145,15 +151,7 @@ impl WriteReport {
     /// Log lines for the "Bazel" channel.
     fn log_lines(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if !self.written.is_empty() {
-            out.push(format!("language-server files written: {}", self.written.join(", ")));
-        }
-        if !self.user_owned.is_empty() {
-            out.push(format!(
-                "language-server files left unchanged (edited outside the plugin): {}",
-                self.user_owned.join(", ")
-            ));
-        }
+        out.extend(gd_model_writers::ownership_log(&self.written, &self.adopted, &self.edited, &self.user_owned));
         out.extend(self.errors.iter().cloned());
         out
     }
@@ -201,6 +199,12 @@ pub(crate) fn write_files(
     let explicit = want.explicit;
     let mut rep = WriteReport::default();
     let m = gd_model_writers::rebase_model(model, prefix);
+    let mut shared = match io.read_project_file(root, ledger::FILE) {
+        Ok(t) => ledger::parse(&t),
+        Err(_) => Default::default(),
+    };
+    let mut owned: Vec<(String, u64)> = Vec::new();
+    let mut released: Vec<String> = Vec::new();
     for rel in wanted(&m, want) {
         let current = match io.read_project_file(root, rel) {
             Ok(t) => Some(t),
@@ -218,17 +222,15 @@ pub(crate) fn write_files(
             }
             c => (c, Vec::new()),
         };
-        let mut own = gd_model_writers::ownership(current.as_deref(), recorded(meta, rel));
-        if own == gd_model_writers::Ownership::User
-            && current.as_deref().is_some_and(|c| gd_model_writers::carries_mark(rel, c))
-        {
-            // 0.2.1: a generated file with our mark is rewritten by a sync even without (or with a different) record.
-            own = gd_model_writers::Ownership::Ours;
-        }
+        let own =
+            gd_model_writers::ownership(rel, current.as_deref(), &[recorded(meta, rel), shared.get(rel).copied()]);
         let text = match generate(&m, rel, root, current.as_deref(), own, explicit) {
             Ok(Some(t)) => t,
             Ok(None) => {
                 rep.user_owned.push(rel.to_string());
+                if own == Ownership::Edited {
+                    rep.edited.push(rel.to_string());
+                }
                 continue;
             }
             Err(e) => {
@@ -245,15 +247,25 @@ pub(crate) fn write_files(
         } else {
             rep.written.push(rel.to_string());
         }
-        if own == Ownership::User && rel == PYRIGHT {
+        if own == Ownership::Adopted {
+            rep.adopted.push(rel.to_string());
+        }
+        if matches!(own, Ownership::Edited | Ownership::User) && rel == PYRIGHT {
             // A merged user file stays the user's: recording its hash would make the next sync regenerate it from
             // scratch and drop the user's keys (`pyright_config` ignores the existing text).
             meta.written.remove(rel);
+            released.push(rel.to_string());
         } else {
             meta.written.insert(rel.to_string(), content_hash(&text));
+            owned.push((rel.to_string(), gd_core::fnv1a64(text.as_bytes())));
         }
     }
     write_structure(io, root, meta, &m, prefix, &mut rep);
+    if ledger::apply(&mut shared, &owned, &released)
+        && let Err(e) = io.write_project_file(root, ledger::FILE, &ledger::render(&shared))
+    {
+        rep.errors.push(format!("cannot write {}: {e}", ledger::FILE));
+    }
     rep
 }
 
@@ -306,11 +318,10 @@ fn generate(
     own: Ownership,
     explicit: bool,
 ) -> Result<Option<String>, String> {
-    let ours_or_absent = matches!(own, Ownership::Absent | Ownership::Ours);
-    let marked = current.is_some_and(|c| c.contains(gd_model_writers::GENERATED_MARK));
+    let may_write = own.may_write(explicit);
     match rel {
         DOT_PROJECT | DOT_CLASSPATH | JDT_PREFS => {
-            if !(ours_or_absent || (explicit && marked)) {
+            if !may_write {
                 return Ok(None);
             }
             let Some(j) = m.java.as_ref() else { return Ok(None) };
@@ -327,8 +338,7 @@ fn generate(
             Ok(Some(gd_model_writers::eclipse_classpath(j, &opts)))
         }
         WORKSPACE_JSON => {
-            let generated = current.is_some_and(gd_model_writers::kotlin_lsp::looks_generated);
-            if !(ours_or_absent || (explicit && generated)) {
+            if !may_write {
                 return Ok(None);
             }
             Ok(m.java.as_ref().map(gd_model_writers::kotlin_lsp::workspace_json))
@@ -336,7 +346,7 @@ fn generate(
         _ => {
             let Some(py) = m.python.as_ref() else { return Ok(None) };
             match (own, current) {
-                (Ownership::User, Some(existing)) if explicit => {
+                (Ownership::Edited | Ownership::User, Some(existing)) if explicit => {
                     gd_model_writers::merge_pyright(existing, py).map(Some)
                 }
                 _ => gd_model_writers::pyright_config(py, current, own),
@@ -345,8 +355,26 @@ fn generate(
     }
 }
 
+/// The language-server files the user edited after a gleisdreieck engine wrote them (a record in `meta.written` or the
+/// shared ledger, and a different content): every sync keeps them. For the in-IDE self-check, which says how to hand
+/// them back ([`gd_model_writers::HAND_BACK`]).
+pub fn edited_model_files(io: &mut dyn HostIo, root: &str) -> Vec<String> {
+    let meta = Meta::load(io, root).unwrap_or_else(|| Meta::new(root));
+    let shared = io.read_project_file(root, ledger::FILE).map(|t| ledger::parse(&t)).unwrap_or_default();
+    [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, WORKSPACE_JSON, gd_model_writers::java_analyzer::FILE, PYRIGHT]
+        .into_iter()
+        .filter(|rel| {
+            let Ok(text) = io.read_project_file(root, rel) else { return false };
+            let text = if *rel == DOT_PROJECT { split_jdtls_filters(&text).0 } else { text };
+            let records = [recorded(&meta, rel), shared.get(*rel).copied()];
+            gd_model_writers::ownership(rel, Some(&text), &records) == Ownership::Edited
+        })
+        .map(str::to_string)
+        .collect()
+}
+
 /// The once-per-session notification about user-owned files after an automatic write.
-fn notify_user_owned(cx: &mut JobCx<'_>, files: &[String]) {
+fn notify_user_owned(cx: &mut JobCx<'_>, edited: &[String], files: &[String]) {
     if files.is_empty() {
         return;
     }
@@ -354,12 +382,7 @@ fn notify_user_owned(cx: &mut JobCx<'_>, files: &[String]) {
         ONCE_USER_OWNED,
         Level::Warning,
         "Language-server files were not updated",
-        &format!(
-            "{} changed outside the plugin, so the sync left {} unchanged. \"Regenerate\" merges the project paths \
-             into pyrightconfig.json (keeping your settings) and replaces generated Eclipse files.",
-            files.join(", "),
-            if files.len() == 1 { "it" } else { "them" }
-        ),
+        &gd_model_writers::user_owned_message(edited, files),
         vec![UiAction::new("Regenerate", "write-model")],
     );
 }
@@ -393,7 +416,7 @@ pub(crate) fn sync_writer(cx: &mut JobCx<'_>, model: &ProjectModel) -> SyncWrite
     {
         log.push(format!("cannot save the generated-file hashes: {e}"));
     }
-    notify_user_owned(cx, &rep.user_owned);
+    notify_user_owned(cx, &rep.edited, &rep.user_owned);
     let mut problem = None;
     if !rep.errors.is_empty() {
         cx.notify(
@@ -406,8 +429,14 @@ pub(crate) fn sync_writer(cx: &mut JobCx<'_>, model: &ProjectModel) -> SyncWrite
             vec![UiAction::new("Regenerate", "write-model"), UiAction::new("Show log", "show-log")],
         );
         problem = Some(format!("language-server files not written ({})", rep.errors.join("; ")));
+    } else if !rep.edited.is_empty() {
+        problem = Some(format!(
+            "language-server files kept as you edited them ({}): {}",
+            gd_model_writers::HAND_BACK,
+            rep.edited.join(", ")
+        ));
     } else if !rep.user_owned.is_empty() {
-        problem = Some(format!("language-server files kept as edited: {}", rep.user_owned.join(", ")));
+        problem = Some(format!("language-server files of your own kept: {}", rep.user_owned.join(", ")));
     }
     SyncWrite { log, problem }
 }

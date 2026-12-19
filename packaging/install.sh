@@ -20,7 +20,9 @@
 #   --force-launcher     replace an existing, different launcher (you must then approve it again in the IDE)
 #   --add-to-path        when your login shell does not find the launcher (OpenIDEA resolves process: programs on the
 #                        PATH of your login shell), append `export PATH="<bin-dir>:$PATH"` to your login profile
-#                        (~/.zprofile for zsh, ~/.bash_profile or ~/.profile for bash, else ~/.profile); once
+#                        (~/.zprofile for zsh; for bash the first of ~/.bash_profile, ~/.bash_login, ~/.profile
+#                        that exists, as bash reads it; for fish `set -gx PATH …` in
+#                        ~/.config/fish/conf.d/gleisdreieck.fish; else ~/.profile); once
 #   --service            also install a per-user service for --workspace (launchd agent on macOS, systemd user unit
 #                        on Linux) running `gleisdreieck-daemon serve`: the plugin then needs only the ipc: grant
 #   --workspace DIR      the Bazel workspace of --service, --uninstall-service, --print-service
@@ -483,12 +485,31 @@ install_binaries() {
     say "(docs/daemon-install.md)."
 }
 
-# The login profile --add-to-path writes to.
+# The login shell's name (zsh, bash, fish, …).
+login_shell_name() {
+    basename "${SHELL:-/bin/sh}"
+}
+
+# The login profile --add-to-path writes to: the file the login shell reads (bash reads only the first of
+# ~/.bash_profile, ~/.bash_login, ~/.profile that exists; fish reads every file in conf.d).
 login_profile() {
-    case "$(basename "${SHELL:-/bin/sh}")" in
+    case "$(login_shell_name)" in
         zsh) printf '%s' "${ZDOTDIR:-$HOME}/.zprofile" ;;
-        bash) if [ -f "$HOME/.bash_profile" ]; then printf '%s' "$HOME/.bash_profile"; else printf '%s' "$HOME/.profile"; fi ;;
+        bash)
+            for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                if [ -f "$f" ]; then printf '%s' "$f"; return 0; fi
+            done
+            printf '%s' "$HOME/.profile" ;;
+        fish) printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/gleisdreieck.fish" ;;
         *) printf '%s' "$HOME/.profile" ;;
+    esac
+}
+
+# The line --add-to-path appends to the login profile (fish has no `export`).
+path_line() {
+    case "$(login_shell_name)" in
+        fish) printf 'set -gx PATH "%s" %sPATH  # gleisdreieck install.sh' "$BIN_DIR" '$' ;;
+        *) printf 'export PATH="%s:%sPATH"  # gleisdreieck install.sh' "$BIN_DIR" '$' ;;
     esac
 }
 
@@ -499,7 +520,12 @@ login_shell_finds() {
     if [ -z "$sh_bin" ] || [ ! -x "$sh_bin" ]; then printf '?'; return 0; fi
     out="$WORK/login-shell"
     : > "$out"
-    "$sh_bin" -ilc "printf '__GD__%s__GD__' \"\$(command -v $LAUNCHER 2>/dev/null)\"" </dev/null >"$out" 2>/dev/null &
+    case "$(login_shell_name)" in
+        # fish: command substitution is `(…)` (`$(…)` only since fish 3.4).
+        fish) query="printf '__GD__%s__GD__' (command -v $LAUNCHER 2>/dev/null)" ;;
+        *) query="printf '__GD__%s__GD__' \"\$(command -v $LAUNCHER 2>/dev/null)\"" ;;
+    esac
+    "$sh_bin" -ilc "$query" </dev/null >"$out" 2>/dev/null &
     pid=$!
     n=0
     while kill -0 "$pid" 2>/dev/null; do
@@ -531,7 +557,7 @@ ide_path_hint() {
         return 0
     fi
     profile="$(login_profile)"
-    line="export PATH=\"$BIN_DIR:\$PATH\"  # gleisdreieck install.sh"
+    line="$(path_line)"
     if [ "$found" = "?" ]; then
         say ""
         say "Could not ask your login shell (\$SHELL=${SHELL:-unset}) whether it finds $LAUNCHER."
@@ -539,6 +565,7 @@ ide_path_hint() {
         if grep -qF "$line" "$profile" 2>/dev/null; then
             say "$profile already adds $BIN_DIR to PATH"
         else
+            mkdir -p "$(dirname "$profile")"
             printf '\n%s\n' "$line" >> "$profile"
             say "Added $BIN_DIR to PATH in $profile"
         fi
@@ -546,7 +573,8 @@ ide_path_hint() {
     else
         say ""
         say "OpenIDEA will not find $LAUNCHER: $BIN_DIR is not on the PATH of your login shell, which OpenIDEA uses"
-        say "to resolve 'process:gleisdreieck-daemon' (adding it only to ~/.zshrc of another shell is not enough)."
+        say "to resolve 'process:gleisdreieck-daemon' (adding it only to an interactive rc file such as ~/.zshrc"
+        say "or ~/.bashrc, or to the rc file of another shell, is not enough)."
         say "Either run install.sh again with --add-to-path (adds to $profile:"
         say "  $line"
         say "then quit and reopen OpenIDEA twice), or choose the file once in OpenIDEA:"

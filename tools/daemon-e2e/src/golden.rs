@@ -384,8 +384,11 @@ pub fn aspect_txt(ws: &Path, n: &Norm) -> String {
     for rel in files {
         // The companion aspect, the materialised generated sources, the Go driver files every daemon sync writes
         // (0.1.4: zero-touch gopls) and the self-check reports are daemon-only (docs/DESIGN-v4-lsp.md D33): the v2.1
-        // (in-IDE engine) goldens do not have them.
+        // (in-IDE engine) goldens do not have them. The shared ownership ledger `.bazelbsp/model-files.json` (0.2.1)
+        // lists the daemon's extra files (java-analyzer.toml, the Project Structure hand-over), so it differs from the
+        // in-IDE engine's by design.
         if rel == ".bazelbsp/.bazelproject"
+            || rel == ".bazelbsp/model-files.json"
             || rel == PROJECT_STRUCTURE
             || rel.starts_with(".bazelbsp/gd/")
             || rel.starts_with(".bazelbsp/gensrc/")

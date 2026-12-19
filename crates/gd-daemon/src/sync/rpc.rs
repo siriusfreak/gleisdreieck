@@ -631,8 +631,14 @@ fn model_write(c: &Ctx, session: u64, consent: &RootConsent, files: &[gd_proto::
     }
     let rep = t2::write_model_files(c, &root, &saved.model, &saved.prefix, want);
     if rep.errors.is_empty() {
-        // The explicit write replaced what the last sync had to leave alone.
-        let _ = c.update_meta(&root, |m| m.model_skip.retain(|s| !s.starts_with("user_owned:") && s != "write_error"));
+        // The explicit write replaced what the last sync had to leave alone (a hand-written file stays listed).
+        let kept = rep.user_owned.clone();
+        let _ = c.update_meta(&root, |m| {
+            m.model_skip.retain(|s| match s.split_once(':') {
+                Some(("user_owned" | "user_edited", f)) => kept.iter().any(|k| k == f),
+                _ => s != "write_error",
+            })
+        });
     }
     for l in rep.log_lines() {
         c.output(job, to.clone(), &format!("[gleisdreieck] {l}\n"));

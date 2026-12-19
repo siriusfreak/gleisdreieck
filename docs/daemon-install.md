@@ -313,8 +313,9 @@ login shell does not read, OpenIDEA was started before the install, or the plugi
 Fix it once in OpenIDEA, without restarting: **Settings › Plugins › Bazel (gleisdreieck) › `process:gleisdreieck-daemon`
 › Choose executable…** and select `~/.local/bin/gleisdreieck-daemon` (install.sh) or
 `/opt/homebrew/bin/gleisdreieck-daemon` (Homebrew), then run *Bazel: Connect to Daemon*. Or put the directory on your
-login shell's PATH (`install.sh --add-to-path` appends `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`, or
-`~/.bash_profile`/`~/.profile` for bash), quit and reopen OpenIDEA twice, and click *Reset executable* next to the
+login shell's PATH (`install.sh --add-to-path` appends `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`; for
+bash to the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` that exists, the one bash reads; for fish it
+writes `set -gx PATH "$HOME/.local/bin" $PATH` to `~/.config/fish/conf.d/gleisdreieck.fish`), quit and reopen OpenIDEA twice, and click *Reset executable* next to the
 permission. install.sh checks your login shell the way OpenIDEA does and prints which of these you need.
 
 ## Uninstall

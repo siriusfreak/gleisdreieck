@@ -545,7 +545,7 @@ fn cancel(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) -> Result<Op
         let who = if h.helper {
             "a gleisdreieck helper (the Go packages driver that gopls runs)"
         } else {
-            "a Bazel command the IDE did not start (a terminal, a script or another tool)"
+            "a Bazel command gleisdreieck-daemon did not start (a terminal, a script or another tool)"
         };
         let ok = host::confirm(
             "Interrupt the Bazel command holding the lock?",

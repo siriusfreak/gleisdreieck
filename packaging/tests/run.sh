@@ -129,6 +129,46 @@ check "--add-to-path says to restart OpenIDEA" grep -q 'Quit and reopen OpenIDEA
 run_login "$HL" --from "$T/r1" --add-to-path
 check "login shell: found after --add-to-path" grep -q "Your login shell finds $HL/.local/bin/gleisdreieck-daemon" <<<"$OUT"
 check "--add-to-path is idempotent" test "$(grep -c 'gleisdreieck install.sh' "$HL/.profile")" = 1
+# bash reads only the first of ~/.bash_profile, ~/.bash_login, ~/.profile: with ~/.bash_login (and no
+# ~/.bash_profile) --add-to-path must write there, not to ~/.profile, which bash would then not read.
+run_login_as() { # shell, HOME-dir, args…
+    local shell="$1" home="$2"; shift 2
+    set +e
+    OUT="$(env -i HOME="$home" SHELL="$shell" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$T" sh "$INSTALL" "$@" 2>&1)"
+    RC=$?
+    set -e
+}
+HB="$T/home-bash-login"; mkdir -p "$HB"; printf '# mine\n' > "$HB/.bash_login"
+run_login_as /bin/bash "$HB" --from "$T/r1"
+check "bash with ~/.bash_login: offered for ~/.bash_login" grep -q "adds to $HB/.bash_login" <<<"$OUT"
+run_login_as /bin/bash "$HB" --from "$T/r1" --add-to-path
+check "bash with ~/.bash_login: written there" test "$(grep -c 'gleisdreieck install.sh' "$HB/.bash_login")" = 1
+check "bash with ~/.bash_login: no ~/.profile" test ! -e "$HB/.profile"
+run_login_as /bin/bash "$HB" --from "$T/r1"
+check "bash with ~/.bash_login: found by the login shell" grep -q "Your login shell finds $HB/.local/bin/gleisdreieck-daemon" <<<"$OUT"
+# fish: no `export`, no ~/.profile; a conf.d snippet with `set -gx PATH`. A stand-in fish (sh) that reads conf.d like
+# fish and understands the `(command -v …)` substitution install.sh sends it.
+mkdir -p "$T/fishbin"
+cat > "$T/fishbin/fish" <<'FISH'
+#!/bin/sh
+for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/fish/conf.d/*.fish; do
+    [ -f "$f" ] || continue
+    d="$(sed -n 's/^set -gx PATH "\(.*\)" \$PATH.*/\1/p' "$f")"
+    [ -n "$d" ] && PATH="$d:$PATH"
+done
+export PATH
+eval "$(printf '%s' "$2" | sed 's/(command -v \([^)]*\))/"$(command -v \1)"/')"
+FISH
+chmod +x "$T/fishbin/fish"
+HF="$T/home-fish"; mkdir -p "$HF"
+run_login_as "$T/fishbin/fish" "$HF" --from "$T/r1"
+check "fish: offered for conf.d" grep -q "adds to $HF/.config/fish/conf.d/gleisdreieck.fish" <<<"$OUT"
+check "fish: the line is fish syntax" grep -q "set -gx PATH \"$HF/.local/bin\" \$PATH" <<<"$OUT"
+run_login_as "$T/fishbin/fish" "$HF" --from "$T/r1" --add-to-path
+check "fish: conf.d snippet written" test "$(grep -c 'gleisdreieck install.sh' "$HF/.config/fish/conf.d/gleisdreieck.fish")" = 1
+check "fish: no ~/.profile" test ! -e "$HF/.profile"
+run_login_as "$T/fishbin/fish" "$HF" --from "$T/r1"
+check "fish: found by the login shell" grep -q "Your login shell finds $HF/.local/bin/gleisdreieck-daemon" <<<"$OUT"
 # A slow login shell (rc files that hang) does not hang install.sh: at most ~10 s, then "could not ask".
 printf 'sleep 30\n' > "$T/home-slow.profile"
 HS="$T/home-slow"; mkdir -p "$HS"; cp "$T/home-slow.profile" "$HS/.profile"

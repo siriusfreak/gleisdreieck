@@ -667,6 +667,7 @@ fn skip_code(s: &str) -> (&'static str, Option<&'static str>) {
     let reason = match reason {
         "no_jvm_targets_in_scope" => "no_jvm_targets_in_scope",
         "user_owned" => "user_owned",
+        "user_edited" => "user_edited",
         "write_eclipse_off" => "write_eclipse_off",
         "no_project_write" => "no_project_write",
         "write_error" => "write_error",
@@ -767,7 +768,9 @@ pub fn model_files(root: &str, skipped: &[String]) -> Check {
             Status::Fail,
             "MODEL_NOT_WRITTEN_BY_LAST_SYNC",
             "The last sync left language-server files unwritten (reason above): no_jvm_targets_in_scope = add the \
-             Java/Kotlin directories to the project view; user_owned = run Bazel: Regenerate Language Server Files; \
+             Java/Kotlin directories to the project view; user_edited = you edited the file after the plugin wrote it, \
+             so syncs keep it: delete it or run Bazel: Regenerate Language Server Files to hand it back; user_owned = \
+             your own file (no generated mark): rename or delete it to have it generated; \
              no_project_write / write_eclipse_off = grant project.write / turn writeEclipseFiles on; then sync",
         )
     } else if missing_java {
@@ -1886,7 +1889,9 @@ mod tests {
     }
 
     /// Names a user must never see in the copied report. Each goes into a different free-text input.
-    const SENTINELS: [&str; 24] = [
+    const SENTINELS: [&str; 26] = [
+        "SentinelDirName",
+        "SentinelFileName",
         "SentinelRootDir",
         "SentinelHomeDir",
         "SentinelPluginVer",
@@ -2002,6 +2007,8 @@ mod tests {
         });
         checks.push(last_sync(&lsp, None));
         checks.push(last_sync(&gd_sync::config::LspState::default(), Some(452_156)));
+        checks.push(project_view("", Some("SentinelDirName/SentinelFileName.bazelproject")));
+        checks.push(project_view("SentinelDirName/x.bazelproject", None));
         checks.push(model_files(&root, &[]));
         checks.push(model_files(
             &root,
@@ -2009,6 +2016,8 @@ mod tests {
                 "user_owned:.classpath".into(),
                 "no_jvm_targets_in_scope".into(),
                 "user_owned:SentinelFileName.toml".into(),
+                "user_edited:workspace.json".into(),
+                "user_edited:SentinelFileName.json".into(),
             ],
         ));
         let owners = Some(vec!["//PaymentsBackend:SentinelLabelTarget".to_string(), "@SentinelRepoName//:x".into()]);

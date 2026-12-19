@@ -20,6 +20,7 @@
 .bazelbsp/intellij/modules.bzl 2174 4a61b534232bd8e9
 .bazelbsp/intellij/provider.bzl 3993 14aab2903f506194
 .bazelbsp/intellij/testing.bzl 3570 23f8705057cf42ab
+.bazelbsp/model-files.json 262 1b5a81c447bdfaea
 .bazelbsp/modules/BUILD 109 d868f6e17b641f4f
 .bazelbsp/modules/cc_debug_info.bzl 4456 655bc6b8c6b4046f
 .bazelbsp/modules/cc_info.bzl 5741 dcbabaa4af5a85b3

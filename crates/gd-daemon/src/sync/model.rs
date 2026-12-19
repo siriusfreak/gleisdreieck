@@ -4,11 +4,14 @@
 //!
 //! **Ownership ledger across modes** (E-15): [`crate::sync::RootMeta::written`] holds, per root-relative path, the
 //! fnv1a64 of the text last written by the daemon; `RootOpen.written` (the plugin's v2.1 `meta.written`) is merged
-//! into it on every `root.open` ([`merge_ledger`]): a fallback-written file whose content still matches the plugin's
-//! hash is ours. Every daemon write is reported as `ModelWritten{path, hash}` so the plugin records it in turn. A file
-//! whose on-disk hash matches neither is the user's and is never touched by an automatic write.
+//! into it on every `root.open` ([`merge_ledger`]), and both engines read and update the shared on-disk ledger
+//! `.bazelbsp/model-files.json` ([`gd_model_writers::ledger`]) with every write, so a file the in-IDE engine wrote
+//! stays ours however the switch happens. Every daemon write is reported as `ModelWritten{path, hash}` so the plugin
+//! records it in turn. The rule ([`gd_model_writers::ownership`]): equal to any record → ours; no record → ours only
+//! with our full generated mark (`workspace.json`: the shape of ours); a record that differs → edited by the user,
+//! kept by every sync (log, notification and self-check `user_edited` say how to hand it back).
 
-use gd_model_writers::{EclipseOpts, Ownership};
+use gd_model_writers::{EclipseOpts, Ownership, ledger};
 use gd_sync::graph::TargetGraph;
 use gd_sync::model::{ModelInputs, ModelOptions, ProjectModel};
 use gd_sync::paths::PathResolver;
@@ -164,9 +167,11 @@ pub struct Report {
     pub written: Vec<String>,
     /// Already up to date.
     pub unchanged: Vec<String>,
-    /// User-owned, left alone.
+    /// User-owned, left alone: edited after we wrote them, or the user's own (no record, no mark).
     pub user_owned: Vec<String>,
-    /// Generated files (with our mark) rewritten although the ledger did not record them as last written by us.
+    /// The part of `user_owned` edited after we wrote it (a record exists; [`gd_model_writers::HAND_BACK`]).
+    pub edited: Vec<String>,
+    /// Generated files (full mark) rewritten although no ledger had a record of them.
     pub adopted: Vec<String>,
     /// Problems.
     pub errors: Vec<String>,
@@ -177,23 +182,7 @@ pub struct Report {
 impl Report {
     /// Log lines.
     pub fn log_lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if !self.written.is_empty() {
-            out.push(format!("language-server files written: {}", self.written.join(", ")));
-        }
-        if !self.adopted.is_empty() {
-            out.push(format!(
-                "generated files rewritten although changed since our last write (they carry the generated mark; \
-                 remove that line to keep your own): {}",
-                self.adopted.join(", ")
-            ));
-        }
-        if !self.user_owned.is_empty() {
-            out.push(format!(
-                "language-server files left unchanged (edited outside the plugin): {}",
-                self.user_owned.join(", ")
-            ));
-        }
+        let mut out = gd_model_writers::ownership_log(&self.written, &self.adopted, &self.edited, &self.user_owned);
         out.extend(self.errors.iter().cloned());
         out
     }
@@ -302,11 +291,10 @@ fn generate(
     own: Ownership,
     explicit: bool,
 ) -> Result<Option<String>, String> {
-    let ours_or_absent = matches!(own, Ownership::Absent | Ownership::Ours);
-    let marked = current.is_some_and(|c| c.contains(gd_model_writers::GENERATED_MARK));
+    let may_write = own.may_write(explicit);
     match rel {
         DOT_PROJECT | DOT_CLASSPATH | JDT_PREFS => {
-            if !(ours_or_absent || (explicit && marked)) {
+            if !may_write {
                 return Ok(None);
             }
             let Some(j) = m.java.as_ref() else { return Ok(None) };
@@ -321,15 +309,13 @@ fn generate(
             Ok(Some(gd_model_writers::eclipse_classpath(j, &opts)))
         }
         WORKSPACE_JSON => {
-            let generated = current.is_some_and(gd_model_writers::kotlin_lsp::looks_generated);
-            if !(ours_or_absent || (explicit && generated)) {
+            if !may_write {
                 return Ok(None);
             }
             Ok(m.java.as_ref().map(gd_model_writers::kotlin_lsp::workspace_json))
         }
         JAVA_ANALYZER => {
-            let generated = current.is_some_and(gd_model_writers::java_analyzer::looks_generated);
-            if !(ours_or_absent || (explicit && generated)) {
+            if !may_write {
                 return Ok(None);
             }
             let base = Path::new(root);
@@ -343,7 +329,7 @@ fn generate(
         _ => {
             let Some(py) = m.python.as_ref() else { return Ok(None) };
             match (own, current) {
-                (Ownership::User, Some(existing)) if explicit => {
+                (Ownership::Edited | Ownership::User, Some(existing)) if explicit => {
                     gd_model_writers::merge_pyright(existing, py).map(Some)
                 }
                 _ => gd_model_writers::pyright_config(py, current, own),
@@ -486,6 +472,8 @@ pub fn write_files(
     let mut rep = Report::default();
     let m = gd_model_writers::rebase_model(model, prefix);
     let root_p = Path::new(root);
+    let mut shared = read_rel(root_p, ledger::FILE).ok().flatten().map(|t| ledger::parse(&t)).unwrap_or_default();
+    let mut released: Vec<String> = Vec::new();
     for rel in wanted(&m, want) {
         let current = match read_rel(root_p, rel) {
             Ok(c) => c,
@@ -501,20 +489,15 @@ pub fn write_files(
             }
             c => (c, Vec::new()),
         };
-        let mut own = gd_model_writers::ownership(current.as_deref(), ledger.get(rel).copied());
-        if own == Ownership::User && current.as_deref().is_some_and(|c| gd_model_writers::carries_mark(rel, c)) {
-            // 0.2.1: a file that still carries our "generated … do not edit" mark is ours to rewrite, whether its
-            // ledger record is missing (the in-IDE engine's ledger lost with the plugin's storage) or differs (a
-            // server or tool touched it). The user's report: after switching to the daemon a plain Sync left the
-            // in-IDE engine's .classpath and workspace.json, so Java and Kotlin navigation followed a stale model.
-            // A file without the mark (the user removed it, or wrote their own) stays theirs.
-            rep.adopted.push(rel.to_string());
-            own = Ownership::Ours;
-        }
+        let own =
+            gd_model_writers::ownership(rel, current.as_deref(), &[ledger.get(rel).copied(), shared.get(rel).copied()]);
         let text = match generate(&m, rel, root, current.as_deref(), own, explicit) {
             Ok(Some(t)) => t,
             Ok(None) => {
                 rep.user_owned.push(rel.to_string());
+                if own == Ownership::Edited {
+                    rep.edited.push(rel.to_string());
+                }
                 continue;
             }
             Err(e) => {
@@ -531,8 +514,15 @@ pub fn write_files(
         } else {
             rep.written.push(rel.to_string());
         }
-        if own == Ownership::User && rel == PYRIGHT {
+        if own == Ownership::Adopted {
+            // No ledger had it (the in-IDE engine's record lost with the plugin's storage, an older version), but it
+            // carries our full mark.
+            rep.adopted.push(rel.to_string());
+        }
+        if matches!(own, Ownership::Edited | Ownership::User) && rel == PYRIGHT {
+            // A merged user file stays the user's (see gd-engine's model_write).
             ledger.remove(rel);
+            released.push(rel.to_string());
         } else {
             let h = hash(&text);
             ledger.insert(rel.to_string(), h);
@@ -540,6 +530,11 @@ pub fn write_files(
         }
     }
     write_structure(root, ledger, &m, prefix, &mut rep);
+    if ledger::apply(&mut shared, &rep.owned, &released)
+        && let Err(e) = write_rel(root_p, ledger::FILE, &ledger::render(&shared))
+    {
+        rep.errors.push(e);
+    }
     rep
 }
 
@@ -811,6 +806,125 @@ mod tests {
         let rep =
             write_files(&root, &mut ledger, &py_model(), "", Want { eclipse: true, pyright: true, explicit: false });
         assert_eq!(rep.user_owned, vec![PYRIGHT.to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A Java + Kotlin + Python model whose Java source root is `src` (so models differ by it).
+    fn jvm_model(src: &str) -> ProjectModel {
+        use gd_sync::model::{JvmModel, JvmModule, KotlinOpts, SourceRoot};
+        ProjectModel {
+            java: Some(JvmModel {
+                source_roots: vec![SourceRoot {
+                    path: src.into(),
+                    test: false,
+                    excluding: Vec::new(),
+                    generated: false,
+                }],
+                java_level: Some("21".into()),
+                jdk_home: Some("/jdk/21".into()),
+                kotlin_present: true,
+                modules: vec![JvmModule {
+                    name: "app".into(),
+                    roots: vec![src.into()],
+                    kotlin: Some(KotlinOpts { language_version: Some("2.1".into()), ..Default::default() }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            python: Some(Default::default()),
+            ..Default::default()
+        }
+    }
+
+    const SYNC: Want = Want { eclipse: true, pyright: true, explicit: false };
+    const MARKED: [&str; 5] = [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, WORKSPACE_JSON, JAVA_ANALYZER];
+
+    /// Review of 0.2.1 (the original bug of 0.2.0): the daemon kept the files the in-IDE engine wrote after its own
+    /// earlier write, because its ledger still had its own older hashes and the plugin's record never reached it.
+    /// The shared `.bazelbsp/model-files.json` carries the in-IDE engine's records: no merge needed, nothing adopted,
+    /// nothing kept.
+    #[test]
+    fn engine_switch_in_ide_to_daemon_keeps_the_records() {
+        let d = temp("switch");
+        let root = d.to_string_lossy().to_string();
+        let mut daemon = BTreeMap::new();
+        write_files(&root, &mut daemon, &jvm_model("a/src"), "", SYNC);
+        // The in-IDE engine syncs (its own ledger, the shared one on disk); the daemon is not told (no root.open).
+        let mut plugin = BTreeMap::new();
+        let rep = write_files(&root, &mut plugin, &jvm_model("b/src"), "", SYNC);
+        assert!(rep.written.contains(&DOT_CLASSPATH.to_string()), "{rep:?}");
+        let shared = ledger::parse(&std::fs::read_to_string(d.join(ledger::FILE)).unwrap());
+        for f in MARKED.iter().chain([&PYRIGHT]) {
+            let text = std::fs::read_to_string(d.join(f)).unwrap();
+            assert_eq!(shared.get(*f), Some(&hash(&text)), "{f}");
+            if [DOT_CLASSPATH, WORKSPACE_JSON].contains(f) {
+                assert_ne!(daemon.get(*f), Some(&hash(&text)), "{f}: the daemon's own record is stale");
+            }
+        }
+        // Back to the daemon.
+        let rep = write_files(&root, &mut daemon, &jvm_model("c/src"), "", SYNC);
+        assert!(rep.user_owned.is_empty() && rep.adopted.is_empty() && rep.errors.is_empty(), "{rep:?}");
+        assert!(std::fs::read_to_string(d.join(DOT_CLASSPATH)).unwrap().contains("c/src"));
+        assert!(std::fs::read_to_string(d.join(WORKSPACE_JSON)).unwrap().contains("c/src"));
+        // And again to the in-IDE engine, whose storage was lost meanwhile: the shared ledger still says "ours".
+        let rep = write_files(&root, &mut BTreeMap::new(), &jvm_model("d/src"), "", SYNC);
+        assert!(rep.user_owned.is_empty() && rep.adopted.is_empty(), "{rep:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// No record anywhere (0.2.0's files, a deleted `.bazelbsp/`): a file with our full mark is adopted, one without
+    /// is the user's; pyright (no mark) is the user's.
+    #[test]
+    fn without_any_record_only_the_full_mark_adopts() {
+        let d = temp("adopt");
+        let root = d.to_string_lossy().to_string();
+        write_files(&root, &mut BTreeMap::new(), &jvm_model("a/src"), "", SYNC);
+        std::fs::remove_file(d.join(ledger::FILE)).unwrap();
+        let rep = write_files(&root, &mut BTreeMap::new(), &jvm_model("b/src"), "", SYNC);
+        assert_eq!(rep.adopted, MARKED.to_vec(), "{rep:?}");
+        assert_eq!(rep.user_owned, vec![PYRIGHT.to_string()], "{rep:?}");
+        assert!(rep.edited.is_empty());
+        assert!(rep.log_lines().iter().any(|l| l.contains("no ownership record")), "{:?}", rep.log_lines());
+        // A hand-written workspace.json (another tool's model) is never touched, not even by Regenerate.
+        std::fs::remove_file(d.join(ledger::FILE)).unwrap();
+        let nx = "{\"version\": 2, \"projects\": {}}\n";
+        std::fs::write(d.join(WORKSPACE_JSON), nx).unwrap();
+        let rep = write_files(&root, &mut BTreeMap::new(), &jvm_model("b/src"), "", Want { explicit: true, ..SYNC });
+        assert!(rep.user_owned.contains(&WORKSPACE_JSON.to_string()), "{rep:?}");
+        assert_eq!(std::fs::read_to_string(d.join(WORKSPACE_JSON)).unwrap(), nx);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review of 0.2.1 (blocker): a workspace.json the user edited after a sync wrote it still has the shape of ours;
+    /// 0.2.1 rewrote it on every sync. It is kept by every sync (also with the daemon's state lost: the shared record
+    /// differs too), reported as `edited` with the way back, and handed back by Regenerate or by deleting it.
+    #[test]
+    fn a_user_edited_workspace_json_is_preserved() {
+        let d = temp("edited");
+        let root = d.to_string_lossy().to_string();
+        let mut daemon = BTreeMap::new();
+        write_files(&root, &mut daemon, &jvm_model("a/src"), "", SYNC);
+        let ours = std::fs::read_to_string(d.join(WORKSPACE_JSON)).unwrap();
+        let mine = ours.replace("\"app\"", "\"app-mine\"");
+        assert!(mine != ours && gd_model_writers::kotlin_lsp::looks_generated(&mine));
+        std::fs::write(d.join(WORKSPACE_JSON), &mine).unwrap();
+        for ledger in [&mut daemon, &mut BTreeMap::new()] {
+            let rep = write_files(&root, ledger, &jvm_model("b/src"), "", SYNC);
+            assert_eq!(rep.edited, vec![WORKSPACE_JSON.to_string()], "{rep:?}");
+            assert_eq!(rep.user_owned, vec![WORKSPACE_JSON.to_string()], "{rep:?}");
+            assert!(rep.adopted.is_empty(), "{rep:?}");
+            assert_eq!(std::fs::read_to_string(d.join(WORKSPACE_JSON)).unwrap(), mine);
+            assert!(rep.log_lines().iter().any(|l| l.contains(gd_model_writers::HAND_BACK)), "{:?}", rep.log_lines());
+        }
+        let rep = write_files(&root, &mut daemon, &jvm_model("b/src"), "", Want { explicit: true, ..SYNC });
+        assert!(rep.written.contains(&WORKSPACE_JSON.to_string()) && rep.user_owned.is_empty(), "{rep:?}");
+        assert!(std::fs::read_to_string(d.join(WORKSPACE_JSON)).unwrap().contains("b/src"));
+        // Deleting it hands it back too.
+        std::fs::write(d.join(WORKSPACE_JSON), &mine).unwrap();
+        assert_eq!(write_files(&root, &mut daemon, &jvm_model("b/src"), "", SYNC).edited, vec![WORKSPACE_JSON]);
+        std::fs::remove_file(d.join(WORKSPACE_JSON)).unwrap();
+        let rep = write_files(&root, &mut daemon, &jvm_model("b/src"), "", SYNC);
+        assert_eq!(rep.written, vec![WORKSPACE_JSON.to_string()], "{rep:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

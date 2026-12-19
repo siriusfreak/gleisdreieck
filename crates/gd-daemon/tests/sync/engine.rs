@@ -421,8 +421,9 @@ fn fallback_written_model_file_is_rewritten_by_the_daemon() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// E-15 reverse: files the daemon wrote (reported by `ModelWritten`, recorded by the plugin in `meta.written`) are
-/// rewritten by the in-IDE fallback after a Daemon → Fallback switch; without the record the fallback leaves them.
+/// E-15 reverse: files the daemon wrote (reported by `ModelWritten`, recorded by the plugin in `meta.written`, and in
+/// the shared `.bazelbsp/model-files.json`) are rewritten by the in-IDE fallback after a Daemon → Fallback switch;
+/// without any record the fallback leaves them.
 #[test]
 fn daemon_written_model_file_is_rewritten_by_the_fallback() {
     let dir = scratch("led-r");
@@ -444,14 +445,29 @@ fn daemon_written_model_file_is_rewritten_by_the_fallback() {
         .collect();
     assert_eq!(written.get("pyrightconfig.json"), Some(&gd_core::fnv1a64(daemon_text.as_bytes())));
     std::fs::write(ws.join(".bazelproject"), &full_view).unwrap();
-    // Control: the fallback without the record → user-owned.
+    // Control: no record anywhere (neither the plugin's nor the shared `.bazelbsp/model-files.json`) → user-owned.
+    let shared = ws.join(gd_model_writers::ledger::FILE);
+    let saved = std::fs::read_to_string(&shared).expect("the daemon wrote the shared ledger");
+    assert_eq!(
+        gd_model_writers::ledger::parse(&saved).get("pyrightconfig.json"),
+        Some(&gd_core::fnv1a64(daemon_text.as_bytes()))
+    );
+    std::fs::remove_file(&shared).unwrap();
     let effects = v21_sync(&ws, &dir.join("v21-a"), &Default::default());
     assert_eq!(std::fs::read_to_string(ws.join("pyrightconfig.json")).unwrap(), daemon_text);
     assert!(effects.iter().any(|e| matches!(e, Effect::Notify { title, .. } if title == NOT_UPDATED)));
-    // With the record → ours → rewritten for the full view.
-    let effects = v21_sync(&ws, &dir.join("v21-b"), &written);
+    // Review of 0.2.1: the shared ledger alone (the plugin's record never arrived, or its storage is fresh) → ours →
+    // rewritten for the full view.
+    std::fs::write(&shared, &saved).unwrap();
+    let effects = v21_sync(&ws, &dir.join("v21-b"), &Default::default());
     let after = std::fs::read_to_string(ws.join("pyrightconfig.json")).unwrap();
     assert_ne!(after, daemon_text, "the fallback rewrote the daemon's file");
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Notify { title, .. } if title == NOT_UPDATED)));
+    // With the plugin's record as well: the same.
+    std::fs::write(ws.join("pyrightconfig.json"), &daemon_text).unwrap();
+    std::fs::write(&shared, &saved).unwrap();
+    let effects = v21_sync(&ws, &dir.join("v21-c"), &written);
+    assert_eq!(std::fs::read_to_string(ws.join("pyrightconfig.json")).unwrap(), after);
     assert!(!effects.iter().any(|e| matches!(e, Effect::Notify { title, .. } if title == NOT_UPDATED)));
     let _ = std::fs::remove_dir_all(&dir);
 }

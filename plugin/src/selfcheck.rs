@@ -318,6 +318,23 @@ pub fn local_lines(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, starting:
         "model files",
         if present.is_empty() { "none yet (sync first; needs project.write)".to_string() } else { present.join(", ") },
     ));
+    let edited = {
+        let mut io = crate::hostio::SdkHostIo::new(&p.caps);
+        gd_engine::edited_model_files(&mut io, root)
+    };
+    if !edited.is_empty() {
+        out.push(line(
+            "WARN",
+            "model files edited",
+            format!(
+                "{}: edited after the plugin wrote {}, so every sync keeps {} as is; {}",
+                edited.join(", "),
+                if edited.len() == 1 { "it" } else { "them" },
+                if edited.len() == 1 { "it" } else { "them" },
+                gd_engine::gd_model_writers::HAND_BACK
+            ),
+        ));
+    }
     if let Some(o) = crate::structure::last(root) {
         out.push(line(
             if matches!(o, crate::structure::Outcome::Failed(_)) { "WARN" } else { "OK" },
@@ -458,6 +475,10 @@ mod tests {
         use openidea_plugin::mock::MockHost;
         let host = MockHost::install().with_capabilities(ALL_CAPS);
         host.add_file(&gd_core::paths::join(ROOT, ".classpath"), "<classpath/>");
+        // A record of another content (the daemon's write, on the shared ledger): the user edited it afterwards.
+        let shared = std::collections::BTreeMap::from([(".classpath".to_string(), 1u64)]);
+        let ledger = gd_engine::gd_model_writers::ledger::FILE;
+        host.add_file(&gd_core::paths::join(ROOT, ledger), &gd_engine::gd_model_writers::ledger::render(&shared));
         host.open_editor(&gd_core::paths::join(ROOT, "java/app/Main.java"), "java", "class Main {}", &[]);
         let mut p = plugin(ALL_CAPS);
         let ctx = host.invocation();
@@ -475,6 +496,7 @@ mod tests {
                 assert!(out.contains(check), "{check} in {out}");
             }
             assert!(out.contains(".classpath"), "{out}");
+            assert!(out.contains("model files edited") && out.contains("Regenerate Language Server Files"), "{out}");
             assert!(out.contains("java/app/Main.java"), "{out}");
         }
     }

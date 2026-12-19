@@ -185,8 +185,8 @@ pub struct RootMeta {
     /// The language-server state (§1.4).
     pub lsp: gd_sync::config::LspState,
     /// Why the last committed sync did not write (all) language-server files (0.2.1; fixed reason codes such as
-    /// `no_jvm_targets_in_scope`, `user_owned:.classpath`, `write_eclipse_off`, `no_project_write`, `write_error`;
-    /// empty = everything written). The self-check fails with MODEL_NOT_WRITTEN_BY_LAST_SYNC on these.
+    /// `no_jvm_targets_in_scope`, `user_owned:.classpath`, `user_edited:workspace.json`, `write_eclipse_off`,
+    /// `no_project_write`, `write_error`; empty = everything written). The self-check fails with MODEL_NOT_WRITTEN_BY_LAST_SYNC on these.
     pub model_skip: Vec<String>,
 }
 

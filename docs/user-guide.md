@@ -49,7 +49,7 @@ missing tells you which one it needs and offers [Grant access].
 | Permission | Why | Without it |
 |---|---|---|
 | `process:bazel` / `process:bazelisk` | Runs Bazel for sync, build, test and run. Grant the one you use. | Editing only (no sync, no runs) |
-| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/` (including `project-structure.json`, what `project.structure` hands to the IDE), the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; only its own, never yours). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
+| `project.write` | Writes the IntelliJ aspect and helper files into `.bazelbsp/` (including `project-structure.json`, what `project.structure` hands to the IDE), the default project view, and the language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json`, `pyrightconfig.json`; never a file of yours or one you edited after it wrote it, see [Who owns the generated files](#who-owns-the-generated-files)). With gleisdreieck-daemon, a Go sync also writes `GOPACKAGESDRIVER`, `GOROOT` and gopls `directoryFilters` into `.openidea/settings.toml` by itself when gopls would not find the `gopackagesdriver` shim and no driver is configured, and writes them again, without a notice, if you delete them ([Go](#go-gopls-and-rules_go)); values you set are never overwritten. Everything else only when you click an action: `.gitignore` entries (including `/.openidea/settings.toml` once it holds this machine's driver path), *Configure Go* and *Apply Recommended IDE Settings* (settings and the Go driver script), new BUILD files, project view edits. The complete list: [README, Files it writes](../README.md#files-it-writes) | Sync uses `bazel query` only: targets, but no `.classpath`, `workspace.json` or `pyrightconfig.json`, so Java, Kotlin and Python navigation works only within open files |
 | `project.structure` | Gives OpenIDEA's Project Structure the Bazel model after every sync: source/test/resource folders, excluded folders (`bazel-*`, `.bazelbsp` internals, project-view exclusions), Bazel's jars with sources as libraries (*External Libraries*), one module per classpath world with its Java level ([Java and Kotlin](#java-and-kotlin)). Kept in memory by OpenIDEA, never written to `.openidea/settings.toml`; your own Project Structure wins; removed when the plugin is disabled or uninstalled | The generated files are the only model: no Bazel libraries under *External Libraries*, `bazel-*` folders are not excluded from search, java-analyzer without `java-analyzer.toml` (no daemon) sees no jars |
 | `fs.read:~/.cache/bazel`, `fs.read:/private/var/tmp` (macOS) — each covers only an output base under that directory ([below](#which-fsread-grant)) | Reads sync results, test reports and compiler messages from Bazel's output base | Sync uses `bazel query` only: no Java, Kotlin or Python model (as above), fewer test details |
 | `run.output` | Turns compiler errors in the Run window into editor problems | Errors only in the Run window |
@@ -63,7 +63,7 @@ missing tells you which one it needs and offers [Grant access].
 | `ipc:~/.cache/gleisdreieck/run/*` | Talks to gleisdreieck-daemon | In-IDE engine only |
 | `ipc:$XDG_RUNTIME_DIR/gleisdreieck/*` | The same, on Linux machines whose home is on a network filesystem | — |
 | `process:gleisdreieck-daemon` | Starts the daemon when it is not running | Start it yourself or run it as a service |
-| `build.read` | Lists the JDKs OpenIDEA knows, so that Project Structure gives modules a listed JDK of the Bazel Java toolchain's version (since 0.2.1) | When the toolchain's JDK (for example `remotejdk25_macos_aarch64`) is not one the IDE lists, the module JDK is left to the IDE |
+| `build.read` | OpenIDEA shows it as "Read the project's resolved Maven and Gradle dependencies" (the whole `build.*` read API); the plugin calls only `build.sdks("jdk")`, which lists the JDKs OpenIDEA knows, so that Project Structure gives modules a listed JDK of the Bazel Java toolchain's version (since 0.2.1) | When the toolchain's JDK (for example `remotejdk25_macos_aarch64`) is not one the IDE lists, the module JDK is left to the IDE |
 | `process:chmod` | Makes the Go packages driver script executable when you click *Configure Go* or confirm *Apply Recommended IDE Settings* in a Go workspace, without the daemon ([Go](#go-gopls-and-rules_go)) | You run the `chmod` command the notification shows |
 
 The `ipc:` and `process:gleisdreieck-daemon` permissions are harmless when the daemon is not installed.
@@ -160,8 +160,8 @@ plugin. The language servers keep reading the files below, because jdtls with a 
 `java-analyzer.toml`, that is without the daemon, does take the jars from it). Your own Project Structure settings
 (a folder you marked or unmarked, a library of the same name) always win.
 
-Both files are written at the project root after every full sync (and by *Bazel: Regenerate Language Server Files*).
-What they contain:
+Both files are written at the project root after every full sync (and by *Bazel: Regenerate Language Server Files*),
+under the rule of [Who owns the generated files](#who-owns-the-generated-files). What they contain:
 
 | | `.classpath` (jdtls, one Eclipse project) | `workspace.json` (kotlin-lsp, one module per source directory) |
 |---|---|---|
@@ -192,6 +192,28 @@ Notes:
   kotlin-lsp's Bazel model".)
 - kotlin-lsp keeps its index under `~/Library/Caches/JetBrains/IntelliJServer` (macOS); the first import of a large
   project takes a while and several GB of memory.
+
+### Who owns the generated files
+
+The language-server files (`.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`,
+`workspace.json`, `pyrightconfig.json`) follow one rule, in the in-IDE engine and in gleisdreieck-daemon alike:
+
+- **Written** when the file is absent, or when it is exactly what the plugin last wrote. The plugin records a hash of
+  every file it writes: in its storage (in-IDE engine), in the daemon's state, and in `.bazelbsp/model-files.json`,
+  which both engines read and update. Switching between the in-IDE engine and the daemon therefore keeps the record of
+  the files the other one wrote.
+- **Adopted** only when no record exists at all (a cleared `.bazelbsp/`, files of an older version) and the file
+  carries the plugin's full `generated by gleisdreieck (Bazel sync) - do not edit` mark. `workspace.json` cannot hold
+  a comment: there the mark is the shape of the plugin's file (its top-level keys and the `bazel-jdk` SDK or the
+  Kotlin standard library entry). The log says "rewritten although no ownership record was found".
+- **Kept when you edited it** after the plugin wrote it (a record exists and the file differs), whether or not the
+  mark is still there. Every sync then leaves it alone and says so in the Bazel log ("kept because they were edited
+  after the plugin wrote them"), in a notification and in the self-check (`MODEL_NOT_WRITTEN_BY_LAST_SYNC`,
+  reason `user_edited`; without the daemon: "model files edited"). **To hand it back, delete the file or run *Bazel:
+  Regenerate Language Server Files*.**
+- **Yours** when it has neither a record nor the mark (your own `pyrightconfig.json`, an Nx `workspace.json`): never
+  replaced. *Regenerate* merges the project paths into a `pyrightconfig.json` of yours and keeps your keys; rename or
+  delete another file of yours to have it generated.
 
 ### Generated code (protobuf, grpc, annotation processors)
 

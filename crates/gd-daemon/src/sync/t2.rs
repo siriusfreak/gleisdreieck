@@ -1472,7 +1472,11 @@ pub fn finish_sync(
         if !rep.errors.is_empty() {
             model_skip.push("write_error".to_string());
         }
-        model_skip.extend(rep.user_owned.iter().map(|f| format!("user_owned:{f}")));
+        model_skip.extend(
+            rep.user_owned
+                .iter()
+                .map(|f| if rep.edited.contains(f) { format!("user_edited:{f}") } else { format!("user_owned:{f}") }),
+        );
         if !rep.errors.is_empty() {
             model_note = Some(format!("language-server files not written ({})", rep.errors.join("; ")));
             ctx.notify(
@@ -1492,12 +1496,7 @@ pub fn finish_sync(
                 Audience::Root(f.root.to_string()),
                 Level::Warning,
                 "Language-server files were not updated",
-                &format!(
-                    "{} changed outside the plugin, so the sync left {} unchanged. \"Regenerate\" merges the project \
-                     paths into pyrightconfig.json (keeping your settings) and replaces generated Eclipse files.",
-                    rep.user_owned.join(", "),
-                    if rep.user_owned.len() == 1 { "it" } else { "them" }
-                ),
+                &gd_model_writers::user_owned_message(&rep.edited, &rep.user_owned),
                 vec![action("Regenerate", "write-model")],
                 Some("model-user-owned"),
             );
