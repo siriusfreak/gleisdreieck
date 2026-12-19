@@ -4,6 +4,50 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## 0.2.2 — 2026-12-19
+
+Plugin `gleisdreieck.bazel` 0.2.2 and gleisdreieck-daemon 0.2.2 (launcher-v1 unchanged). Requires OpenIDEA 0.1.61 or
+later. **Java and Kotlin navigation after a plain Sync** ("one kick", no *Build and Sync*), from a user's TeamCity-plugin
+monorepo (bzlmod, pinned `maven` and `maven_teamcity`), where `java-analyzer.toml` had 1 world and 1 jar, Project
+Structure 4 of ~450 libraries and "32 of 32 checked library jars do not exist":
+
+- **Maven libraries resolve without a build.** With a lock file (`maven_install.json`), rules_jvm_external's hub copies
+  every artifact out of its own `http_file` repository; the model listed those copies and their `header_`/`processed_`
+  jars, which exist only after a build. Every library (and its `-sources.jar`) now points at the download in
+  `<output_base>/external/<…>/file/v1/<group>/<artifact>/<version>/` that the sync's analysis fetches (unpinned layouts
+  as before). A download that is still missing is fetched (`bazel fetch --repo=@@…`, Bazel ≥ 7.1) by the daemon.
+- **Library jars of workspace targets are built by the sync** (new setting `libraryJars`, default `auto`): after the
+  analysis, the sync builds only the compile jars (Java header jars, Kotlin ABI jars) and source jars of the library
+  targets the language servers need — targets beyond `import_depth` or outside the project view, and Kotlin modules
+  that Java code uses — through the companion aspect's new `gd-compile-jars` output group (at most 2 000 targets,
+  cancellable with the sync, progress in the status bar), then rewrites the language-server files. Both engines.
+- **No file lists a jar that does not exist.** `.classpath`, `workspace.json`, `java-analyzer.toml` and the Project
+  Structure contribution get only existing jars (a language server never retries an unresolved entry); the log says
+  how many were left out. Self-checks: new `JARS_MISSING` (FAIL, per file: jars listed / missing, plus the model's
+  jars left out) with the exact fix.
+- **java-analyzer.toml: one world per Maven repository again** for pinned repositories (the world comes from the
+  `jvm_import` label; the downloads are shared between hubs), and every world lists the output jars of the Kotlin
+  modules its Java code uses (java-analyzer does not read `.kt`).
+- **The in-IDE engine writes `java-analyzer.toml`** (it never did; a stale daemon-written file stayed on disk and the
+  self-check called it OK), from the same model and under the same ownership rules as the daemon. The in-IDE
+  self-check reports model files the last sync did not write ("model files stale") and missing jars.
+- **Plugin/daemon version mismatch is a warning with both versions** ("plugin 0.2.2, daemon 0.2.0"), never "OK engine
+  … (incompatible gleisdreieck-daemon ?)", in the status, a notification and the self-check; the in-IDE engine serves
+  the project meanwhile. A newer daemon says to update the plugin.
+- **The daemon updates itself** (new setting `daemonUpdate` = `ask` (default) | `auto` | `never`; command *Bazel:
+  Update Daemon*): *Update now* / *Always update automatically* / *Not now*. The plugin runs `gleisdreieck-daemon
+  self-update --to <plugin version>` through the approved launcher; the engine downloads its release from the
+  project's GitHub releases with the system curl, verifies the Ed25519 signature of `SHA256SUMS` (new
+  `SHA256SUMS.sig`, key compiled into the engine) and the tarball's SHA-256, refuses downgrades, and replaces only
+  `gleisdreieckd` (and the gopls shim) of an install.sh layout, atomically; Homebrew and cargo installs get their
+  command instead, a release with another launcher stops ("re-run install.sh"). Running daemons switch when idle and
+  the plugin reconnects. Daemons 0.2.0/0.2.1 cannot update themselves: the notification offers the one-time install.sh
+  command (or `brew upgrade siriusfreak/tap/gleisdreieck-daemon`).
+- Self-check coverage skips files under `.bazelbsp/`, `bazel-*` and `bazel-ide-out/` (generated, nobody's sources).
+- New fixture `fixtures/ws-tc` (Kotlin + Java modules, two pinned Maven repositories, one with source jars, libraries
+  outside the view) with real-server probes (`tools/lsp-probe/probes/ws-tc.json`: kotlin-lsp, jdtls, java-analyzer —
+  22 of 22 after a plain Sync; 18 of 21 failed before).
+
 ## 0.2.1 — 2026-12-19
 
 Plugin `gleisdreieck.bazel` 0.2.1 and gleisdreieck-daemon 0.2.1 (launcher-v1 unchanged). Requires OpenIDEA 0.1.61 or
