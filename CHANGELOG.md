@@ -4,6 +4,88 @@ All notable changes to gleisdreieck. Versions follow [semver](https://semver.org
 OpenIDEA plugin `gleisdreieck.bazel`), `daemon-v<version>` (gleisdreieck-daemon) and `launcher-v1` (the daemon's
 launcher, released once and never rebuilt).
 
+## 0.2.1 — 2026-12-19
+
+Plugin `gleisdreieck.bazel` 0.2.1 and gleisdreieck-daemon 0.2.1 (launcher-v1 unchanged). Requires OpenIDEA 0.1.61 or
+later, like 0.2.0. **Upgrade the plugin and the daemon together.** Fixes from a user's IDE log of a large bzlmod
+monorepo:
+
+- **Document index within OpenIDEA's limits.** OpenIDEA keeps at most 200 000 anchors and 20 000 files per plugin and
+  project and skipped every further BUILD file with a warning (54 412 "navigation association limit reached" lines in
+  one day): Find Usages and Rename across BUILD files missed most of the repository. The indexer now emits label
+  strings only (`//…`, `@…`, `:…`, and plain names of targets defined in the same BUILD file; no source file names,
+  checksums or URLs: about a quarter fewer anchors) and keeps a per-project budget of 160 000 anchors and 18 000
+  files: the project view's directories, `.bzl` and workspace files get all of it, other files at most half; beyond
+  that a file gets its definitions only, then nothing. The IDE log gets one line per project. Rename edits label
+  strings itself again when the index does not hold every file.
+- **No more "invalid navigation anchors".** A `.bzl` file with thousands of symbols (a third-party list of archives)
+  produced more than the 4 096 anchors OpenIDEA accepts per file, so the whole file was rejected on every indexing
+  pass. At most 2 048 now (definitions first, a quarter kept for its loads), keys of at most 1 024 bytes, no
+  duplicates, and every anchor is checked against OpenIDEA's rules (UTF-16 columns, CRLF, line bounds) before it is
+  returned.
+- **"OpenIDEA did not find gleisdreieck-daemon".** OpenIDEA resolves `process:gleisdreieck-daemon` once, when you allow
+  it, on the PATH of your login shell (as cached at its previous start). When the daemon was not on that PATH
+  (`~/.local/bin` only in an rc file, or installed after the grant), the plugin silently used its in-IDE engine. It now
+  says so once per project, with the fix: Settings › Plugins › Bazel (gleisdreieck) › `process:gleisdreieck-daemon` ›
+  *Choose executable…* › `~/.local/bin/gleisdreieck-daemon`, then *Bazel: Connect to Daemon*.
+- **Every Bazel command answers.** *Bazel: Run Self-Check* and *Language Support Status* without the daemon run the
+  checks the plugin can do in the IDE (engine, permissions, last sync, model files, Project Structure, document index,
+  the focused file's targets, language servers), print them to the Bazel output and notify with a summary and what
+  needs the daemon. Right after opening, commands decide the engine first instead of failing with "not connected to
+  gleisdreieck-daemon". Daemon-only commands (*Show Daemon Log*, *Rebuild Index*, *Suggest Scope*, *Enable Analysis*,
+  *Build generated sources*) explain why there is no daemon and what to do.
+- **Project Structure JDK.** With the new optional permission `build.read` (low risk; OpenIDEA describes it as "Read
+  the project's resolved Maven and Gradle dependencies", the plugin calls only `build.sdks("jdk")`, the IDE's JDKs) a
+  module gets a JDK the IDE lists with the major version of Bazel's Java toolchain (`remotejdk25_…` → a listed JDK 25,
+  the active one first) instead of being refused. Without it, or without a match, the module JDK is left to the IDE;
+  the refusal is logged once per session, not on every sync.
+- **install.sh** asks your login shell whether it finds `gleisdreieck-daemon`, as OpenIDEA does, and prints what to do
+  when it does not; `--add-to-path` appends `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile` (bash: the
+  first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` that exists, as bash reads it; fish: `set -gx PATH …` in
+  `~/.config/fish/conf.d/gleisdreieck.fish`). Homebrew caveats name *Choose executable…*. docs/daemon-install.md has a
+  troubleshooting section for "was not found on PATH".
+- docs/UPSTREAM.md: S1 drafted (document index limits too low for monorepos, one warning per skipped document).
+- **Daemon mode writes the Java/Kotlin model again, and an edited file stays yours.** After switching from the
+  in-IDE engine to the daemon, a Sync left the in-IDE engine's `.classpath` and `workspace.json` (and wrote no
+  `java-analyzer.toml`): the daemon had no record of those writes, so it took them for the user's, and Java and Kotlin
+  navigation followed a stale model. Both engines now record every language-server file they write in
+  `.bazelbsp/model-files.json` too, next to their own records (plugin storage, daemon state), and read it before
+  writing, so a switch in either direction keeps the records. One rule for `.project`, `.classpath`,
+  `.settings/org.eclipse.jdt.core.prefs`, `java-analyzer.toml`, `workspace.json` and `pyrightconfig.json`: written
+  when absent or exactly what the plugin last wrote; with no record at all, only when the file carries the full
+  "generated by gleisdreieck (Bazel sync) - do not edit" mark (`workspace.json`: the shape of the plugin's file); **a
+  file you edited after the plugin wrote it is kept** by every sync, which says so in the Bazel log, a notification
+  and the self-check (reason `user_edited`, also in the in-IDE self-check) — delete it or run *Bazel: Regenerate
+  Language Server Files* to hand it back. The daemon records why a sync left a language-server file unwritten
+  (`no_jvm_targets_in_scope`, `user_edited`, `user_owned`, `write_eclipse_off`, `no_project_write`, `write_error`)
+  and the self-check fails with `MODEL_NOT_WRITTEN_BY_LAST_SYNC` and that reason. kotlin-lsp gets
+  `intellij/reloadWorkspace` after every rewrite of `workspace.json`, not once per session.
+- **"Bazel: Use This Project View" works in daemon mode** (it only stored the choice, which the daemon read at the
+  next IDE start): the plugin sends the new view to the daemon (`root.update`) and starts a sync at once, in either
+  engine. Invoked from Search Everywhere or the command palette without a `.bazelproject` selected it offers the
+  project's views; also in the editor tab's menu. The self-check names the view (`PV_SETTING`, `PV_CHOSEN`,
+  `PV_DEFAULT`). The daemon offers the first sync when it takes over a project synced only by the in-IDE engine.
+- **Interrupt the Bazel command you are queued behind.** "queued behind another Bazel command (pid N)" now comes
+  with a notification naming that command, and *Bazel: Cancel Running Bazel Command* offers to interrupt it when it
+  is not the daemon's own (a terminal, gopls' packages driver; a command the daemon started through `bazelisk`, whose
+  Bazel client is bazelisk's child, counts as the daemon's own and is cancelled as its job): after a confirmation showing its pid, running time
+  and command line, the daemon sends it Ctrl-C (SIGINT) — only to a live `bazel` client of yours that holds the lock
+  of this output base; Bazel's server keeps running (new protocol methods `bazel.lock`, `bazel.interrupt`).
+- **No "too many requests to the daemon" errors.** Requests abandoned while the daemon was busy (a long Bazel command)
+  no longer hold slots forever; a full queue is drained and retried once; a Bazel job the busy daemon cannot take is
+  queued and sent on the next ticks; commands say "gleisdreieck-daemon is busy" instead of failing.
+- **Go packages driver:** retries once when Bazel was interrupted rather than failed (exit 255/37, a restarted or
+  terminated server, "Another command is running") and logs Bazel's reason (the user's gopls run failed with "bazel
+  build failed: exit status 255" while a sync ran).
+- **Self-check:** coverage of a non-source file (project view, BUILD, `.bzl`, docs) is SKIP with its kind, not
+  `NO_OWNING_TARGET`; "no sync with the daemon yet; files are from the in-IDE engine (age)" instead of
+  `SYNC_NEVER_RAN` next to "up to date" (the status line now says "Language servers: no sync yet"); the shareable
+  report maps Project Structure to its own line (`roots`, `excluded`, `libraries`, `modules`, `jdk=ide|module`) and a
+  jdtls that is not running to `not_running` (both were `outcome=error`); the headless kotlin-lsp check runs with a
+  private cache directory and reports SKIP `SERVER_CACHE_IN_USE` when the IDE's kotlin-lsp holds the cache (no
+  "Reinstall the server"); reports carry a run line (plugin and daemon versions; the run time becomes "ran N min
+  ago" when copied), and *Copy report* asks before copying a report older than 5 minutes.
+
 ## 0.2.0 — 2026-12-18
 
 Plugin `gleisdreieck.bazel` 0.2.0 and gleisdreieck-daemon 0.2.0 (launcher-v1 unchanged). **Requires OpenIDEA 0.1.61
