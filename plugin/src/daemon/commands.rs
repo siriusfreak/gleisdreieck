@@ -31,6 +31,10 @@ pub fn handles(p: &Gleisdreieck, root: Option<&str>, id: &str) -> bool {
             | cmd::BUILD_GENERATED
             | cmd::INSTALL_HELP
             | cmd::KEEP_IN_IDE
+            | super::update::CMD_UPDATE
+            | super::update::CMD_UPDATE_ALWAYS
+            | super::update::CMD_COPY
+            | super::update::CMD_LATER
     ) || (id == "sync-cancel" && root.is_some_and(|r| is_daemon(p, r)))
 }
 
@@ -79,6 +83,18 @@ pub fn run(p: &mut Gleisdreieck, id: &str, ctx: &Invocation, arg: Option<&str>) 
         _ => {}
     }
     let root = root_of(ctx)?;
+    if matches!(
+        id,
+        super::update::CMD_UPDATE
+            | super::update::CMD_UPDATE_ALWAYS
+            | super::update::CMD_COPY
+            | super::update::CMD_LATER
+    ) {
+        let r = super::update::command(p, id, &root);
+        // The update is polled by the root's tick (Fallback ticks while it runs).
+        super::want_tick(p, &root, ctx, super::TICK_SLOW_MS);
+        return r;
+    }
     // 0.2.1: a command decides a pending engine choice first (it may start `ensure`), and one that only the daemon can
     // run says why there is none instead of failing with "not connected to gleisdreieck-daemon".
     if id != cmd::CONNECT && id != cmd::RESTART {

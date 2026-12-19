@@ -61,6 +61,7 @@ gd-store = { path = "crates/gd-store" }
 gd-hostio-std = { path = "crates/gd-hostio-std" }
 libc = "0.2"                # native crates only (gd-daemon, gd-launcher), cfg(unix); §10.4
 memchr = "2"                # gd-store name scan (already in Cargo.lock); §10.4
+minisign-verify = "0.3"     # gd-daemon `self-update`: Ed25519 signature of SHA256SUMS (no dependencies; 0.2.2)
 
 [profile.release]
 opt-level = "s"

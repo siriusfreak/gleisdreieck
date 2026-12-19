@@ -11,6 +11,7 @@ pub mod lock;
 pub mod log;
 pub mod memory;
 pub mod registry;
+pub mod selfupdate;
 pub mod serve;
 pub mod upgrade;
 

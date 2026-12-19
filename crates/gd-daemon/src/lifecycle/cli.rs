@@ -163,6 +163,8 @@ pub enum Cmd {
         /// Install directory.
         bin_dir: Option<String>,
     },
+    /// `self-update --to V [--check] [--allow-downgrade]` (0.2.2, stable CLI; [`super::selfupdate`]).
+    SelfUpdate(super::selfupdate::Args),
     /// `--version` / `-V` (exit 0).
     Version,
     /// Usage error (exit 2).
@@ -171,14 +173,15 @@ pub enum Cmd {
 
 /// Usage text.
 pub const USAGE: &str =
-    "usage: gleisdreieckd <ensure|serve|stop|status|print-meta|index|install-gopackagesdriver> [options]
+    "usage: gleisdreieckd <ensure|serve|stop|status|print-meta|index|install-gopackagesdriver|self-update> [options]
        gleisdreieckd --version
   ensure --project <root> [--proto <major>] [--client <c>] [--deadline-ms <ms>] [--json] [--force]
   serve  --workspace <dir> [--alias <root>]... [--idle-exit <min>] [--trust] [--foreground]
   stop   --project <root> [--force]
   status --project <root>
   index  --project <root>
-  install-gopackagesdriver [--bin-dir <dir>]";
+  install-gopackagesdriver [--bin-dir <dir>]
+  self-update --to <version> [--check] [--allow-downgrade]";
 
 /// Parses the arguments after the program name. Unknown `--flags` are ignored (the `ensure` argv is part of the
 /// frozen bootstrap subset and newer plugins may add flags, §4.11); `--flag=value` and `--flag value` both work.
@@ -189,7 +192,7 @@ pub fn parse(args: &[String]) -> Cmd {
     }
     let mut vals: Vec<(String, Option<String>)> = Vec::new();
     const VALUED: &[&str] =
-        &["project", "proto", "client", "deadline-ms", "workspace", "alias", "lock-fd", "idle-exit", "bin-dir"];
+        &["project", "proto", "client", "deadline-ms", "workspace", "alias", "lock-fd", "idle-exit", "bin-dir", "to"];
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         let Some(body) = a.strip_prefix("--") else { continue };
@@ -248,6 +251,14 @@ pub fn parse(args: &[String]) -> Cmd {
         }
         "print-meta" => Cmd::PrintMeta,
         "install-gopackagesdriver" => Cmd::InstallGoShim { bin_dir: get("bin-dir").filter(|d| !d.is_empty()) },
+        "self-update" => match get("to").filter(|t| !t.is_empty()) {
+            Some(to) => Cmd::SelfUpdate(super::selfupdate::Args {
+                to,
+                check: has("check"),
+                allow_downgrade: has("allow-downgrade"),
+            }),
+            None => Cmd::Usage(format!("self-update needs --to <version>\n{USAGE}")),
+        },
         other => Cmd::Usage(format!("unknown subcommand {other:?}\n{USAGE}")),
     }
 }
@@ -273,6 +284,23 @@ mod tests {
         assert!(line.starts_with(&format!("gleisdreieckd {} (build ", config::VERSION)), "{line}");
         assert!(line.contains(&format!("proto {}.{}", PROTO.major, PROTO.minor)), "{line}");
         assert!(USAGE.contains("--version"));
+    }
+
+    #[test]
+    fn self_update_parses() {
+        assert_eq!(
+            parse(&s(&["self-update", "--to", "0.2.2", "--check"])),
+            Cmd::SelfUpdate(crate::lifecycle::selfupdate::Args {
+                to: "0.2.2".into(),
+                check: true,
+                allow_downgrade: false
+            })
+        );
+        assert!(matches!(parse(&s(&["self-update"])), Cmd::Usage(_)));
+        assert!(matches!(
+            parse(&s(&["self-update", "--to=0.1.0", "--allow-downgrade"])),
+            Cmd::SelfUpdate(a) if a.allow_downgrade && a.to == "0.1.0"
+        ));
     }
 
     #[test]

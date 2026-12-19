@@ -160,7 +160,7 @@ error, with a `"code"` explained in [Troubleshooting](#troubleshooting).
 
 | Installed with | Upgrade with |
 |---|---|
-| install.sh | run `install.sh` again |
+| install.sh | from 0.2.2: the plugin does it (*Update now*, setting `daemonUpdate`, *Bazel: Update Daemon*), or `gleisdreieck-daemon self-update --to <version>` in a terminal; or run `install.sh` again |
 | Homebrew | `brew upgrade gleisdreieck-daemon` |
 | cargo | the **second** cargo command with the new `daemon-v*` tag only |
 
@@ -168,9 +168,22 @@ A running daemon notices the new engine within a minute. At its next idle moment
 engine, keeping the same process id, and the IDE reconnects by itself. Nothing has to be approved again, because the
 launcher does not change.
 
-While the versions are 0.x, the daemon accepts only the plugin of its own version (for example plugin 0.2.1 with
-daemon 0.2.1). Update the plugin and the daemon together; with mismatched versions the plugin uses its in-IDE engine
-and says "This plugin needs a newer gleisdreieck-daemon".
+While the versions are 0.x, the daemon accepts only the plugin of its own version (for example plugin 0.2.2 with
+daemon 0.2.2). With mismatched versions the plugin uses its in-IDE engine and warns with both versions ("plugin 0.2.2,
+daemon 0.2.0"). When the daemon is older it offers to update it (setting `daemonUpdate`: `ask`, `auto`, `never`).
+
+`gleisdreieck-daemon self-update --to <version> [--check] [--allow-downgrade]` (0.2.2+) downloads
+`gleisdreieck-daemon-<version>-<triple>.tar.gz`, `SHA256SUMS` and `SHA256SUMS.sig` from
+`https://github.com/siriusfreak/gleisdreieck/releases/download/daemon-v<version>/` with the system `curl`, verifies the
+signature (Ed25519, minisign format, the release key compiled into the engine, `packaging/daemon-release-key.pub`) and
+the tarball's SHA-256, and replaces `gleisdreieckd` (and gleisdreieck's `gopackagesdriver` shim) next to the launcher
+atomically. It prints one JSON line (`status` `updated`, `up_to_date`, `update_available` with `--check`, `managed`,
+`downgrade_refused`, `launcher_mismatch`, `unsafe_dir`, `unsupported_layout`, `download_failed`, `verify_failed`,
+`install_failed`) and logs it to `~/.cache/gleisdreieck/self-update.log`. It only changes the install.sh layout
+(launcher and engine side by side, a directory only you can write); for Homebrew and cargo installs it prints the
+command to run, and it never replaces the launcher. Daemons 0.2.0 and 0.2.1 have no `self-update`; update them once
+with `curl -fsSL https://github.com/siriusfreak/gleisdreieck/releases/download/daemon-v0.2.2/install.sh | sh -s --
+--version 0.2.2` (or `brew upgrade siriusfreak/tap/gleisdreieck-daemon`).
 
 ## Run it as a service (no process:gleisdreieck-daemon permission)
 

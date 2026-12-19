@@ -28,6 +28,7 @@ pub mod remote_index;
 pub mod sys;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod update;
 
 pub use bootstrap::RootLink;
 pub use client::Client;
@@ -269,6 +270,18 @@ fn send_root_update(p: &mut Gleisdreieck, root: &str, budget: &mut IpcBudget) {
     let _ = client.with(|c| c.send::<m::RootUpdate>(&params, Purpose::RootOpen(root.to_string()), budget));
 }
 
+/// The fallback reason of a `Version` error: the daemon's build (= version in releases) from its text (0.2.2: the
+/// status said "incompatible gleisdreieck-daemon ?").
+fn incompatible_of(msg: &str) -> crate::state::FallbackReason {
+    let daemon = update::daemon_build_of(msg).unwrap_or_else(|| "?".into());
+    let side = if update::daemon_older(&daemon, update::PLUGIN_VERSION) == Some(false) {
+        crate::state::UpdateSide::Plugin
+    } else {
+        crate::state::UpdateSide::Daemon
+    };
+    crate::state::FallbackReason::Incompatible { daemon, side }
+}
+
 /// Root tick (§6.5): poll `ensure`, (re)connect with backoff, collect replies, drain events — ≤ 10 ms IPC wait.
 /// Returns the delay of the next tick the daemon client needs.
 pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32> {
@@ -283,15 +296,20 @@ pub fn on_tick(p: &mut Gleisdreieck, root: &str, ctx: &Invocation) -> Option<u32
     let now = sys::now_ms();
     match mode(p, root) {
         Mode::Fallback(reason) => {
+            // 0.2.2: a running self-update; after it, Incompatible roots are re-probed every 20 s for 5 min.
+            update::tick(p);
+            let after_update =
+                matches!(reason, crate::state::FallbackReason::Incompatible { .. }) && update::reconnect_due(p, now);
             let l = link(p, root);
-            let reprobe = !l.stopped
-                && now.saturating_sub(l.last_reprobe_ms) >= bootstrap::REPROBE_MS
-                && !matches!(
-                    reason,
-                    crate::state::FallbackReason::Forced
-                        | crate::state::FallbackReason::Windows
-                        | crate::state::FallbackReason::NoIpcGrant
-                );
+            let reprobe = after_update
+                || !l.stopped
+                    && now.saturating_sub(l.last_reprobe_ms) >= bootstrap::REPROBE_MS
+                    && !matches!(
+                        reason,
+                        crate::state::FallbackReason::Forced
+                            | crate::state::FallbackReason::Windows
+                            | crate::state::FallbackReason::NoIpcGrant
+                    );
             if reprobe {
                 l.last_reprobe_ms = now;
                 if bootstrap::try_connect(p, root, &mut budget) {
@@ -424,7 +442,10 @@ pub fn next_delay(p: &Gleisdreieck, root: &str) -> Option<u32> {
     let now = sys::now_ms();
     let wait = |t: u64| u32::try_from(t.saturating_sub(now)).unwrap_or(u32::MAX).clamp(TICK_FAST_MS, 60_000);
     match mode(p, root) {
-        Mode::Fallback(_) => None,
+        Mode::Fallback(_) => {
+            let u = &p.daemon_update;
+            (u.running() || now < u.reconnect_until).then_some(TICK_SLOW_MS.max(1_000))
+        }
         Mode::Ensuring { .. } | Mode::Probing => Some(if l.client.is_some() { TICK_FAST_MS } else { wait(l.next_ms) }),
         Mode::Reconnecting { .. } => Some(if l.client.is_some() { TICK_FAST_MS } else { wait(l.next_ms) }),
         Mode::Daemon => {
@@ -554,12 +575,7 @@ fn on_hello(p: &mut Gleisdreieck, client: &Client, payload: &[u8], ctx: &Invocat
         Ok((_, h)) => h,
         Err(e) => {
             let reason = match &e {
-                client::CallError::Rpc(r) if r.code == gd_proto::ErrorCode::Version => {
-                    crate::state::FallbackReason::Incompatible {
-                        daemon: "?".into(),
-                        side: crate::state::UpdateSide::Daemon,
-                    }
-                }
+                client::CallError::Rpc(r) if r.code == gd_proto::ErrorCode::Version => incompatible_of(&r.msg),
                 other => crate::state::FallbackReason::Other(format!("daemon handshake failed: {other}")),
             };
             for r in roots {
@@ -661,9 +677,7 @@ fn on_root_open(p: &mut Gleisdreieck, client: &Client, root: &str, payload: &[u8
                 client::CallError::Rpc(r) if r.code == gd_proto::ErrorCode::NotFound => {
                     F::Other("the daemon serves a different workspace".into())
                 }
-                client::CallError::Rpc(r) if r.code == gd_proto::ErrorCode::Version => {
-                    F::Incompatible { daemon: "?".into(), side: crate::state::UpdateSide::Daemon }
-                }
+                client::CallError::Rpc(r) if r.code == gd_proto::ErrorCode::Version => incompatible_of(&r.msg),
                 client::CallError::Rpc(r)
                     if matches!(r.code, gd_proto::ErrorCode::NotReady | gd_proto::ErrorCode::Busy) =>
                 {

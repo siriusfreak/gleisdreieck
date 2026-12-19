@@ -926,7 +926,12 @@ pub fn to_fallback(p: &mut Gleisdreieck, root: &str, reason: FallbackReason, ctx
     link(p, root).last_reprobe_ms = sys::now_ms();
     super::unregister_route(root);
     persist_roots(p);
-    notify_once(p, root, &reason, ctx);
+    if let FallbackReason::Incompatible { daemon, .. } = &reason {
+        // 0.2.2: both versions and the update (per `daemonUpdate`) instead of the generic notice.
+        super::update::on_mismatch(p, root, daemon);
+    } else {
+        notify_once(p, root, &reason, ctx);
+    }
     super::flush_queued(p, root, ctx);
 }
 

@@ -38,6 +38,7 @@ gd-runtest = { workspace = true }
 gd-model-writers = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+minisign-verify = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

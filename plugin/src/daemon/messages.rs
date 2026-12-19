@@ -169,18 +169,24 @@ pub fn fallback_notice(reason: &FallbackReason, large: bool) -> Option<Notice> {
             "gleisdreieck-daemon stopped unexpectedly 3 times. Using the in-IDE engine for now.".to_string(),
             &[show_log, ("Retry", cmd::CONNECT)],
         ),
-        FallbackReason::Incompatible { daemon, side: UpdateSide::Daemon } => notice(
-            Level::Warning,
-            DAEMON_TITLE,
-            format!("This plugin needs a newer gleisdreieck-daemon (running: {daemon})."),
-            &[("Install instructions", cmd::INSTALL_HELP)],
-        ),
-        FallbackReason::Incompatible { daemon, side: UpdateSide::Plugin } => notice(
-            Level::Warning,
-            DAEMON_TITLE,
-            format!("gleisdreieck-daemon {daemon} needs a newer plugin: update the plugin."),
-            &[],
-        ),
+        // 0.2.2: shown by `super::update::on_mismatch` (with the update actions per `daemonUpdate`).
+        FallbackReason::Incompatible { daemon, side: UpdateSide::Daemon } => {
+            let (title, body) = super::update::older_notice(daemon);
+            notice(
+                Level::Warning,
+                &title,
+                body,
+                &[
+                    ("Update now", super::update::CMD_UPDATE),
+                    ("Always update automatically", super::update::CMD_UPDATE_ALWAYS),
+                    ("Not now", super::update::CMD_LATER),
+                ],
+            )
+        }
+        FallbackReason::Incompatible { daemon, side: UpdateSide::Plugin } => {
+            let (title, body) = super::update::newer_notice(daemon);
+            notice(Level::Warning, &title, body, &[("Open settings", cmd::OPEN_SETTINGS)])
+        }
         _ => return None,
     })
 }
@@ -273,7 +279,7 @@ pub fn onboarding_key(reason: &FallbackReason, large: bool) -> String {
         FallbackReason::PathTooLong { .. } => "path_too_long",
         FallbackReason::UnsafeDir => "unsafe_dir",
         FallbackReason::CrashLoop => "crash_loop",
-        FallbackReason::Incompatible { .. } => "incompatible",
+        FallbackReason::Incompatible { daemon, .. } => return format!("daemon.incompatible.{daemon}"),
         FallbackReason::NoWorkspace => "no_workspace",
         FallbackReason::Windows => "windows",
         FallbackReason::Other(_) => "other",
@@ -302,7 +308,7 @@ pub fn reason_text(reason: &FallbackReason) -> String {
         FallbackReason::PathTooLong { limit } => format!("home directory path longer than {limit} characters"),
         FallbackReason::UnsafeDir => "the daemon run directory is not private".into(),
         FallbackReason::CrashLoop => "gleisdreieck-daemon stopped unexpectedly 3 times".into(),
-        FallbackReason::Incompatible { daemon, .. } => format!("incompatible gleisdreieck-daemon {daemon}"),
+        FallbackReason::Incompatible { daemon, .. } => super::update::mismatch_text(daemon),
         FallbackReason::NoWorkspace => "no Bazel workspace above the project".into(),
         FallbackReason::Windows => "the daemon is not available on Windows yet".into(),
         FallbackReason::Other(t) => t.clone(),

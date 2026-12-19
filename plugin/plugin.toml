@@ -270,6 +270,19 @@ title = "Bazel: How to Install gleisdreieck-daemon"
 [[contributes.commands]]
 id = "daemon-keep-in-ide"
 title = "Bazel: Keep In-IDE Engine for This Project"
+# 0.2.2: version mismatch → self-update of the daemon (crate::daemon::update)
+[[contributes.commands]]
+id = "daemon-update"
+title = "Bazel: Update Daemon"
+[[contributes.commands]]
+id = "daemon-update-always"
+title = "Bazel: Always Update Daemon Automatically"
+[[contributes.commands]]
+id = "daemon-update-copy"
+title = "Bazel: Copy Daemon Update Command"
+[[contributes.commands]]
+id = "daemon-update-later"
+title = "Bazel: Not Now (Daemon Update)"
 
 # ---------------- menus ----------------
 [[contributes.menus]]

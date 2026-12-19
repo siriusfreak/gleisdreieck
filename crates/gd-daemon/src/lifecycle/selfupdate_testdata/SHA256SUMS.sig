@@ -1,0 +1,4 @@
+untrusted comment: signature from gleisdreieck-daemon release key
+RURb5zujIO6SUlRcO3Yqys/kT42sW4FxylcTIoqOgTY+6lD+P4YeE3HP50nMBsHkfrdk5E1ABGnTAy5cNHZKzd4RcCbFc4PmBAw=
+trusted comment: timestamp:1	file:SHA256SUMS	prehashed
+sisltIA/PPl4hncb7/Misl5LnJPy0p2EzPxsBDPe4oBDQyVbNHGlc4DnjAIiZlXrnriMPd+7eKvomz2j+eGqDA==

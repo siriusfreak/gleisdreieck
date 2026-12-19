@@ -1100,6 +1100,7 @@ fn v3_settings_are_read_with_defaults_and_bounds() {
     assert_eq!(p["allowBazelShutdown"]["default"], d.allow_bazel_shutdown.as_str());
     assert_eq!(p["indexExternalRepos"]["default"], "onDemand");
     assert_eq!(p["queryServer"]["default"], d.query_server.as_str());
+    assert_eq!(p["daemonUpdate"]["default"], d.daemon_update.as_str());
     let enums = |k: &str| -> Vec<String> {
         p[k]["enum"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
     };
@@ -1108,6 +1109,7 @@ fn v3_settings_are_read_with_defaults_and_bounds() {
     assert_eq!(enums("allowBazelShutdown"), ["never", "ask", "always"]);
     assert_eq!(enums("indexExternalRepos"), ["onDemand", "never"]);
     assert_eq!(enums("queryServer"), ["auto", "main", "separate"]);
+    assert_eq!(enums("daemonUpdate"), ["ask", "auto", "never"]);
 }
 
 #[test]
@@ -1727,4 +1729,83 @@ fn perf_tick_storage_writes() {
             r.longest_ms
         );
     }
+}
+
+// ------------------------------------------------------------------------------------------------ 0.2.2 self-update
+
+/// The user's report: plugin 0.2.1 against daemon 0.2.0 showed "OK engine … (incompatible gleisdreieck-daemon ?)".
+/// Now: both versions, a warning, the update notification; "Update now" runs `self-update --to <plugin>` through the
+/// launcher, its result is announced and the root is re-probed afterwards.
+#[test]
+fn build_mismatch_names_both_versions_and_updates_the_daemon() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.listen_with(|| {
+        let p = daemon_peer();
+        p.on("hello", |_| {
+            Script::error(
+                gd_proto::ErrorCode::Version,
+                "plugin build 0.2.2 does not match daemon build 0.2.0 (proto 0.x)",
+            )
+        });
+        p
+    });
+    h.adopt();
+    h.tick();
+    assert_eq!(
+        h.mode(),
+        Mode::Fallback(FallbackReason::Incompatible { daemon: "0.2.0".into(), side: UpdateSide::Daemon })
+    );
+    let pv = super::update::PLUGIN_VERSION;
+    let text =
+        messages::reason_text(&FallbackReason::Incompatible { daemon: "0.2.0".into(), side: UpdateSide::Daemon });
+    assert!(text.contains(&format!("plugin {pv}, daemon 0.2.0")), "{text}");
+    let shown = h.notices();
+    assert!(shown.iter().any(|(t, b)| t == "gleisdreieck-daemon is out of date" && b.contains("0.2.0")), "{shown:?}");
+    // "Update now": the launcher runs self-update with the plugin's version only.
+    h.net.script_ensure(EnsureScript::Exit {
+        polls: 1,
+        stdout: format!(
+            "{{\"ok\":true,\"status\":\"updated\",\"from\":\"0.2.0\",\"to\":\"{pv}\",\"managed_by\":\"local\",\"message\":\"installed\"}}\n"
+        ),
+        status: 0,
+        listen: None,
+    });
+    let ctx = h.ctx();
+    commands::run(&mut h.p, super::update::CMD_UPDATE, &ctx, None).unwrap();
+    let starts = h.net.starts();
+    assert_eq!(starts.last().unwrap(), &vec!["self-update".to_string(), "--to".into(), pv.to_string()]);
+    assert!(h.p.daemon_update.running());
+    assert!(h.tick().is_some(), "ticks continue while the update runs");
+    h.tick();
+    assert!(!h.p.daemon_update.running());
+    assert!(
+        h.notices().iter().any(|(t, b)| t == "gleisdreieck-daemon updated" && b.contains(&format!("0.2.0 → {pv}")))
+    );
+    // Re-probed within the reconnect window (the daemon switches engines when idle).
+    let before = h.net.connects().len();
+    h.advance(super::update::RECONNECT_EVERY_MS + 1);
+    h.tick();
+    assert!(h.net.connects().len() > before, "re-probed after the update");
+}
+
+/// An engine older than 0.2.2 answers `self-update` with a usage error: the copyable bootstrap command.
+#[test]
+fn an_old_engine_gets_the_bootstrap_command() {
+    let mut h = H::new(&[IPC, PROC]);
+    h.net.script_ensure(EnsureScript::Exit {
+        polls: 0,
+        stdout: "{\"ok\":false,\"code\":\"bad_args\",\"message\":\"unknown subcommand \\\"self-update\\\"\"}\n".into(),
+        status: 2,
+        listen: None,
+    });
+    let ctx = h.ctx();
+    commands::run(&mut h.p, super::update::CMD_UPDATE, &ctx, None).unwrap();
+    super::update::tick(&mut h.p);
+    let n = h.notices();
+    assert!(
+        n.iter().any(|(t, b)| t == "gleisdreieck-daemon cannot update itself yet"
+            && b.contains("install.sh | sh -s -- --version")),
+        "{n:?}"
+    );
+    commands::run(&mut h.p, super::update::CMD_COPY, &ctx, None).unwrap();
 }

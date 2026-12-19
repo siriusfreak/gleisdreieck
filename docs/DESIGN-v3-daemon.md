@@ -378,6 +378,46 @@ host id, started_ms) → set `SO_SNDBUF` ≥ 1 MiB on accepted sockets (F-m10) �
   plugin shows the re-approval guidance (§7.4 `PinChanged`). A running daemon is unaffected (the host checks the pin
   only at spawn, `api.rs:1525-1541`).
 
+### 3.6a Self-update (0.2.2)
+
+`gleisdreieckd self-update --to <V> [--check] [--allow-downgrade]` is a **stable CLI subcommand**, not part of the 0.x
+protocol (later engines keep it, whatever the protocol becomes); the plugin reaches it through the hash-pinned
+launcher-v1 (`process:gleisdreieck-daemon`), which forwards every subcommand to the engine and is never rebuilt
+(`crates/gd-daemon/src/lifecycle/selfupdate.rs`, plugin `daemon/update.rs`).
+
+Trust chain:
+
+1. The plugin chooses only the version: its own (`self-update --to <plugin version>`); it never passes a URL, a hash or
+   a file, and never `--allow-downgrade`.
+2. The engine downloads from the fixed base `https://github.com/siriusfreak/gleisdreieck/releases/download/daemon-v<V>/`
+   with the system `curl --proto =https --tlsv1.2 -fsSL` (proxy environment honoured; no TLS code in the daemon, the
+   no-network rule of §8 for the daemon's own code stands): the tarball of its triple, `SHA256SUMS`,
+   `SHA256SUMS.sig`. Debug builds (tests) only may point it at another base and key (`GD_TEST_SELF_UPDATE_BASE`,
+   `GD_TEST_SELF_UPDATE_PUBKEY`, `cfg(debug_assertions)`).
+3. `SHA256SUMS.sig` must be a prehashed Ed25519 minisign signature by the daemon release key, whose public half is
+   compiled in (`packaging/daemon-release-key.pub`; the private key lives only on the release machine,
+   `~/.config/gleisdreieck/daemon-release-key`, mode 0600; `scripts/sign-sums.sh` signs with OpenSSL 3,
+   deterministically, in `scripts/release-daemon.sh`). Verification: the `minisign-verify` crate (no dependencies).
+4. The tarball's SHA-256 must be the one the signed `SHA256SUMS` lists.
+5. Install only into the engine's own install.sh layout: launcher and engine side by side, the directory owned by the
+   user and not group/world-writable (the launcher's rule). Homebrew (`/Cellar/`, brew prefixes) and cargo
+   (`$CARGO_HOME/bin`) installs are reported `managed` with their command; anything else `unsupported_layout`.
+6. The release's launcher must be byte-identical to the installed one, else `launcher_mismatch` ("re-run install.sh"):
+   the pinned launcher is never replaced. Lower versions are refused (`downgrade_refused`) unless `--allow-downgrade`.
+7. `gleisdreieckd` and gleisdreieck's own `gopackagesdriver` shim are replaced atomically (temporary file in the same
+   directory, fsync, rename). Running daemons pick the new engine up through the engine-change re-exec of §3.6 at
+   their next idle point (a running sync is not interrupted); the plugin re-probes Incompatible roots every 20 s for
+   5 min and reconnects.
+
+Plugin side: any build-id mismatch is a warning naming both versions (status tooltip, notification, both self-checks).
+Daemon older: `daemonUpdate` = `ask` (*Update now*, *Always update automatically* — stored in plugin storage because a
+plugin cannot write settings —, *Not now*), `auto`, `never`; daemon newer: "update the plugin". Engines before 0.2.2
+answer `self-update` with a usage error: the plugin offers the one-time install.sh (or Homebrew) command. The run is a
+host process polled from the root's tick (≤ 15 min), never blocking a call. Tests: unit tests (versions, layouts,
+signature, hash, triple, downgrade, atomic install), the plugin flow (mismatch → notification → command → result →
+reconnect), and packaging/tests/e2e.sh `selfupdate` (debug engines with two build ids, a signed fake release on a
+file:// base: install, re-exec with the same pid, reconnect; tampered sums, other launcher, downgrade).
+
 ### 3.7 Crash recovery
 
 | Failure | Detection | Recovery |

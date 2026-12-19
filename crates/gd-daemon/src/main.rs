@@ -126,6 +126,10 @@ fn main() -> ExitCode {
             let (l, c) = cli::install_go_shim(&env, bin_dir.as_deref());
             print(&l, c)
         }
+        Cmd::SelfUpdate(a) => {
+            let o = gd_daemon::lifecycle::selfupdate::run(&env, &a);
+            print(&o.line(), if o.ok { 0 } else { 3 })
+        }
         Cmd::Version => print(&cli::version_line(), 0),
         Cmd::Usage(msg) => {
             eprintln!("{msg}");

@@ -41,6 +41,8 @@ pub struct Gleisdreieck {
     /// v3: one daemon client per workspace daemon, key = `w12` (≤ 4; docs/DESIGN-v3-daemon.md §3.8, §6.2). WP25.
     #[allow(dead_code)] // WP19 stub: read by WP25
     pub(crate) daemons: BTreeMap<String, crate::daemon::Client>,
+    /// 0.2.2: plugin/daemon version mismatch and the daemon's self-update (crate::daemon::update).
+    pub(crate) daemon_update: crate::daemon::update::State,
 }
 
 #[derive(Default)]

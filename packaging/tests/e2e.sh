@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016  # $… inside single quotes is literal on purpose (inner scripts, bash -c strings)
 # packaging/tests/e2e.sh — end-to-end acceptance of the distribution (docs/DESIGN-v3-daemon.md §12.1 WP28, §16.6).
 #
-#   packaging/tests/e2e.sh [step…]      steps (default: prepare release install cargo brew service linux):
+#   packaging/tests/e2e.sh [step…]      steps (default: prepare release install cargo brew service linux selfupdate):
 #     prepare      snapshot the working tree into a throwaway git repository $W/repo with the tags launcher-v1,
 #                  daemon-v$A and (after a version bump commit) daemon-v$B; this checkout's git is never touched
 #     release      scripts/release-daemon.sh launcher --tag launcher-v1 (twice, in different directories: the
@@ -17,6 +17,13 @@
 #     linux        install.sh in debian:bullseye-slim containers (arm64 native, amd64 emulated): A → ensure,
 #                  B → launcher unchanged; the rendered systemd unit passes systemd-analyze verify
 #     linux-cargo  the two cargo install commands in a rust:<toolchain>-slim container (arm64) → ensure
+#     selfupdate   (0.2.2) `gleisdreieck-daemon self-update` end to end with debug builds (the only builds that accept
+#                  the test download base): an install.sh layout with engine build "e2e-old" and a daemon serving a
+#                  workspace; a fake release daemon-v9.9.9 (engine "e2e-new", the same launcher) signed with a throwaway
+#                  key under a file:// base → `self-update --to 9.9.9` installs it, the running daemon re-execs into it
+#                  (same pid, "after an upgrade"), ensure reconnects; then a tampered SHA256SUMS (verify_failed), a
+#                  release with another launcher (launcher_mismatch) and a downgrade (downgrade_refused); release
+#                  builds never read the test base (cfg(debug_assertions), unit-tested)
 #     cleanup      removes $W, the tap, the Homebrew kegs and the services created here
 #
 # Env: GD_E2E_WORK (default /tmp/gd-v3-wp28/e2e; short, because $HOME of the ensure runs must be ≤ 54 characters),
@@ -121,6 +128,11 @@ EOF
 step_release() {
     versions
     log "release: launcher-v1 (twice) and daemon-v$A, daemon-v$B for $TRIPLES"
+    # A throwaway signing pair (the release key stays out of tests).
+    if [ ! -f "$W/sign/key.pem" ]; then
+        mkdir -p "$W/sign"; "$ROOT/scripts/sign-sums.sh" keygen "$W/sign/key.pem" "$W/sign/key.pub" "e2e key" 2>/dev/null
+    fi
+    export GD_DAEMON_RELEASE_KEY="$W/sign/key.pem" GD_DAEMON_RELEASE_PUB="$W/sign/key.pub"
     local tr
     tr="$(echo "$TRIPLES" | tr ' ' ',')"
     rm -rf "$REL" "$W/rel2"
@@ -135,6 +147,8 @@ step_release() {
             --launcher-dir "$REL/launcher-v1" --launcher-sums "$REL/launcher-v1/SHA256SUMS" \
             --base-url "file://$REL" --tap "$TAP" ${GD_E2E_BUILD_ID:+--build-id "$GD_E2E_BUILD_ID"}
         expect release "daemon-v$v: SHA256SUMS verifies" bash -c "cd '$REL/daemon-v$v' && shasum -a 256 -c SHA256SUMS"
+        expect release "daemon-v$v: SHA256SUMS.sig verifies" "$ROOT/scripts/sign-sums.sh" verify "$W/sign/key.pub" \
+            "$REL/daemon-v$v/SHA256SUMS"
         local t
         for t in $TRIPLES; do
             local x="$W/x-$v-$t"
@@ -155,7 +169,8 @@ step_release() {
         TZ=America/New_York '$ROOT/scripts/release-daemon.sh' daemon --git '$REPO' --tag 'daemon-v$A' --triples '$tr' --out '$W/rel3' --offline \
             --launcher-dir '$REL/launcher-v1' --launcher-sums '$REL/launcher-v1/SHA256SUMS' --base-url 'file://$REL' \
             --tap '$TAP' ${GD_E2E_BUILD_ID:+--build-id '$GD_E2E_BUILD_ID'} >/dev/null 2>&1 &&
-        diff '$W/sums-a1' '$W/rel3/daemon-v$A/SHA256SUMS'"
+        diff '$W/sums-a1' '$W/rel3/daemon-v$A/SHA256SUMS' &&
+        cmp '$REL/daemon-v$A/SHA256SUMS.sig' '$W/rel3/daemon-v$A/SHA256SUMS.sig'"
     rm -rf "$W/rel3"
     # Negative: a tampered launcher asset is refused (never rebuilt, always verified).
     cp -R "$REL/launcher-v1" "$W/launcher-bad"
@@ -407,6 +422,82 @@ step_linux_cargo() {
     else record linux-cargo "ensure after upgrade reports $B" FAIL "$eb"; fi
 }
 
+step_selfupdate() {
+    log "selfupdate: debug builds with two build ids"
+    local d="$W/su" tgt="$W/su-target" eng_old eng_new lau ws h rel name stage out pid1 pid2 key pub
+    rm -rf "$d"; mkdir -p "$d/bin" "$d/rel/daemon-v9.9.9" "$d/keys"
+    chmod 0755 "$d" "$d/bin"
+    (cd "$ROOT" && CARGO_TARGET_DIR="$tgt" GD_BUILD_ID=e2e-new cargo build --offline -q -p gd-daemon --bin gleisdreieckd) \
+        || { record selfupdate "debug build (new)" FAIL; return; }
+    cp "$tgt/debug/gleisdreieckd" "$d/engine-new"
+    (cd "$ROOT" && CARGO_TARGET_DIR="$tgt" GD_BUILD_ID=e2e-old cargo build --offline -q -p gd-daemon --bin gleisdreieckd \
+        && CARGO_TARGET_DIR="$tgt" cargo build --offline -q -p gd-launcher) || { record selfupdate "debug build (old)" FAIL; return; }
+    cp "$tgt/debug/gleisdreieckd" "$d/bin/gleisdreieckd"
+    cp "$tgt/debug/gleisdreieck-daemon" "$d/bin/gleisdreieck-daemon"
+    chmod 0755 "$d/bin/"*
+    eng_old="$(sha "$d/bin/gleisdreieckd")"; eng_new="$(sha "$d/engine-new")"; lau="$d/bin/gleisdreieck-daemon"
+    [ "$eng_old" != "$eng_new" ] || { record selfupdate "two different engines" FAIL; return; }
+    # The fake release (same layout as release-daemon.sh), signed with a throwaway key.
+    key="$d/keys/test.pem"; pub="$d/keys/test.pub"
+    "$ROOT/scripts/sign-sums.sh" keygen "$key" "$pub" "e2e throwaway key" 2>/dev/null
+    rel="$d/rel/daemon-v9.9.9"
+    mkrelease() { # $1 = launcher file to put into the tarball
+        name="gleisdreieck-daemon-9.9.9-$HOST_TRIPLE"; stage="$d/stage/$name"
+        rm -rf "$d/stage"; mkdir -p "$stage/bin"
+        cp "$1" "$stage/bin/gleisdreieck-daemon"; cp "$d/engine-new" "$stage/bin/gleisdreieckd"
+        cp "$ROOT/packaging/shim/gopackagesdriver" "$stage/bin/gopackagesdriver"
+        (cd "$d/stage" && tar -czf "$rel/$name.tar.gz" "$name")
+        (cd "$rel" && shasum -a 256 "$name.tar.gz" > SHA256SUMS)
+        "$ROOT/scripts/sign-sums.sh" sign "$key" "$pub" "$rel/SHA256SUMS" 1 2>/dev/null
+    }
+    mkrelease "$lau"
+    ws="$(mkws "$d/ws")"; h="$d/home"; mkdir -p "$h"
+    su_env() { env -i HOME="$h" PATH="$d/bin:/usr/bin:/bin" GLEISDREIECK_ENGINE_CHECK_MS=300 \
+        GD_TEST_SELF_UPDATE_BASE="file://$d/rel" GD_TEST_SELF_UPDATE_PUBKEY="$pub" "$@"; }
+    out="$(su_env "$lau" ensure --project "$ws" --json 2>&1 || true)"
+    pid1="$(json_field "$out" pid)"
+    if [ "$(json_field "$out" ok)" = True ]; then record selfupdate "old engine serves the workspace" PASS "pid $pid1"
+    else record selfupdate "old engine serves the workspace" FAIL "$out"; fi
+    out="$(su_env "$lau" self-update --to 9.9.9 --check 2>&1 || true)"
+    case "$out" in *'"status":"update_available"'*'"managed_by":"local"'*) record selfupdate "check: update_available, local layout" PASS ;;
+        *) record selfupdate "check: update_available, local layout" FAIL "$out" ;; esac
+    out="$(su_env "$lau" self-update --to 9.9.9 2>&1 || true)"
+    case "$out" in *'"ok":true,"status":"updated"'*) record selfupdate "self-update installs the signed release" PASS ;;
+        *) record selfupdate "self-update installs the signed release" FAIL "$out" ;; esac
+    expect selfupdate "engine replaced, launcher untouched" test "$(sha "$d/bin/gleisdreieckd")" = "$eng_new" \
+        -a "$(sha "$lau")" = "$(sha "$tgt/debug/gleisdreieck-daemon")"
+    expect selfupdate "no temporary file left" test -z "$(find "$d/bin" -name '.*update*')"
+    local log n=0
+    log="$(find "$h/.cache/gleisdreieck/ws" -path '*/log/daemon.log' 2>/dev/null | head -1)"
+    while [ $n -lt 60 ] && ! grep -q "after an upgrade" "$log" 2>/dev/null; do sleep 0.5; n=$((n + 1)); done
+    if grep -q "after an upgrade" "$log" 2>/dev/null; then
+        record selfupdate "running daemon re-execs into the new engine" PASS "$((n / 2)) s"
+    else record selfupdate "running daemon re-execs into the new engine" FAIL "$log"; fi
+    out="$(su_env "$lau" ensure --project "$ws" --json 2>&1 || true)"; pid2="$(json_field "$out" pid)"
+    if [ "$(json_field "$out" ok)" = True ] && [ "$pid2" = "$pid1" ]; then record selfupdate "ensure reconnects (same pid)" PASS
+    else record selfupdate "ensure reconnects (same pid)" FAIL "$out (was $pid1)"; fi
+    case "$(su_env "$lau" print-meta 2>&1)" in *'"build_id":"e2e-new"'*) record selfupdate "print-meta: new build" PASS ;;
+        *) record selfupdate "print-meta: new build" FAIL ;; esac
+    su_env "$lau" stop --project "$ws" >/dev/null 2>&1 || true
+    # Tampered SHA256SUMS: refused.
+    cp "$d/bin/gleisdreieckd" "$d/engine-cur"
+    printf '# x\n' >> "$rel/SHA256SUMS"
+    cp "$d/engine-cur" "$d/bin/gleisdreieckd.keep"; cp "$tgt/debug/gleisdreieckd" "$d/bin/gleisdreieckd"
+    out="$(su_env "$lau" self-update --to 9.9.9 2>&1 || true)"
+    case "$out" in *'"status":"verify_failed"'*) record selfupdate "tampered SHA256SUMS: verify_failed" PASS ;;
+        *) record selfupdate "tampered SHA256SUMS: verify_failed" FAIL "$out" ;; esac
+    expect selfupdate "tampered: nothing installed" test "$(sha "$d/bin/gleisdreieckd")" = "$eng_old"
+    # Another launcher in the release: stop, install.sh needed.
+    printf 'not the launcher' > "$d/other-launcher"; mkrelease "$d/other-launcher"
+    out="$(su_env "$lau" self-update --to 9.9.9 2>&1 || true)"
+    case "$out" in *'"status":"launcher_mismatch"'*install.sh*) record selfupdate "other launcher: launcher_mismatch + install.sh" PASS ;;
+        *) record selfupdate "other launcher: launcher_mismatch + install.sh" FAIL "$out" ;; esac
+    out="$(su_env "$lau" self-update --to 0.0.1 2>&1 || true)"
+    case "$out" in *'"status":"downgrade_refused"'*) record selfupdate "downgrade refused" PASS ;;
+        *) record selfupdate "downgrade refused" FAIL "$out" ;; esac
+    rm -f "$d/bin/gleisdreieckd.keep" "$d/engine-cur"
+}
+
 step_cleanup() {
     brew_env
     if brew --repository "$TAP" >/dev/null 2>&1 && [ -d "$(brew --repository "$TAP")" ]; then
@@ -427,12 +518,13 @@ step_cleanup() {
     log "cleanup done"
 }
 
-[ $# -gt 0 ] || set -- prepare release install cargo brew service linux
+[ $# -gt 0 ] || set -- prepare release install cargo brew service linux selfupdate
 : > "$RESULTS.new"; cat "$RESULTS" >> "$RESULTS.new" 2>/dev/null || true; mv "$RESULTS.new" "$RESULTS"
 for s in "$@"; do
     case "$s" in
         prepare) step_prepare ;; release) step_release ;; install) step_install ;; cargo) step_cargo ;;
         brew) step_brew ;; service) step_service ;; linux) step_linux ;; linux-cargo) step_linux_cargo ;;
+        selfupdate) step_selfupdate ;;
         cleanup) step_cleanup; exit 0 ;;
         *) echo "e2e.sh: unknown step $s" >&2; exit 2 ;;
     esac

@@ -10,7 +10,9 @@
 #                                                  gleisdreieck-daemon-<ver>-<triple>.tar.gz (bin/gleisdreieck-daemon =
 #                                                  the launcher-v1 asset byte for byte, bin/gleisdreieckd, LICENSE,
 #                                                  NOTICE), the re-attached launcher assets, install.sh, SHA256SUMS,
-#                                                  and the rendered Homebrew formulas (homebrew/*.rb, for the tap repo)
+#                                                  SHA256SUMS.sig (0.2.2: Ed25519, minisign format, the daemon release
+#                                                  key; `self-update` verifies it) and the rendered Homebrew formulas
+#                                                  (homebrew/*.rb, for the tap repo)
 #   scripts/release-daemon.sh verify-launcher DIR  checks DIR/gleisdreieck-daemon-launcher-* against the pin
 #   scripts/release-daemon.sh tools                installs zig + cargo-zigbuild into $GD_RELEASE_TOOLS (Linux builds)
 #
@@ -37,7 +39,10 @@
 #   --build-id ID        daemon: GD_BUILD_ID for the engine (proto 0.x compares it with the plugin's build id, §4.11;
 #                        default: unset = the crate version)
 #
-# Env: CARGO_TARGET_DIR (default target/release-daemon), GD_RELEASE_TOOLS (default ~/.cache/gd-release-tools),
+# Env: GD_DAEMON_RELEASE_KEY (signing key, default ~/.config/gleisdreieck/daemon-release-key; never printed),
+#      GD_DAEMON_RELEASE_PUB (its public key, default packaging/daemon-release-key.pub of the built source: the key
+#      the engine compiles in; tests pass a throwaway pair),
+#      CARGO_TARGET_DIR (default target/release-daemon), GD_RELEASE_TOOLS (default ~/.cache/gd-release-tools),
 #      SOURCE_DATE_EPOCH (tarball mtimes; default: the commit time of the built ref or HEAD).
 #
 # Every binary is built with --remap-path-prefix (no checkout, home, cargo or target paths are embedded; checked after
@@ -371,6 +376,12 @@ cmd_daemon() {
     cp "$SRC/packaging/install.sh" "$dest/install.sh"
     chmod 0755 "$dest/install.sh"
     (cd "$dest" && shasum -a 256 ./*.tar.gz "$LAUNCHER_ASSET"-* install.sh | sed 's#  \./#  #' > SHA256SUMS)
+    # The signature `self-update` checks against the key compiled into the engine (deterministic: Ed25519, SDE).
+    local skey="${GD_DAEMON_RELEASE_KEY:-$HOME/.config/gleisdreieck/daemon-release-key}"
+    local spub="${GD_DAEMON_RELEASE_PUB:-$SRC/packaging/daemon-release-key.pub}"
+    [ -f "$skey" ] || die "no daemon release signing key $skey (GD_DAEMON_RELEASE_KEY)"
+    "$SRC/scripts/sign-sums.sh" sign "$skey" "$spub" "$dest/SHA256SUMS" "$SDE" || die "signing SHA256SUMS failed"
+    "$SRC/scripts/sign-sums.sh" verify "$spub" "$dest/SHA256SUMS" || die "SHA256SUMS.sig does not verify"
 
     # 4. Homebrew formulas for the tap repository (§9.1).
     render_formula "$SRC/packaging/homebrew/gleisdreieck-launcher.rb.in" "$dest/homebrew/gleisdreieck-launcher.rb" \
@@ -382,7 +393,7 @@ cmd_daemon() {
     echo
     echo "Publish (integrator; tag daemon-v$ver must point at the built source):"
     echo "  gh release create daemon-v$ver --repo $REPO --title 'gleisdreieck-daemon $ver' --notes-file <notes> \\"
-    echo "    $dest/*.tar.gz $dest/$LAUNCHER_ASSET-* $dest/install.sh $dest/SHA256SUMS"
+    echo "    $dest/*.tar.gz $dest/$LAUNCHER_ASSET-* $dest/install.sh $dest/SHA256SUMS $dest/SHA256SUMS.sig"
     echo "  then copy $dest/homebrew/*.rb into the tap $TAP (Formula/); gleisdreieck-launcher.rb only once."
 }
 

@@ -81,10 +81,17 @@ fn every_section_7_4_message() {
     assert_eq!(commands(&crash), [cmd::LOG, cmd::CONNECT]);
     assert_eq!(crash.actions[1].label, "Retry");
     let newer_daemon = n(FallbackReason::Incompatible { daemon: "0.9".into(), side: UpdateSide::Daemon }, false);
-    assert_eq!(newer_daemon.body, "This plugin needs a newer gleisdreieck-daemon (running: 0.9).");
-    assert_eq!(newer_daemon.actions[0].label, "Install instructions");
+    // 0.2.2: both versions, and the update actions.
+    let pv = super::super::update::PLUGIN_VERSION;
+    assert!(newer_daemon.body.starts_with(&format!("gleisdreieck-daemon 0.9 is older than the plugin {pv};")));
+    let labels: Vec<&str> = newer_daemon.actions.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(labels, ["Update now", "Always update automatically", "Not now"]);
     let newer_plugin = n(FallbackReason::Incompatible { daemon: "4.1".into(), side: UpdateSide::Plugin }, false);
-    assert_eq!(newer_plugin.body, "gleisdreieck-daemon 4.1 needs a newer plugin: update the plugin.");
+    assert!(
+        newer_plugin.body.starts_with(&format!(
+            "gleisdreieck-daemon 4.1 is newer than the plugin {pv}: update the plugin in Settings"
+        ))
+    );
     let bazel = bazel_changed_notice("/opt/homebrew/bin/bazel");
     assert_eq!(bazel.body, "The daemon runs Bazel from /opt/homebrew/bin/bazel (changed since first use).");
     assert_eq!((bazel.actions[0].label.as_str(), commands(&bazel)[0]), ("Restart daemon", cmd::RESTART));
