@@ -282,12 +282,17 @@ fn sync_writes_language_server_files_recorded() {
     assert!(io.project_file(ROOT, PYRIGHT).is_some());
     assert!(outputs(&effects).contains(
         "language-server files written: .project, .classpath, .settings/org.eclipse.jdt.core.prefs, workspace.json, \
-         pyrightconfig.json"
+         java-analyzer.toml, pyrightconfig.json"
     ));
     let ws = io.project_file(ROOT, WORKSPACE_JSON).unwrap();
     assert!(ws.contains("\"name\": \"kotlin\"") && ws.contains("\"<WORKSPACE>/kotlin\""), "{ws}");
+    // 0.2.2: the in-IDE engine writes java-analyzer.toml from the same model as the daemon (it never did, and a stale
+    // daemon file stayed on disk).
+    let ja = io.project_file(ROOT, JAVA_ANALYZER).unwrap();
+    assert!(gd_model_writers::java_analyzer::looks_generated(ja), "{ja}");
+    assert!(ja.contains("[[module]]") && ja.contains("sources = ["), "{ja}");
     let meta = stored_meta(&io);
-    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, WORKSPACE_JSON, PYRIGHT] {
+    for f in [DOT_PROJECT, DOT_CLASSPATH, JDT_PREFS, WORKSPACE_JSON, JAVA_ANALYZER, PYRIGHT] {
         assert_eq!(meta.written.get(f), Some(&content_hash(io.project_file(ROOT, f).unwrap())), "{f}");
     }
 

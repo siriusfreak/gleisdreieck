@@ -784,7 +784,17 @@ impl Libraries {
             if !self.seen.insert(class.clone()) {
                 continue;
             }
-            let source_jar = j.source_jar.clone().filter(|s| *s != class);
+            let source_jar = j
+                .source_jar
+                .as_ref()
+                .map(|s| {
+                    if origin == LibOrigin::External {
+                        raw_repository_jar(s, r).unwrap_or_else(|| s.clone())
+                    } else {
+                        s.clone()
+                    }
+                })
+                .filter(|s| *s != class);
             self.out.push(JvmLibrary { name: name.to_string(), class_jar: class, source_jar, origin });
         }
     }
@@ -802,21 +812,76 @@ fn library_of(t: &InfoSummary) -> (String, LibOrigin) {
     }
 }
 
-/// The jar of an external repository that a `bazel-out/<cfg>/bin/external/<repo>/<dir>/header_<file>` (or
-/// `processed_<file>`) jar was made from: `<output_base>/external/<repo>/<dir>/<file>` (rules_jvm_external's
-/// `jvm_import`). `None` for any other jar.
+/// The downloaded jar that a rules_jvm_external `jvm_import` output under `bazel-out/<cfg>/bin/external/<hub>/` was
+/// made from; it exists once the repository is fetched (every analysis of the `jvm_import` fetches it), the
+/// `bazel-out` file only after a build. `None` for any other jar.
+///
+/// - unpinned `maven_install` (coursier in the hub): `…/bin/external/<hub>/v1/<url path>/header_<file>` (or
+///   `processed_<file>`) → `<output_base>/external/<hub>/v1/<url path>/<file>`;
+/// - pinned `maven_install` (`lock_file`, rules_jvm_external 5–6): the hub copies every artifact out of its own
+///   `http_file` repository (`copy_file` → `…/bin/external/<hub>/<group path>/<artifact>/<version>/<file>`, the
+///   `jvm_import` jar, its `header_`/`processed_` outputs and the `srcjar`); the download is
+///   `<output_base>/external/<prefix><escaped coordinates>/file/v1/<group path>/<artifact>/<version>/<file>`, where
+///   `<prefix>` is the hub's canonical name without its last segment (`rules_jvm_external++maven+`, empty under
+///   WORKSPACE) and the escaped coordinates are rules_jvm_external's `to_repository_name`
+///   (`group:artifact[:classifier]:version` with `.-:/+$` → `_`), shared by every hub that pins the artifact.
 pub fn raw_repository_jar(jar: &str, r: &paths::PathResolver) -> Option<String> {
     const MARK: &str = "/bin/external/";
     if r.output_base.is_empty() || !jar.contains("/bazel-out/") {
         return None;
     }
     let rest = jar.get(jar.find(MARK)? + MARK.len()..)?;
-    let (dir, file) = rest.rsplit_once('/')?;
-    let name = file.strip_prefix("header_").or_else(|| file.strip_prefix("processed_"))?;
-    if name.is_empty() || dir.is_empty() {
+    let (hub, rel) = rest.split_once('/')?;
+    let (dir, file) = rel.rsplit_once('/')?;
+    let stripped = file.strip_prefix("header_").or_else(|| file.strip_prefix("processed_"));
+    let ob = r.output_base.trim_end_matches('/');
+    if dir.starts_with("v1/") {
+        let name = stripped?;
+        if name.is_empty() {
+            return None;
+        }
+        return Some(format!("{ob}/external/{hub}/{dir}/{name}"));
+    }
+    let name = stripped.unwrap_or(file);
+    let Some(repo) = pinned_repository_name(dir, name) else {
+        // Not Maven coordinates: a `header_`/`processed_` jar of a jar in the same repository (before 0.2.2 the only
+        // mapping).
+        let name = stripped.filter(|n| !n.is_empty())?;
+        return Some(format!("{ob}/external/{hub}/{dir}/{name}"));
+    };
+    let prefix = hub.rfind(['+', '~']).and_then(|i| hub.get(..=i)).unwrap_or("");
+    Some(format!("{ob}/external/{prefix}{repo}/file/v1/{dir}/{name}"))
+}
+
+/// rules_jvm_external's `escape`.
+fn rje_escape(s: &str) -> String {
+    let s: String = s.chars().map(|c| if matches!(c, '.' | '-' | ':' | '/' | '+' | '$') { '_' } else { c }).collect();
+    let s = s.replace(['[', ']'], "");
+    s.split(',').next().unwrap_or_default().to_string()
+}
+
+/// The `http_file` repository name of a pinned artifact at `<group path>/<artifact>/<version>/<file>`: `None` unless
+/// the file is `<artifact>-<version>[-<classifier>].jar`.
+fn pinned_repository_name(dir: &str, file: &str) -> Option<String> {
+    let parts: Vec<&str> = dir.split('/').collect();
+    let [group @ .., artifact, version] = parts.as_slice() else { return None };
+    if group.is_empty() || artifact.is_empty() || version.is_empty() {
         return None;
     }
-    Some(format!("{}/external/{dir}/{name}", r.output_base.trim_end_matches('/')))
+    let stem = file.strip_suffix(".jar")?;
+    let rest = stem.strip_prefix(&format!("{artifact}-{version}"))?;
+    let classifier = match rest {
+        "" => None,
+        c => Some(c.strip_prefix('-').filter(|c| !c.is_empty())?),
+    };
+    let mut coords = format!("{}:{artifact}", group.join("."));
+    if let Some(c) = classifier {
+        coords.push(':');
+        coords.push_str(c);
+    }
+    coords.push(':');
+    coords.push_str(version);
+    Some(rje_escape(&coords))
 }
 
 /// HG `shouldCreateOutputJarsLibrary`, extended for jdtls: a module whose own output jar must be on the classpath

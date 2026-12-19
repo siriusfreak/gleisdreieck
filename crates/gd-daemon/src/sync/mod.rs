@@ -23,6 +23,7 @@ pub mod flags;
 pub mod gensrc;
 pub mod infos_pool;
 pub mod jobs;
+pub mod libjars;
 pub mod lsp_client;
 pub mod lsp_state;
 pub mod model;
@@ -188,6 +189,9 @@ pub struct RootMeta {
     /// `no_jvm_targets_in_scope`, `user_owned:.classpath`, `user_edited:workspace.json`, `write_eclipse_off`,
     /// `no_project_write`, `write_error`; empty = everything written). The self-check fails with MODEL_NOT_WRITTEN_BY_LAST_SYNC on these.
     pub model_skip: Vec<String>,
+    /// `(missing, total)` library jars of the model after the last sync's library-jar step (0.2.2; missing ones are
+    /// left out of the files).
+    pub jars_missing: Option<(u32, u32)>,
 }
 
 impl RootMeta {

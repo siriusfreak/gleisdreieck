@@ -886,6 +886,7 @@ fn settings_schema_matches_the_engine_settings() {
         "projectViewFile",
         "unsyncedFileNotes",
         "generatedSources",
+        "libraryJars",
         // v3 daemon keys (docs/DESIGN-v3-daemon.md §9.3; WP25 settings delta, checked in `daemon::tests`).
         "engine",
         "daemonIdleExitMinutes",
@@ -895,6 +896,7 @@ fn settings_schema_matches_the_engine_settings() {
         "allowBazelShutdown",
         "indexExternalRepos",
         "queryServer",
+        "daemonUpdate",
     ]
     .into();
     assert_eq!(keys, expected);
@@ -914,6 +916,7 @@ fn settings_schema_matches_the_engine_settings() {
     assert_eq!(d("projectViewFile"), s.project_view_file.as_str());
     assert_eq!(d("unsyncedFileNotes"), s.file_notes);
     assert_eq!(d("generatedSources"), s.generated_sources.as_str());
+    assert_eq!(d("libraryJars"), s.library_jars.as_str());
     assert_eq!(
         (props["maxRunConfigurations"]["minimum"].as_u64(), props["maxRunConfigurations"]["maximum"].as_u64()),
         (Some(10), Some(990))

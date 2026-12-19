@@ -51,6 +51,23 @@ pub fn maven_repo(jar: &str) -> Option<String> {
     Some(repo.rsplit(['+', '~']).next().unwrap_or(repo).to_string())
 }
 
+/// The `rules_jvm_external` repository a library comes from: [`maven_repo`] of its jar for the unpinned layout; for
+/// a pinned artifact (`…/external/<prefix><coordinates>/file/v1/…`, one download shared by every repository that pins
+/// it) the repository of its `jvm_import` label (`@@rules_jvm_external++maven+maven_teamcity//:x` →
+/// `maven_teamcity`, WORKSPACE `@maven//:x` → `maven`).
+pub fn library_maven_repo(l: &JvmLibrary) -> Option<String> {
+    if let Some(r) = maven_repo(&l.class_jar) {
+        return Some(r);
+    }
+    if !l.class_jar.contains("/file/v1/") || !l.class_jar.contains("/external/") {
+        return None;
+    }
+    let rest = l.name.trim_start_matches('@');
+    let (repo, _) = rest.split_once("//")?;
+    let short = repo.rsplit(['+', '~']).next().unwrap_or(repo);
+    (!short.is_empty()).then(|| short.to_string())
+}
+
 /// The integer Java level of `"1.8"`, `"21"`, `"JDK_17"`.
 pub fn level_number(level: &str) -> Option<u32> {
     let l = level.trim().trim_start_matches("JDK_").replace('_', ".");
@@ -90,7 +107,7 @@ pub fn worlds(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Vec<World> {
             .libraries
             .iter()
             .filter_map(|n| libs.get(n.as_str()))
-            .filter_map(|l| maven_repo(&l.class_jar))
+            .filter_map(|l| library_maven_repo(l))
             .collect::<BTreeSet<_>>();
         (repos, x.java_level.as_deref().and_then(level_number).or(default_level))
     };
@@ -113,6 +130,10 @@ pub fn worlds(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Vec<World> {
             .unwrap_or((BTreeSet::new(), level));
         groups.entry(target).or_default().push(x);
     }
+    // 0.2.2: java-analyzer never parses `.kt`, so Java code sees a Kotlin module only through its output jar (a module
+    // output library of the model, the sync's library-jar step builds it): each world lists the output jars of its
+    // members and of the modules they depend on.
+    let output_jars = module_output_jars(m);
     let multi_level = groups.keys().map(|(_, l)| *l).collect::<BTreeSet<_>>().len() > 1;
     let mut names: HashMap<String, String> = HashMap::new();
     let mut out: Vec<World> = Vec::new();
@@ -147,6 +168,15 @@ pub fn worlds(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Vec<World> {
                 }
             }
         }
+        for x in members {
+            for module in std::iter::once(&x.name).chain(&x.module_deps) {
+                for jar in output_jars.get(module.as_str()).into_iter().flatten() {
+                    if exists(jar) && seen.insert((*jar).to_string()) {
+                        w.classpath.push((*jar).to_string());
+                    }
+                }
+            }
+        }
         w.sources.sort();
         w.test_sources.sort();
         out.push(w);
@@ -165,6 +195,31 @@ pub fn worlds(m: &JvmModel, exists: &dyn Fn(&str) -> bool) -> Vec<World> {
             }
         }
         w.dependencies = deps.into_iter().collect();
+    }
+    out
+}
+
+/// Module name → the output jars of the module's targets (module output libraries whose label's package directory
+/// contains one of the module's roots, the nearest package winning).
+fn module_output_jars(m: &JvmModel) -> HashMap<&str, Vec<&str>> {
+    let mut out: HashMap<&str, Vec<&str>> = HashMap::new();
+    for l in m.libraries.iter().filter(|l| l.origin == LibOrigin::Module && l.class_jar.ends_with(".jar")) {
+        let Some(pkg) = l.name.trim_start_matches('@').strip_prefix("//").map(|r| r.split(':').next().unwrap_or(r))
+        else {
+            continue;
+        };
+        let within = |root: &str| pkg.is_empty() || root == pkg || root.starts_with(&format!("{pkg}/"));
+        let owner = m
+            .modules
+            .iter()
+            .filter(|x| !x.generated && x.roots.iter().any(|r| within(r)))
+            .max_by_key(|x| x.roots.iter().filter(|r| within(r)).map(|r| r.len()).max().unwrap_or(0));
+        if let Some(x) = owner {
+            let v = out.entry(x.name.as_str()).or_default();
+            if !v.contains(&l.class_jar.as_str()) {
+                v.push(l.class_jar.as_str());
+            }
+        }
     }
     out
 }
@@ -372,6 +427,63 @@ mod tests {
         assert!(tc.classpath[0].ends_with("guava-33.4.8-android.jar"), "own world's version");
         assert_eq!(tc.dependencies, ["maven"], "uses shared.spi's sources");
         assert!(mvn.dependencies.is_empty());
+    }
+
+    /// 0.2.2: Java in one world sees a Kotlin module (its own or a dependency) only through the module's output jar.
+    #[test]
+    fn kotlin_module_jars_reach_java_worlds() {
+        let mut m = model();
+        m.libraries.push(JvmLibrary {
+            name: "//shared/spi:spi".into(),
+            class_jar: "/ob/bin/shared/spi/spi.abi.jar".into(),
+            origin: LibOrigin::Module,
+            ..JvmLibrary::default()
+        });
+        let ws = worlds(&m, &|_| true);
+        let tc = ws.iter().find(|w| w.name == "maven_teamcity").unwrap();
+        assert!(tc.classpath.iter().any(|c| c.ends_with("spi.abi.jar")), "dependency's jar: {:?}", tc.classpath);
+        let mvn = ws.iter().find(|w| w.name == "maven").unwrap();
+        assert!(mvn.classpath.iter().any(|c| c.ends_with("spi.abi.jar")), "member's jar: {:?}", mvn.classpath);
+        let missing = worlds(&m, &|p| !p.ends_with("spi.abi.jar"));
+        assert!(missing.iter().all(|w| w.classpath.iter().all(|c| !c.ends_with("spi.abi.jar"))));
+    }
+
+    /// 0.2.2 (user's monorepo, pinned `maven` + `maven_teamcity`): the downloads of pinned artifacts live in shared
+    /// http_file repositories, so the world comes from the `jvm_import` label; before, every module was "loose" and
+    /// the file had one world.
+    #[test]
+    fn pinned_artifacts_group_by_their_hub_label() {
+        let dl = |c: &str, p: &str| format!("/ob/external/rules_jvm_external++maven+{c}/file/v1/{p}");
+        let lib = |name: &str, jar: String| JvmLibrary { name: name.into(), class_jar: jar, ..JvmLibrary::default() };
+        let m = JvmModel {
+            libraries: vec![
+                lib(
+                    "@@rules_jvm_external++maven+maven//:com_google_guava_guava",
+                    dl("com_google_guava_guava_33_4_8_jre", "com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar"),
+                ),
+                lib(
+                    "@@rules_jvm_external++maven+maven_teamcity//:com_google_code_gson_gson",
+                    dl("com_google_code_gson_gson_2_11_0", "com/google/code/gson/gson/2.11.0/gson-2.11.0.jar"),
+                ),
+            ],
+            modules: vec![
+                module("util", &["util/src"], &["@@rules_jvm_external++maven+maven//:com_google_guava_guava"], &[]),
+                module(
+                    "server",
+                    &["server/src"],
+                    &["@@rules_jvm_external++maven+maven_teamcity//:com_google_code_gson_gson"],
+                    &[],
+                ),
+            ],
+            ..JvmModel::default()
+        };
+        assert_eq!(library_maven_repo(&m.libraries[0]).as_deref(), Some("maven"));
+        assert_eq!(library_maven_repo(&m.libraries[1]).as_deref(), Some("maven_teamcity"));
+        let ws = worlds(&m, &|_| true);
+        let names: Vec<&str> = ws.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["maven", "maven_teamcity"]);
+        // A pinned jar without a label (gensrc classpath) belongs to no world.
+        assert_eq!(library_maven_repo(&lib("x_gensrc_classpath", m.libraries[0].class_jar.clone())), None);
     }
 
     #[test]

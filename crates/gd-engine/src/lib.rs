@@ -29,7 +29,7 @@ pub use api::{
 pub use engine::Engine;
 pub use hostio::{Chunk, Exit, FIND_CAP, HostIo, IoError, ProcId, Spawn};
 pub use limits::{Guard, Limits, TooLarge};
-pub use model_write::{GoPlan, GoPlanError, edited_model_files};
+pub use model_write::{GoPlan, GoPlanError, JarCount, edited_model_files, jars_on_disk, stale_model_files};
 
 // Re-exported for `tools/gd-cli` (which depends on gd-engine only).
 pub use {gd_bazel_cli, gd_bep, gd_core, gd_index, gd_label, gd_model_writers, gd_projectview, gd_runtest, gd_sync};

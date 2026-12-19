@@ -389,6 +389,7 @@ pub fn run(ctx: &Ctx, p: &SelfCheckParams) -> (usize, usize) {
     }
     checks.push(last_sync(&meta.lsp, model_files_age(&root)));
     checks.push(model_files(&root, &meta.model_skip));
+    checks.push(jars(&root, meta.jars_missing, &|p| Path::new(p).exists()));
     if let Some(f) = &file {
         let owners = ctx.index.snapshot().map(|snap| {
             let ws_rel = ctx.consent(&root).map(|c| c.workspace_rel.clone()).unwrap_or_default();
@@ -789,6 +790,56 @@ pub fn model_files(root: &str, skipped: &[String]) -> Check {
         (Status::Pass, "MODEL_FILES_OK", "")
     };
     let mut c = Check::new("Model files", status, code, t0).hint(hint);
+    c.facts = facts;
+    c.detail = d;
+    c
+}
+
+/// The files whose jars [`jars`] checks (the language servers' and OpenIDEA's Project Structure).
+pub const JAR_CONSUMERS: [&str; 4] =
+    [".classpath", kotlin_lsp::WORKSPACE_JSON, java_analyzer::FILE, gd_model_writers::project_structure::FILE];
+
+/// Hint of `JARS_MISSING`.
+pub const JARS_MISSING_HINT: &str = gd_model_writers::jars::JARS_MISSING_FIX;
+
+/// 2b'. 0.2.2: jars the language servers are given that do not exist (per file on disk), and library jars of the
+/// last sync's model left out because they did not exist (`model_left_out` = `RootMeta::jars_missing`).
+pub fn jars(root: &str, model_left_out: Option<(u32, u32)>, exists: &dyn Fn(&str) -> bool) -> Check {
+    let t0 = Instant::now();
+    let mut facts = Vec::new();
+    let mut d = Vec::new();
+    let mut listed_missing = 0usize;
+    for rel in JAR_CONSUMERS {
+        let Some(text) = read(root, rel) else { continue };
+        let all = gd_model_writers::jars::file_jars(&text);
+        let missing: Vec<&String> = all.iter().filter(|j| !exists(j)).collect();
+        listed_missing += missing.len();
+        facts.push(Fact::Line(rel));
+        facts.push(num("jars", all.len()));
+        facts.push(num("missing", missing.len()));
+        let ex: Vec<&str> = missing.iter().take(3).map(|s| gd_core::paths::file_name(s)).collect();
+        d.push(format!(
+            "{rel}: {} of {} jars missing{}",
+            missing.len(),
+            all.len(),
+            if ex.is_empty() { String::new() } else { format!(" (e.g. {})", ex.join(", ")) }
+        ));
+    }
+    let left_out = model_left_out.map_or(0, |(m, _)| m);
+    if let Some((m, t)) = model_left_out {
+        facts.push(Fact::Line("model library jars"));
+        facts.push(num("total", t));
+        facts.push(num("left_out_missing", m));
+        d.push(format!("last sync: {m} of {t} library jars of the model did not exist and were left out of the files"));
+    }
+    let (status, code, hint) = if listed_missing > 0 || left_out > 0 {
+        (Status::Fail, "JARS_MISSING", JARS_MISSING_HINT)
+    } else if d.is_empty() {
+        (Status::Skip, "JARS_NO_JVM_FILES", "")
+    } else {
+        (Status::Pass, "JARS_OK", "")
+    };
+    let mut c = Check::new("Library jars", status, code, t0).hint(hint);
     c.facts = facts;
     c.detail = d;
     c
@@ -1811,12 +1862,40 @@ mod tests {
     }
 
     #[test]
+    fn jars_missing_per_consumer() {
+        let root = std::env::temp_dir().join(format!("gd-sc-jars-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".bazelbsp")).unwrap();
+        std::fs::write(root.join(".classpath"), r#"<x path="/ob/a.jar" sourcepath="/ob/gone-src.jar"/>"#).unwrap();
+        std::fs::write(root.join("java-analyzer.toml"), "classpath = [\"/ob/a.jar\"]\n").unwrap();
+        let r = root.to_string_lossy().to_string();
+        let exists = |p: &str| !p.contains("gone");
+        let c = jars(&r, Some((0, 3)), &exists);
+        assert_eq!((c.status, c.code), (Status::Fail, "JARS_MISSING"));
+        assert!(c.detail.iter().any(|l| l == ".classpath: 1 of 2 jars missing (e.g. gone-src.jar)"), "{:?}", c.detail);
+        let txt = render_shareable(std::slice::from_ref(&c), &SelfCheckParams::default());
+        assert!(!txt.contains("gone-src"), "no file names in the shareable report: {txt}");
+        let ok = jars(&r, Some((0, 3)), &|_| true);
+        assert_eq!((ok.status, ok.code), (Status::Pass, "JARS_OK"));
+        let left = jars(&r, Some((2, 3)), &|_| true);
+        assert_eq!((left.status, left.code), (Status::Fail, "JARS_MISSING"));
+        assert!(left.hint.contains("Build and Sync"));
+        let none = jars("/nonexistent-gd", None, &|_| true);
+        assert_eq!(none.status, Status::Skip);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn coverage_of_non_source_files_is_skipped_with_their_kind() {
         for (f, kind) in [
             ("dts/.bazelproject", "project_view"),
             ("a/BUILD.bazel", "build"),
             ("tools/defs.bzl", "build"),
             ("README.md", "other"),
+            (".bazelbsp/gensrc/jvm/0123456789abcdef/com/x/Y.java", "generated"),
+            (".bazelbsp/aspects/intellij/aspect.bzl", "generated"),
+            ("sub/.bazelbsp/gd/BUILD", "generated"),
+            ("bazel-out/k8-fastbuild/bin/x/Gen.java", "generated"),
+            ("bazel-ide-out/classes/X.java", "generated"),
         ] {
             let c = coverage("/nonexistent", f, Some(Vec::new()));
             assert_eq!((c.status, c.code), (Status::Skip, "COVERAGE_NOT_A_SOURCE"), "{f}");

@@ -59,7 +59,8 @@ fn replay(stage2: &Path) -> (String, String, FakeIo) {
     add_tree(&mut io, FAKE_WORKSPACE, &src, &src);
     io.add_project_file(FAKE_WORKSPACE, ".bazelversion", &format!("{ver}\n"));
     io.grant(&format!("fs.read:{FAKE_OUTPUT_BASE}"));
-    let s = Settings::default();
+    // The recordings predate 0.2.2's library-jar build (`libraryJars`).
+    let s = Settings { library_jars: "off".into(), ..Settings::default() };
     let mut e = Engine::new();
     let mut effects: Vec<Effect> = e.open_project(&mut io, FAKE_WORKSPACE, &s).effects;
     effects.extend(io.run_until_idle(&mut e, FAKE_WORKSPACE, &s, 100_000));

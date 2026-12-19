@@ -396,3 +396,33 @@ fn model_options_reach_the_model() {
     let w = committed_snapshot(&io).model.warnings;
     assert!(w.contains(&"options: built=true package_prefix=\"\"".to_string()), "{w:?}");
 }
+
+/// 0.2.2: with `libraryJars = auto` (the default) a plain sync builds the compile jars of the library targets whose
+/// jars do not exist (the companion aspect's `gd-compile-jars` group, exactly those labels), rewrites the files, and
+/// never asks for "Build and Sync".
+#[test]
+fn a_plain_sync_builds_the_missing_library_jars() {
+    let mut io = io_with(&[]);
+    io.revoke(crate::sync::FAKE_MODEL_CAPABILITY);
+    let mut e = Engine::new();
+    for t in ["01-info.json", "02-build.json", "07-query.json", "04-mod.json"] {
+        io.push_transcript(transcript(t));
+    }
+    let infos = java_infos();
+    let abs: Vec<String> = infos.iter().map(|(a, _)| io.substitute(a)).collect();
+    let abs_ref: Vec<&str> = abs.iter().map(String::as_str).collect();
+    io.push_transcript(build_transcript("", 0, &mini_bep(&["//lib:j"], &abs_ref, &[], (0, "SUCCESS")), &infos));
+    io.push_transcript(Transcript::simple(&["mod", "show_repo"], "", "", 0));
+    io.push_transcript(Transcript::simple(&["build"], "", "", 0));
+    let s = Settings { library_jars: "auto".into(), ..settings() };
+    e.submit(&mut io, ROOT, &s, Request::Sync { build: false }).unwrap();
+    let effects = io.run_until_idle(&mut e, ROOT, &s, 2_000);
+    assert_eq!(finished(&effects), vec![(JobKind::Sync, true)], "{}", outputs(&effects));
+    let builds: Vec<String> =
+        io.spawned().iter().map(|r| r.args.join(" ")).filter(|a| a.contains("gd-compile-jars")).collect();
+    assert_eq!(builds.len(), 1, "{}", outputs(&effects));
+    assert!(builds[0].contains("gd_gensrc.bzl%gd_gensrc_aspect"), "{}", builds[0]);
+    assert!(io.project_file(ROOT, ".bazelbsp/gd/gd_gensrc.bzl").is_some(), "the companion aspect is written");
+    assert!(outputs(&effects).contains("library jars:"), "{}", outputs(&effects));
+    assert!(!notifications(&effects).iter().any(|n| n.contains("Build and Sync")));
+}

@@ -273,7 +273,9 @@ pub fn local_lines(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, starting:
         _ if starting => "gleisdreieck-daemon is starting".to_string(),
         m => format!("{m:?}"),
     };
-    out.push(line(if large { "WARN" } else { "OK" }, "engine", format!("in-IDE engine ({reason})")));
+    // 0.2.2: a plugin/daemon version mismatch is a warning with both versions and the update, never "OK".
+    let mismatch = matches!(&mode, crate::state::Mode::Fallback(crate::state::FallbackReason::Incompatible { .. }));
+    out.push(line(if large || mismatch { "WARN" } else { "OK" }, "engine", format!("in-IDE engine ({reason})")));
     if large {
         out.push(line(
             "WARN",
@@ -318,10 +320,53 @@ pub fn local_lines(p: &mut Gleisdreieck, ctx: &Invocation, root: &str, starting:
         "model files",
         if present.is_empty() { "none yet (sync first; needs project.write)".to_string() } else { present.join(", ") },
     ));
-    let edited = {
+    let (edited, stale, jars) = {
         let mut io = crate::hostio::SdkHostIo::new(&p.caps);
-        gd_engine::edited_model_files(&mut io, root)
+        (
+            gd_engine::edited_model_files(&mut io, root),
+            gd_engine::stale_model_files(&mut io, root),
+            gd_engine::jars_on_disk(&mut io, root),
+        )
     };
+    if !stale.is_empty() {
+        // 0.2.2: e.g. a java-analyzer.toml the daemon wrote before the in-IDE engine took over (it was called OK).
+        out.push(line(
+            "WARN",
+            "model files stale",
+            format!(
+                "{}: not written by the in-IDE engine's last sync (an older sync, or gleisdreieck-daemon, wrote {}); \
+                 run Bazel: Sync Project",
+                stale.join(", "),
+                if stale.len() == 1 { "it" } else { "them" }
+            ),
+        ));
+    }
+    if !jars.is_empty() {
+        let missing: u32 = jars.iter().map(|c| c.missing).sum();
+        let unknown: u32 = jars.iter().map(|c| c.unknown).sum();
+        let per: Vec<String> = jars
+            .iter()
+            .map(|c| {
+                let u = if c.unknown > 0 { format!(", {} unknown", c.unknown) } else { String::new() };
+                format!("{} {}/{} missing{u}", c.file, c.missing, c.total)
+            })
+            .collect();
+        out.push(line(
+            if missing > 0 {
+                "FAIL"
+            } else if unknown > 0 {
+                "WARN"
+            } else {
+                "OK"
+            },
+            "library jars",
+            if missing > 0 {
+                format!("JARS_MISSING: {}. {}", per.join("; "), gd_engine::gd_model_writers::jars::JARS_MISSING_FIX)
+            } else {
+                per.join("; ")
+            },
+        ));
+    }
     if !edited.is_empty() {
         out.push(line(
             "WARN",

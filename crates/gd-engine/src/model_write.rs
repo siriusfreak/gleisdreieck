@@ -32,6 +32,10 @@ pub(crate) const JDT_PREFS: &str = gd_model_writers::JDT_CORE_PREFS;
 pub(crate) const PYRIGHT: &str = "pyrightconfig.json";
 /// kotlin-lsp's project model (A23).
 pub(crate) const WORKSPACE_JSON: &str = gd_model_writers::kotlin_lsp::WORKSPACE_JSON;
+/// java-analyzer's project model (classpath worlds; written by both engines since 0.2.2).
+pub(crate) const JAVA_ANALYZER: &str = gd_model_writers::java_analyzer::FILE;
+/// Most host `stat` calls one write spends on checking jars (beyond: taken as existing).
+const MAX_JAR_STATS: u32 = 20_000;
 /// The Project Structure hand-over to the plugin (`project-structure.set`, API 1.24).
 pub(crate) const PROJECT_STRUCTURE: &str = gd_model_writers::project_structure::FILE;
 /// The project settings file patched by `apply-ide-settings`.
@@ -145,6 +149,8 @@ pub(crate) struct WriteReport {
     pub adopted: Vec<String>,
     /// Problems (logged / notified).
     pub errors: Vec<String>,
+    /// The model's library jars that exist (0.2.2: missing ones are left out of every file).
+    pub jars: Option<gd_model_writers::jars::JarCheck>,
 }
 
 impl WriteReport {
@@ -152,6 +158,14 @@ impl WriteReport {
     fn log_lines(&self) -> Vec<String> {
         let mut out = Vec::new();
         out.extend(gd_model_writers::ownership_log(&self.written, &self.adopted, &self.edited, &self.user_owned));
+        if let Some(c) = self.jars.as_ref().filter(|c| c.missing > 0) {
+            out.push(format!(
+                "{} of {} library jars do not exist (left out of the language-server files), e.g. {}",
+                c.missing,
+                c.total,
+                c.examples.join(", ")
+            ));
+        }
         out.extend(self.errors.iter().cloned());
         out
     }
@@ -179,6 +193,11 @@ fn wanted(model: &ProjectModel, want: Want) -> Vec<&'static str> {
         if j.kotlin_present && !j.modules.is_empty() {
             v.push(WORKSPACE_JSON);
         }
+        // The same rule as gleisdreieck-daemon (0.2.2: the in-IDE engine never wrote it, so a stale daemon file
+        // stayed on disk).
+        if !j.modules.is_empty() {
+            v.push(JAVA_ANALYZER);
+        }
     }
     if want.pyright && model.python.is_some() {
         v.push(PYRIGHT);
@@ -198,14 +217,47 @@ pub(crate) fn write_files(
 ) -> WriteReport {
     let explicit = want.explicit;
     let mut rep = WriteReport::default();
-    let m = gd_model_writers::rebase_model(model, prefix);
+    let mut m = gd_model_writers::rebase_model(model, prefix);
+    // 0.2.2: no file lists a jar that does not exist (a language server never retries an unresolved entry). A jar the
+    // host refuses to stat counts as existing.
+    if let Some(j) = m.java.take() {
+        let cell = std::cell::RefCell::new((&mut *io, 0u32));
+        let exists = |p: &str| {
+            let mut c = cell.borrow_mut();
+            if c.1 >= MAX_JAR_STATS {
+                return true;
+            }
+            c.1 += 1;
+            !matches!(c.0.stat_external(p), Ok(None) | Err(IoError::NotFound(_)))
+        };
+        let (f, check) = gd_model_writers::jars::existing_jars(&j, &exists);
+        m.java = Some(f);
+        rep.jars = Some(check);
+    }
     let mut shared = match io.read_project_file(root, ledger::FILE) {
         Ok(t) => ledger::parse(&t),
         Err(_) => Default::default(),
     };
     let mut owned: Vec<(String, u64)> = Vec::new();
     let mut released: Vec<String> = Vec::new();
-    for rel in wanted(&m, want) {
+    let files = wanted(&m, want);
+    // The source roots on disk (java-analyzer.toml: a missing root is a popup in java-analyzer).
+    let mut dirs: Vec<String> = Vec::new();
+    if files.contains(&JAVA_ANALYZER)
+        && let Some(j) = &m.java
+    {
+        let mut roots: Vec<&str> = j.modules.iter().flat_map(|x| x.roots.iter().map(String::as_str)).collect();
+        roots.extend(j.source_roots.iter().map(|r| r.path.as_str()));
+        roots.sort_unstable();
+        roots.dedup();
+        for r in roots {
+            let r = if r.is_empty() { "." } else { r };
+            if r == "." || io.project_exists(root, r).unwrap_or(false) {
+                dirs.push(r.to_string());
+            }
+        }
+    }
+    for rel in files {
         let current = match io.read_project_file(root, rel) {
             Ok(t) => Some(t),
             Err(IoError::NotFound(_)) => None,
@@ -224,7 +276,7 @@ pub(crate) fn write_files(
         };
         let own =
             gd_model_writers::ownership(rel, current.as_deref(), &[recorded(meta, rel), shared.get(rel).copied()]);
-        let text = match generate(&m, rel, root, current.as_deref(), own, explicit) {
+        let text = match generate(&m, rel, root, current.as_deref(), own, explicit, &dirs) {
             Ok(Some(t)) => t,
             Ok(None) => {
                 rep.user_owned.push(rel.to_string());
@@ -317,6 +369,7 @@ fn generate(
     current: Option<&str>,
     own: Ownership,
     explicit: bool,
+    dirs: &[String],
 ) -> Result<Option<String>, String> {
     let may_write = own.may_write(explicit);
     match rel {
@@ -342,6 +395,18 @@ fn generate(
                 return Ok(None);
             }
             Ok(m.java.as_ref().map(gd_model_writers::kotlin_lsp::workspace_json))
+        }
+        JAVA_ANALYZER => {
+            if !may_write {
+                return Ok(None);
+            }
+            // Jars were filtered by `write_files`; source roots are root-relative directories.
+            let exists = |p: &str| p.starts_with('/') || dirs.iter().any(|d| d == p);
+            // No source root on disk: a header-only file (java-analyzer then imports as if it were absent).
+            Ok(m.java.as_ref().map(|j| {
+                gd_model_writers::java_analyzer::java_analyzer_toml(j, &exists)
+                    .unwrap_or_else(|| format!("{}\n", gd_model_writers::java_analyzer::HEADER))
+            }))
         }
         _ => {
             let Some(py) = m.python.as_ref() else { return Ok(None) };
@@ -371,6 +436,66 @@ pub fn edited_model_files(io: &mut dyn HostIo, root: &str) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
+}
+
+/// 0.2.2: JVM language-server files on disk that this engine's last write did not produce although it wrote others
+/// (e.g. a `java-analyzer.toml` the daemon wrote before the switch to the in-IDE engine): they describe an older
+/// sync. Files the user edited are [`edited_model_files`]' and not listed here.
+pub fn stale_model_files(io: &mut dyn HostIo, root: &str) -> Vec<String> {
+    let meta = Meta::load(io, root).unwrap_or_else(|| Meta::new(root));
+    if ![DOT_CLASSPATH, WORKSPACE_JSON, JAVA_ANALYZER].iter().any(|f| meta.written.contains_key(*f)) {
+        return Vec::new();
+    }
+    let edited = edited_model_files(io, root);
+    let shared = io.read_project_file(root, ledger::FILE).map(|t| ledger::parse(&t)).unwrap_or_default();
+    [DOT_CLASSPATH, WORKSPACE_JSON, JAVA_ANALYZER]
+        .into_iter()
+        .filter(|rel| !edited.iter().any(|e| e == rel))
+        .filter(|rel| match io.read_project_file(root, rel) {
+            // Only a file of ours (a record in the shared ledger, or the generated mark) that this engine did not
+            // write; a file of the user's is never "stale" (a sync would not change it).
+            Ok(text) => {
+                let ours = shared.contains_key(*rel)
+                    || gd_model_writers::ownership(rel, Some(&text), &[None, None]) == Ownership::Adopted;
+                ours && meta.written.get(*rel) != Some(&content_hash(&text))
+            }
+            Err(_) => false,
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Jars one generated file lists ([`jars_on_disk`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JarCount {
+    /// The file (root-relative).
+    pub file: String,
+    /// Absolute jars it lists.
+    pub total: u32,
+    /// Of those, missing.
+    pub missing: u32,
+    /// Of those, the host would not say (no `fs.read` grant).
+    pub unknown: u32,
+}
+
+/// 0.2.2 self-check: per JVM language-server file on disk, how many of the jars it lists do not exist.
+pub fn jars_on_disk(io: &mut dyn HostIo, root: &str) -> Vec<JarCount> {
+    let mut out = Vec::new();
+    for rel in [DOT_CLASSPATH, WORKSPACE_JSON, JAVA_ANALYZER, PROJECT_STRUCTURE] {
+        let Ok(text) = io.read_project_file(root, rel) else { continue };
+        let jars = gd_model_writers::jars::file_jars(&text);
+        let mut c = JarCount { file: rel.to_string(), total: 0, missing: 0, unknown: 0 };
+        for j in jars.iter().take(MAX_JAR_STATS as usize) {
+            c.total += 1;
+            match io.stat_external(j) {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(IoError::NotFound(_)) => c.missing += 1,
+                Err(_) => c.unknown += 1,
+            }
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The once-per-session notification about user-owned files after an automatic write.

@@ -250,6 +250,7 @@ pub fn read_settings() -> Settings {
     }
     setting_bool("unsyncedFileNotes", &mut s.file_notes);
     setting_enum("generatedSources", &["auto", "off"], &mut s.generated_sources);
+    setting_enum("libraryJars", &["auto", "off"], &mut s.library_jars);
     s
 }
 

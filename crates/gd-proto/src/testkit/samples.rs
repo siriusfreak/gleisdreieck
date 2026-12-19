@@ -75,6 +75,7 @@ fn settings() -> WireSettings {
         query_server: s("main"),
         recent: vec![s("//app:server"), s("bz-1a2b3c")],
         generated_sources: s("auto"),
+        library_jars: s("auto"),
     }
 }
 

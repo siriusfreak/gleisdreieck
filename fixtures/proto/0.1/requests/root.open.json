@@ -27,6 +27,7 @@
       "info_source": "auto",
       "java_debug_port": 5005,
       "large_repo_targets": 100000,
+      "library_jars": "auto",
       "max_run_configs": 300,
       "project_view_file": ".bazelproject",
       "query_server": "main",

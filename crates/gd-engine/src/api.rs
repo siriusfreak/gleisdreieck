@@ -31,6 +31,9 @@ pub struct Settings {
     pub file_notes: bool,
     /// `auto` | `off`: materialise generated sources (daemon only; docs/DESIGN-v4-lsp.md §2.1).
     pub generated_sources: String,
+    /// `auto` | `off`: after the analysis, build the compile jars of the library targets the language servers need
+    /// (0.2.2, both engines).
+    pub library_jars: String,
 }
 
 impl Default for Settings {
@@ -51,6 +54,7 @@ impl Default for Settings {
             project_view_file: String::new(),
             file_notes: true,
             generated_sources: "auto".to_string(),
+            library_jars: "auto".to_string(),
         }
     }
 }

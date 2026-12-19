@@ -457,6 +457,12 @@ pub const SELF_CHECK_SERVERS: [&str; 4] = ["java-analyzer", "jdtls", "kotlin-lsp
 /// What the checked file is: `source` (a language a Bazel target compiles), `project_view`, `build` (BUILD, `.bzl`,
 /// MODULE/WORKSPACE files) or `other` (documents, configuration).
 pub fn self_check_file_kind(file: &str) -> &'static str {
+    // 0.2.2: files gleisdreieck or Bazel generate (`.bazelbsp/gensrc/…`, `.bazelbsp/aspects/…`, the `bazel-*`
+    // convenience symlinks, jdtls' `bazel-ide-out/`) are nobody's sources.
+    let file = file.trim_start_matches("./").trim_start_matches('/');
+    if file.split('/').any(|c| c == ".bazelbsp") || file.split('/').next().is_some_and(|c| c.starts_with("bazel-")) {
+        return "generated";
+    }
     let name = file.rsplit('/').next().unwrap_or(file);
     let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
     if ext == "bazelproject" {

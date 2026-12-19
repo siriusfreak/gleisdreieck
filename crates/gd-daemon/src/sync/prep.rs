@@ -65,6 +65,9 @@ pub struct Prepared {
     /// The companion aspect's label when generated sources are on (`generatedSources = auto` and a JVM rule set;
     /// docs/DESIGN-v4-lsp.md §2.1).
     pub gensrc: Option<String>,
+    /// The companion aspect's label when the sync builds library jars (`libraryJars = auto` and a JVM rule set;
+    /// 0.2.2, [`gd_sync::libjars`]).
+    pub libjars: Option<String>,
     /// Metadata commands that timed out (`"<what>: timed out after N s; continuing without …"`): shown in the sync's
     /// final status; such a result is not reused by the next sync.
     pub degraded: Vec<String>,
@@ -234,7 +237,8 @@ pub fn common(view: &gd_projectview::ProjectView, consent: &RootConsent) -> Comm
 /// inside the workspace, e.g. `%workspace%/user.bazelrc`), `~/.bazelrc`, the settings that shape the aspect.
 pub fn inputs_key(root: &Path, workspace: &Path, view: &ViewData, consent: &RootConsent) -> u64 {
     let w = &consent.settings.wire;
-    let mut text = format!("{}\u{0}{:?}\u{0}{}", view.fingerprint(), w.sync_flags, w.generated_sources);
+    let mut text =
+        format!("{}\u{0}{:?}\u{0}{}\u{0}{}", view.fingerprint(), w.sync_flags, w.generated_sources, w.library_jars);
     for f in ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod", ".bazelversion"]
     {
         text.push_str(&format!("\u{0}{f}\u{1}"));
@@ -285,6 +289,12 @@ pub fn effective_config(
 /// Whether generated sources are materialised for a root: setting `generatedSources` ≠ `off` and a JVM rule set.
 pub fn gensrc_enabled(consent: &RootConsent, cfg: &AspectConfig) -> bool {
     let on = !consent.settings.wire.generated_sources.trim().eq_ignore_ascii_case("off");
+    on && (cfg.bindings.contains_key(&aspect::RuleSet::Java) || cfg.bindings.contains_key(&aspect::RuleSet::Kotlin))
+}
+
+/// Whether the sync builds library jars for a root (0.2.2): setting `libraryJars` ≠ `off` and a JVM rule set.
+pub fn libjars_enabled(consent: &RootConsent, cfg: &AspectConfig) -> bool {
+    let on = !consent.settings.wire.library_jars.trim().eq_ignore_ascii_case("off");
     on && (cfg.bindings.contains_key(&aspect::RuleSet::Java) || cfg.bindings.contains_key(&aspect::RuleSet::Kotlin))
 }
 
@@ -455,7 +465,8 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         p.unsupported = unsupported;
         p.at = Instant::now();
         p.gensrc = gensrc_enabled(px.consent, &p.aspect).then(|| gd_sync::gensrc::aspect_label(&p.aspect));
-        write_aspect(px, &p.aspect, p.gensrc.is_some())?;
+        p.libjars = libjars_enabled(px.consent, &p.aspect).then(|| gd_sync::gensrc::aspect_label(&p.aspect));
+        write_aspect(px, &p.aspect, p.gensrc.is_some() || p.libjars.is_some())?;
         return Ok(p);
     }
     let mut degraded = Vec::new();
@@ -508,7 +519,8 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         drop_no_ide: v.view().drop_no_ide,
     };
     let gensrc = gensrc_enabled(px.consent, &cfg).then(|| gd_sync::gensrc::aspect_label(&cfg));
-    write_aspect(px, &cfg, gensrc.is_some())?;
+    let libjars = libjars_enabled(px.consent, &cfg).then(|| gd_sync::gensrc::aspect_label(&cfg));
+    write_aspect(px, &cfg, gensrc.is_some() || libjars.is_some())?;
     let rules_go = gd_sync::rulesets::rules_go_repo(&mapping, &direct);
     Ok(Prepared {
         view: v,
@@ -526,6 +538,7 @@ pub fn prepare(px: &mut PrepCx<'_>, cached: Option<&Prepared>) -> Result<Prepare
         key,
         config,
         gensrc,
+        libjars,
         degraded,
         at: Instant::now(),
     })

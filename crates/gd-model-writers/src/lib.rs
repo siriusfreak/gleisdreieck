@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 pub mod go;
+pub mod jars;
 pub mod java_analyzer;
 mod json;
 pub mod kotlin_lsp;

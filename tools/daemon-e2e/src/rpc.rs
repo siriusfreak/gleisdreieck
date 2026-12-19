@@ -196,6 +196,7 @@ pub fn v21_default_settings() -> gd_proto::WireSettings {
         query_server: "main".into(),
         recent: Vec::new(),
         generated_sources: "auto".into(),
+        library_jars: "auto".into(),
     }
 }
 

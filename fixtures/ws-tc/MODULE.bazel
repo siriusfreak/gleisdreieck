@@ -1,0 +1,35 @@
+# ws-tc: shaped like a TeamCity-plugin monorepo (0.2.2): Kotlin and Java modules, two PINNED rules_jvm_external
+# repositories (`maven` with source jars, `maven_teamcity` without), and libraries outside the project view. Checks that
+# a plain Sync (no build) gives navigation into both Maven repositories and across Kotlin/Java modules.
+module(name = "ws_tc", version = "0.0.0")
+
+bazel_dep(name = "rules_java", version = "8.15.2")
+bazel_dep(name = "rules_jvm_external", version = "6.8")
+bazel_dep(name = "rules_kotlin", version = "2.1.9")
+
+maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
+maven.install(
+    artifacts = [
+        "com.google.guava:guava:33.4.8-jre",
+        "org.apache.commons:commons-lang3:3.17.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.1",
+    ],
+    fetch_sources = True,
+    lock_file = "//:maven_install.json",
+    repositories = ["https://repo1.maven.org/maven2"],
+)
+use_repo(maven, "maven")
+
+# The second repository: no source jars, another guava, gson and commons-io (TeamCity's server/agent API side).
+maven.install(
+    name = "maven_teamcity",
+    artifacts = [
+        "com.google.code.gson:gson:2.11.0",
+        "com.google.guava:guava:32.1.3-android",
+        "commons-io:commons-io:2.18.0",
+    ],
+    fetch_sources = False,
+    lock_file = "//:maven_teamcity_install.json",
+    repositories = ["https://repo1.maven.org/maven2"],
+)
+use_repo(maven, "maven_teamcity")

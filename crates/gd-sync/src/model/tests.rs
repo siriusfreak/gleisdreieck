@@ -1261,6 +1261,33 @@ fn raw_repository_jars() {
     assert_eq!(raw_repository_jar(&format!("{BIN}/java/liblib-hjar.jar"), &r), None);
     assert_eq!(raw_repository_jar("/ob/external/r/lib/x.jar", &r), None);
     assert_eq!(raw_repository_jar(&format!("{BIN}/external/r/_ijar/x/x-ijar.jar"), &r), None);
+    // Pinned (lock_file) layout, rules_jvm_external 6.8: the hub copies the download of its http_file repository.
+    let hub = format!("{BIN}/external/rules_jvm_external++maven+maven/com/google/guava/guava/33.4.8-jre");
+    let dl = "/ob/external/rules_jvm_external++maven+com_google_guava_guava_33_4_8_jre/file/v1/com/google/guava/guava/\
+              33.4.8-jre/guava-33.4.8-jre.jar";
+    for f in ["header_guava-33.4.8-jre.jar", "processed_guava-33.4.8-jre.jar", "guava-33.4.8-jre.jar"] {
+        assert_eq!(raw_repository_jar(&format!("{hub}/{f}"), &r).as_deref(), Some(dl), "{f}");
+    }
+    assert_eq!(
+        raw_repository_jar(&format!("{hub}/guava-33.4.8-jre-sources.jar"), &r).as_deref(),
+        Some(
+            "/ob/external/rules_jvm_external++maven+com_google_guava_guava_sources_33_4_8_jre/file/v1/com/google/guava/\
+             guava/33.4.8-jre/guava-33.4.8-jre-sources.jar"
+        )
+    );
+    // Bazel 7 separators; WORKSPACE (no prefix).
+    assert_eq!(
+        raw_repository_jar(&format!("{BIN}/external/rules_jvm_external~~maven~maven_teamcity/commons-io/commons-io/2.18.0/header_commons-io-2.18.0.jar"), &r)
+            .as_deref(),
+        Some("/ob/external/rules_jvm_external~~maven~commons_io_commons_io_2_18_0/file/v1/commons-io/commons-io/2.18.0/commons-io-2.18.0.jar")
+    );
+    assert_eq!(
+        raw_repository_jar(&format!("{BIN}/external/maven/org/x/a/1.0/a-1.0.jar"), &r).as_deref(),
+        Some("/ob/external/org_x_a_1_0/file/v1/org/x/a/1.0/a-1.0.jar")
+    );
+    // An external java_library is not an artifact.
+    assert_eq!(raw_repository_jar(&format!("{BIN}/external/protobuf+/java/core/libcore-hjar.jar"), &r), None);
+    assert_eq!(raw_repository_jar(&format!("{BIN}/external/foo+/a/b/c/libc-hjar.jar"), &r), None);
 }
 
 /// Runtime finding (kotlin-lsp on the report's layout): a Kotlin target that reaches rules_kotlin's stdlib as an

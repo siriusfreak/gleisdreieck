@@ -171,6 +171,7 @@ pub fn engine_settings(w: &WireSettings) -> Settings {
         } else {
             w.generated_sources.clone()
         },
+        library_jars: if w.library_jars.is_empty() { d.library_jars } else { w.library_jars.clone() },
     }
 }
 

@@ -198,6 +198,11 @@ fn parity(version: &str, ws_name: &str, expect_ok: bool) {
         let golden_model = snap.as_array().unwrap().iter().find_map(|s| s.get("header")).unwrap()["model"].clone();
         assert_eq!(got.model, golden_model, "ProjectModel differs from the e2e golden ({ws_name})");
         for f in MODEL_FILES {
+            // 0.2.2: files that list jars contain only jars that exist; the replay has no Bazel outputs, so they are
+            // compared with the v2.1 engine above and with the goldens by scripts/e2e.sh (real Bazel).
+            if f == ".classpath" {
+                continue;
+            }
             let g = std::fs::read_to_string(exp.join("files").join(format!("{f}.golden"))).ok();
             assert_eq!(got.files.get(f).cloned(), g, "{f} differs from the e2e golden ({ws_name})");
         }

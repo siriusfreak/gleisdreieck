@@ -16,7 +16,7 @@ fn recorded() -> (FakeIo, Engine, Settings) {
     assert!(io.load_errors().is_empty(), "{:?}", io.load_errors());
     add_tree(&mut io, ROOT, concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/ws-multilang"));
     io.grant(&format!("fs.read:{FAKE_OUTPUT_BASE}"));
-    (io, Engine::new(), Settings::default())
+    (io, Engine::new(), Settings { library_jars: "off".into(), ..Settings::default() })
 }
 
 #[test]

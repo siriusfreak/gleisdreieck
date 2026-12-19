@@ -11,6 +11,7 @@ pub mod config;
 pub mod gensrc;
 pub mod graph;
 pub mod info;
+pub mod libjars;
 pub mod model;
 pub mod module_file;
 pub mod paths;

@@ -1,0 +1,10 @@
+# scripts and tools/lsp-probe write .e2e.bazelrc (gitignored), e.g.
+#   startup --output_user_root=/tmp/gd-e2e-bazel
+try-import %workspace%/.e2e.bazelrc
+
+common --java_language_version=17
+common --tool_java_language_version=17
+common --java_runtime_version=remotejdk_17
+common --tool_java_runtime_version=remotejdk_17
+
+try-import %workspace%/user.bazelrc

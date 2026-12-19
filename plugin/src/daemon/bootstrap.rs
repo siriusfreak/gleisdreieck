@@ -95,6 +95,8 @@ pub struct V3Settings {
     pub index_external_repos: bool,
     /// `queryServer`.
     pub query_server: String,
+    /// `daemonUpdate` = `ask` | `auto` | `never` (0.2.2): what to do when gleisdreieck-daemon is older than the plugin.
+    pub daemon_update: String,
 }
 
 impl Default for V3Settings {
@@ -108,6 +110,7 @@ impl Default for V3Settings {
             allow_bazel_shutdown: "ask".into(),
             index_external_repos: true,
             query_server: "auto".into(),
+            daemon_update: "ask".into(),
         }
     }
 }
@@ -145,6 +148,7 @@ pub fn read_v3_settings() -> V3Settings {
         s.index_external_repos = false;
     }
     enum_setting("queryServer", &["auto", "main", "separate"], &mut s.query_server);
+    enum_setting("daemonUpdate", &["ask", "auto", "never"], &mut s.daemon_update);
     s
 }
 
@@ -528,6 +532,7 @@ pub fn root_open_params(p: &mut Gleisdreieck, root: &str) -> gd_proto::RootOpen 
             project_view_file: settings.project_view_file.clone(),
             file_notes: settings.file_notes,
             generated_sources: settings.generated_sources.clone(),
+            library_jars: settings.library_jars.clone(),
             engine: match v3.engine {
                 EngineSetting::Auto => "auto",
                 EngineSetting::Daemon => "daemon",

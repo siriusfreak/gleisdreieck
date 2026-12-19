@@ -93,6 +93,13 @@
       "description": "auto: the sync also builds generated code (protoc, grpc, genrules; no javac or kotlinc) and gleisdreieck-daemon unpacks it into .bazelbsp/gensrc as source roots for the Java and Kotlin language servers. off: generated code is visible only as built jars after Build and Sync.",
       "default": "auto"
     },
+    "libraryJars": {
+      "type": "string",
+      "enum": ["auto", "off"],
+      "title": "Library jars",
+      "description": "auto: after the analysis, the sync builds the compile jars (Java header jars, Kotlin ABI jars) of the library targets the Java and Kotlin language servers need, and fetches Maven downloads that are missing, then rewrites the language-server files; no full compilation of the synced modules. off: only jars that already exist are listed (Build and Sync builds the rest).",
+      "default": "auto"
+    },
     "engine": {
       "type": "string",
       "title": "Engine",
@@ -150,6 +157,13 @@
       "description": "main: index with your Bazel server (each later command pays a small extra cost); separate: a second Bazel server with its own output base (more memory and disk, no cost for your builds). auto = main.",
       "enum": ["auto", "main", "separate"],
       "default": "auto"
+    },
+    "daemonUpdate": {
+      "type": "string",
+      "title": "Update gleisdreieck-daemon",
+      "description": "When gleisdreieck-daemon is older than the plugin: ask (offer the update), auto (update it without asking), never (only warn). The update downloads the daemon release of the plugin's version from the project's GitHub releases with curl and installs it only after verifying its signature and checksum; Homebrew and cargo installs are never touched (the plugin shows the command).",
+      "enum": ["ask", "auto", "never"],
+      "default": "ask"
     }
   }
 }

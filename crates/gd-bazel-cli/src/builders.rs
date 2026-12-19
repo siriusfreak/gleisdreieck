@@ -30,6 +30,12 @@ const GENSRC_DOWNLOAD_REGEX: &str =
 /// The companion aspect's output group (`gd_sync::gensrc::OUTPUT_GROUP`).
 pub const GENSRC_GROUP: &str = "gd-gensrc";
 
+/// The companion aspect's compile-jar group (`gd_sync::gensrc::COMPILE_JARS_GROUP`, 0.2.2).
+pub const COMPILE_JARS_GROUP: &str = "gd-compile-jars";
+
+/// Its outputs kept on disk under `--remote_download_minimal`: the jars.
+const JARS_DOWNLOAD_REGEX: &str = r"--remote_download_regex=.*\.jar$";
+
 /// The tag every IDE-excluded target carries.
 const NO_IDE_TAG: &str = "-no-ide";
 
@@ -256,12 +262,31 @@ pub fn sync_build_with(
     }
     a.extend(&sync_flags).push(tag_filters).ui(false).extend(&build_flags);
     if v.major >= 7 {
-        a.push(if groups.contains(&GENSRC_GROUP) { GENSRC_DOWNLOAD_REGEX } else { INFO_DOWNLOAD_REGEX });
+        a.push(if groups.contains(&COMPILE_JARS_GROUP) {
+            JARS_DOWNLOAD_REGEX
+        } else if groups.contains(&GENSRC_GROUP) {
+            GENSRC_DOWNLOAD_REGEX
+        } else {
+            INFO_DOWNLOAD_REGEX
+        });
     }
     if download.as_deref() == Some("minimal") {
         a.push("--remote_download_outputs=toplevel");
     }
     a.bep(bep_json).targets(patterns);
+    let inv = a.done();
+    validate(&inv)?;
+    Ok(inv)
+}
+
+/// `fetch --tool_tag=T --repo=@@<r>…` (Bazel ≥ 7.1, bzlmod): fetches exactly these repositories (0.2.2: Maven
+/// downloads a sync expected but did not find, e.g. with a remote repository cache).
+pub fn fetch_repos(c: &Common, canonical: &[String]) -> Result<Invocation, CliError> {
+    let mut a = Args::new("fetch");
+    a.tool_tag(c);
+    for r in canonical {
+        a.push(format!("--repo=@@{}", r.trim_start_matches('@')));
+    }
     let inv = a.done();
     validate(&inv)?;
     Ok(inv)

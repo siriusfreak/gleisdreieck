@@ -17,7 +17,8 @@ fn engine() -> Engine {
 }
 
 fn settings() -> Settings {
-    Settings::default()
+    // The recorded transcripts have no library-jar build (0.2.2 `libraryJars`; its own tests turn it on).
+    Settings { library_jars: "off".into(), ..Settings::default() }
 }
 
 fn command(args: &[&str], title: &str) -> Request {

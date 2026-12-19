@@ -256,6 +256,9 @@ pub struct WireSettings {
     pub recent: Vec<String>,
     /// `generatedSources` = `auto` (default, also when empty) | `off` (per root; docs/DESIGN-v4-lsp.md §2.1).
     pub generated_sources: String,
+    /// `libraryJars` = `auto` (default, also when empty) | `off` (per root; 0.2.2): after the analysis, the sync
+    /// builds the compile jars of the library targets the language servers need and fetches missing Maven downloads.
+    pub library_jars: String,
 }
 
 /// `root.open` reply.

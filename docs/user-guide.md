@@ -140,12 +140,13 @@ Frameworks › Language Servers:
   its status in Language Servers says "jdtls needs JDK 25 or newer" and Java files report "No language server
   available". Install a JDK 25, or pick one in Settings › Languages & Frameworks › Java › Language Server › JDK.
 - **java-analyzer** (OpenIDEA's own Java server, the default on recent builds; jdtls is then only a fallback) reads the
-  generated `java-analyzer.toml` (gleisdreieck-daemon only). It holds one module per *classpath world*: the targets
+  generated `java-analyzer.toml` (both engines since 0.2.2). It holds one module per *classpath world*: the targets
   grouped by the `rules_jvm_external` repositories of their libraries (`maven`, `maven_teamcity`, …) and Java level,
   so each world resolves its own artifact versions. Source roots include `.bazelbsp/gensrc`; Maven jars get their
   `-sources.jar` (rules_jvm_external keeps it next to the jar); the JDK is the Bazel Java toolchain's. java-analyzer
-  re-imports the file by itself after every sync. It does not read `.kt` files: Java code sees Kotlin classes only
-  through their jars after *Build and Sync*.
+  re-imports the file by itself after every sync. It does not read `.kt` files: Java code sees Kotlin classes through
+  the Kotlin modules' output jars, which every world of a Java module that uses them lists and the sync builds
+  (*Library jars after a plain Sync* below).
 - **kotlin-lsp** (JetBrains Kotlin LSP) reads the generated `workspace.json`, written when the project has Kotlin
   targets. Other Kotlin servers (kotlin-language-server, kmp-lsp) cannot read it.
 
@@ -171,6 +172,19 @@ under the rule of [Who owns the generated files](#who-owns-the-generated-files).
 | Maven jars | the downloaded jar (exists after the repository fetch, without a build) with its sources jar when the repository fetched one (`fetch_sources = True`) | the same |
 | Two versions of one artifact (e.g. `@maven` and `@maven_teamcity` guava) | both, the version most modules depend on first (jdtls uses the first one); the sync log lists the conflicts | each module gets its own targets' versions |
 | JDK | the IDE's project JDK; the language level from the Bazel toolchain | the Bazel Java toolchain's JDK |
+
+**Library jars after a plain Sync** (0.2.2, setting `libraryJars`, default `auto`, both engines). A sync analyses
+targets without compiling them, so some jars the servers need do not exist at first: the compile jars of workspace
+targets that are libraries here (beyond `import_depth`, outside the project view's directories, or a Kotlin module
+that Java code uses). After the analysis the sync therefore builds only those jars — Java header jars (turbine, no
+javac), Kotlin ABI jars, their source jars — for at most 2 000 targets, with progress in the status bar and
+cancellable with the sync, then writes the language-server files again; with the daemon it also fetches Maven
+downloads that are missing (`bazel fetch --repo`, Bazel 7.1+). Maven libraries use the downloaded jar and
+`-sources.jar` (also for pinned `maven_install.json` repositories), which exist after the sync without any build. No
+file ever lists a jar that does not exist (a server would never pick it up later); the sync log says how many were
+left out, and the self-check fails with `JARS_MISSING` and the fix when a file lists a missing jar (for example
+after `bazel clean`): sync again. `libraryJars = off` lists only the jars that already exist (*Build and Sync* builds
+the rest).
 
 Notes:
 
@@ -397,6 +411,8 @@ Settings › Plugins › Bazel (gleisdreieck), or *Bazel: Settings*. The most us
 | `autoSync` | `notify` | `off`, `notify`, `partial` |
 | `buildOnSync` | `false` | add the IDE build output group to every sync |
 | `generatedSources` | `auto` | with gleisdreieck-daemon: build generated code (protoc, grpc, genrules) during sync and unpack it into `.bazelbsp/gensrc/` as source roots; `off` = built jars only |
+| `libraryJars` | `auto` | after the analysis, build the compile jars of library targets the Java/Kotlin servers need and fetch missing Maven downloads ([above](#java-and-kotlin)); `off` = only jars that exist |
+| `daemonUpdate` | `ask` | when gleisdreieck-daemon is older than the plugin: `ask`, `auto` (update without asking), `never` (warn only); see the README's "What the daemon update downloads" |
 | `extraBazelFlags` | `[]` | appended to your build/test/run commands |
 | `testOutput` | `all` | `--test_output` of test configurations |
 | `javaDebugPort` | `5005` | JDWP port for Debug |
@@ -437,7 +453,8 @@ Most limitations need changes in OpenIDEA's plugin API. They are filed upstream;
   runtime ([#8406](https://github.com/l0ng-ai/openidea/issues/8406)).
 - **Long syncs and several windows**: progress cannot span calls, and processes belong to the window that started them
   ([#8405](https://github.com/l0ng-ai/openidea/issues/8405), [#8416](https://github.com/l0ng-ai/openidea/issues/8416)).
-- **Daemon installation** is manual (no plugin-provided downloads, [#8407](https://github.com/l0ng-ai/openidea/issues/8407)).
+- **Daemon installation** is manual the first time (no plugin-provided downloads, [#8407](https://github.com/l0ng-ai/openidea/issues/8407));
+  from 0.2.2 the installed daemon updates itself when the plugin asks (`daemonUpdate`).
   If you install the daemon after the plugin, re-select `process:gleisdreieck-daemon` in Settings › Plugins
   ([#8445](https://github.com/l0ng-ai/openidea/issues/8445)); a replaced launcher must be approved again
   ([#8440](https://github.com/l0ng-ai/openidea/issues/8440)). Windows has no daemon yet
@@ -457,6 +474,10 @@ the focused editor. Each check says PASS, FAIL, SKIP or INFO, how long it took, 
 - environment: plugin and daemon versions, Bazel, the grants, which language servers run (with `lsp:<server>`);
 - the last sync and every language-server file (`.classpath`, `workspace.json`, `java-analyzer.toml`, the Go files):
   size, age, counts (modules, libraries, source roots);
+- library jars (0.2.2): per file, how many of the jars it lists do not exist, and how many of the model's library jars
+  the last sync left out because they did not exist — `JARS_MISSING` (FAIL) with the fix (sync again; with
+  `libraryJars = off` *Build and Sync*). The in-IDE self-check also reports it, and "model files stale" for a
+  language-server file the last sync did not write;
 - the focused file: its Bazel targets, which `.classpath` source folder, `workspace.json` module and
   `java-analyzer.toml` module contain it, where OpenIDEA starts kotlin-lsp for it, and for Go whether its package was
   synced;

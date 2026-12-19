@@ -177,6 +177,8 @@ pub struct Report {
     pub errors: Vec<String>,
     /// `(path, fnv1a64)` of every file now ours (written or unchanged) — the `ModelWritten` event.
     pub owned: Vec<(String, u64)>,
+    /// The model's library jars that exist (0.2.2: missing ones are left out of every file).
+    pub jars: Option<gd_model_writers::jars::JarCheck>,
 }
 
 impl Report {
@@ -470,7 +472,13 @@ pub fn write_files(
 ) -> Report {
     let explicit = want.explicit;
     let mut rep = Report::default();
-    let m = gd_model_writers::rebase_model(model, prefix);
+    let mut m = gd_model_writers::rebase_model(model, prefix);
+    // 0.2.2: no file lists a jar that does not exist (a language server never retries an unresolved entry).
+    if let Some(j) = m.java.take() {
+        let (f, check) = gd_model_writers::jars::existing_jars(&j, &|p| Path::new(p).exists());
+        m.java = Some(f);
+        rep.jars = Some(check);
+    }
     let root_p = Path::new(root);
     let mut shared = read_rel(root_p, ledger::FILE).ok().flatten().map(|t| ledger::parse(&t)).unwrap_or_default();
     let mut released: Vec<String> = Vec::new();

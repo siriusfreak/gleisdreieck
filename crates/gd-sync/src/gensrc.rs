@@ -23,6 +23,11 @@ use std::collections::BTreeMap;
 
 /// The output group of the companion aspect.
 pub const OUTPUT_GROUP: &str = "gd-gensrc";
+/// Its second output group (0.2.2): the target's own compile jars (`java_outputs[].compile_jar`: the header jar of a
+/// Java target, the ABI or class jar of a Kotlin one; the class jar when there is none) and its built source jars,
+/// **not** those of its dependencies. The sync builds it for the library targets whose jars the language servers
+/// need (workspace libraries, module output jars) — a Java header jar is a turbine run, never javac.
+pub const COMPILE_JARS_GROUP: &str = "gd-compile-jars";
 /// Directory of the companion aspect, relative to the aspect directory (`.bazelbsp/gd/`).
 pub const SUBDIR: &str = "gd";
 /// Its file name.
@@ -91,6 +96,13 @@ fn body(java: bool, kotlin: bool) -> String {
                 has_jvm_srcs = True
             if not f.is_source and f.extension in _GEN_EXT:
                 files.append(f)
+        for o in getattr(target[JavaInfo], "java_outputs", None) or []:
+            jar = getattr(o, "compile_jar", None) or getattr(o, "class_jar", None)
+            if jar != None and not jar.is_source:
+                compile_jars.append(jar)
+            for j in _source_jars(o):
+                if not j.is_source:
+                    compile_jars.append(j)
         if not has_jvm_srcs:
             infos = [target[JavaInfo]]
             if ctx.rule.kind.endswith("proto_library"):
@@ -153,6 +165,7 @@ def _gd_gensrc_impl(target, ctx):
             if type(dep) == "Target" and GdGensrcInfo in dep:
                 transitive.append(dep[GdGensrcInfo].files)
     files = []
+    compile_jars = []
     gd_kotlin = None
 {java_block}{kotlin_block}
     direct = []
@@ -174,7 +187,7 @@ def _gd_gensrc_impl(target, ctx):
     all_files = depset(direct, transitive = transitive)
     return [
         GdGensrcInfo(files = all_files),
-        OutputGroupInfo(**{{"{OUTPUT_GROUP}": all_files}}),
+        OutputGroupInfo(**{{"{OUTPUT_GROUP}": all_files, "{COMPILE_JARS_GROUP}": depset(compile_jars)}}),
     ]
 
 {ASPECT_NAME} = aspect(
@@ -343,7 +356,10 @@ mod tests {
         assert!(
             text.contains("load(\"@@rules_kotlin+//kotlin/internal:defs.bzl\", _KT_TOOLCHAIN = \"TOOLCHAIN_TYPE\")")
         );
-        assert!(text.contains("OutputGroupInfo(**{\"gd-gensrc\": all_files})"));
+        assert!(
+            text.contains("OutputGroupInfo(**{\"gd-gensrc\": all_files, \"gd-compile-jars\": depset(compile_jars)})")
+        );
+        assert!(text.contains("compile_jars.append(jar)"), "{text}");
         assert!(text.contains("config_common.toolchain_type(_KT_TOOLCHAIN, mandatory = False)"));
         assert_eq!(aspect_label(&c), "//.bazelbsp/gd:gd_gensrc.bzl%gd_gensrc_aspect");
         let mut sub = c.clone();

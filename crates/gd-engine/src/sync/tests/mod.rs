@@ -20,7 +20,8 @@ pub(super) fn h() -> String {
 }
 
 pub(super) fn settings() -> Settings {
-    Settings::default()
+    // The recorded transcripts have no library-jar build (0.2.2 `libraryJars`; its own tests turn it on).
+    Settings { library_jars: "off".into(), ..Settings::default() }
 }
 
 /// Adds every UTF-8 file of `dir` below `root` (Bazel convenience symlinks and `.git` skipped).

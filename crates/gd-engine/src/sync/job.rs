@@ -48,6 +48,8 @@ const MAX_SHOW_RETRIES: u32 = 8;
 const STEP_MS: u64 = 150;
 /// Library jars whose existence S10 checks after an analysis-only sync (U-12).
 const LIBRARY_JAR_CHECKS: usize = 32;
+/// Most host `stat` calls of the library-jar plan (0.2.2, one step).
+const MAX_PLAN_STATS: u32 = 4_000;
 
 /// S10 seam for WP11c: writes the language-server files of a committed model (§4.2.6) and returns log lines.
 pub(crate) type ModelWriter = fn(&mut JobCx<'_>, &ProjectModel) -> crate::model_write::SyncWrite;
@@ -170,6 +172,8 @@ enum Phase {
     Commit,
     CommitMeta,
     ModelFiles,
+    /// 0.2.2: the compile jars of library targets ([`gd_sync::libjars`]), then the model files again.
+    LibJars,
     Finish,
 }
 
@@ -474,6 +478,9 @@ pub(crate) struct SyncJob {
     commit: Option<SnapshotCommit>,
     /// Non-external targets of a committed full sync: the onboarding notifications follow S10 (§4.1 step 5).
     onboarding: Option<usize>,
+    // S10b (0.2.2)
+    /// The written model, kept for the rewrite after the library-jar build.
+    libjars_model: Option<ProjectModel>,
     // S11
     sync_diags: Vec<BuildDiag>,
 }
@@ -528,6 +535,7 @@ impl SyncJob {
             prev_next: 0,
             prev: None,
             header: None,
+            libjars_model: None,
             graph: None,
             imported: BTreeSet::new(),
             s8a_requested: Vec::new(),
@@ -2344,13 +2352,17 @@ impl SyncJob {
             not_written = Some("'project.write' is not granted".into());
         } else if let Some(w) = self.model_writer {
             let model = std::mem::take(&mut self.model);
-            if cx.settings.write_eclipse && !self.built {
+            let libjars = !cx.settings.library_jars.trim().eq_ignore_ascii_case("off");
+            if cx.settings.write_eclipse && !self.built && !libjars {
                 self.check_library_jars(cx, &model);
             }
             let out = w(cx, &model);
             self.log.extend(out.log);
             if let Some(p) = out.problem {
                 self.degraded.push(p);
+            }
+            if libjars && cx.settings.write_eclipse && model.java.is_some() {
+                self.libjars_model = Some(model);
             }
         }
         if let Some(reason) = not_written {
@@ -2381,6 +2393,106 @@ impl SyncJob {
         self.log.extend(lines);
         if meta_changed && let Err(e) = cx.save_meta() {
             self.note(format!("cannot save meta: {e}"));
+        }
+        self.phase = if self.libjars_model.is_some() { Phase::LibJars } else { Phase::Finish };
+        Step::Continue
+    }
+
+    /// S10b (0.2.2, as gleisdreieck-daemon): builds the companion aspect's `gd-compile-jars` group of the library
+    /// targets whose jars do not exist, so that a plain sync resolves them (no "Build and Sync"); the model files are
+    /// rewritten when it ends ([`Self::libjars_done`]).
+    fn s10b_libjars(&mut self, cx: &mut JobCx<'_>) -> Step {
+        let (Some(model), Some(cfg), Some(info)) =
+            (self.libjars_model.as_ref(), self.aspect.clone(), cx.state.info.clone())
+        else {
+            self.phase = Phase::Finish;
+            return Step::Continue;
+        };
+        let exists = {
+            // At most MAX_PLAN_STATS host calls in this step (one WASM call; beyond: taken as existing).
+            let cell = std::cell::RefCell::new((&mut *cx.io, 0u32));
+            move |p: &str| {
+                let mut c = cell.borrow_mut();
+                if c.1 >= MAX_PLAN_STATS {
+                    return true;
+                }
+                c.1 += 1;
+                !matches!(c.0.stat_external(p), Ok(None) | Err(IoError::NotFound(_)))
+            }
+        };
+        let plan = gd_sync::libjars::plan(model, &info.output_base, &exists, gd_sync::libjars::MAX_TARGETS);
+        if plan.build.is_empty() {
+            if plan.missing > 0 {
+                self.note(format!(
+                    "{} of {} library jars do not exist (left out of the language-server files)",
+                    plan.missing, plan.total
+                ));
+            }
+            self.libjars_model = None;
+            self.phase = Phase::Finish;
+            return Step::Continue;
+        }
+        for (path, text) in gd_sync::gensrc::materialize(&cfg) {
+            if cx.io.read_project_file(cx.root, &path).ok().as_deref() != Some(text.as_str())
+                && let Err(e) = cx.io.write_project_file(cx.root, &path, &text)
+            {
+                self.note(format!("library jars: cannot write {path}: {e}"));
+                self.libjars_model = None;
+                self.phase = Phase::Finish;
+                return Step::Continue;
+            }
+        }
+        self.note(format!(
+            "library jars: {} of {} missing; building the compile jars of {} targets",
+            plan.missing,
+            plan.total,
+            plan.build.len()
+        ));
+        let targets_name = names::targets(cx.h);
+        let bep_name = cx.next_bep_name();
+        let paths = cx.data_path(&targets_name).and_then(|t| cx.data_path(&bep_name).map(|b| (t, b)));
+        let Ok((targets_abs, bep_abs)) = paths else {
+            self.phase = Phase::Finish;
+            return Step::Continue;
+        };
+        let version = info.release.clone().unwrap_or(cli::FALLBACK_VERSION);
+        let label = gd_sync::gensrc::aspect_label(&cfg);
+        let inv = match cli::sync_build_with(
+            &self.common(),
+            &self.eff,
+            &version,
+            &[label.as_str()],
+            &[gd_sync::gensrc::COMPILE_JARS_GROUP],
+            self.view.view().allow_manual_targets_sync,
+            Targets::PatternFile(targets_abs),
+            &bep_abs,
+        ) {
+            Ok(i) => i,
+            Err(e) => {
+                self.note(format!("library jars: invalid command: {e}"));
+                self.phase = Phase::Finish;
+                return Step::Continue;
+            }
+        };
+        let text: String = plan.build.iter().map(|l| format!("{l}\n")).collect();
+        let mut r = BazelRun::new(inv.argv(), Cmd::Build);
+        r.bep = Some(bep_name);
+        r.files.push((targets_name, text));
+        self.start(r, "building library jars", Run::with(RunCfg { bep: true, ..RunCfg::default() }))
+    }
+
+    fn libjars_done(&mut self, cx: &mut JobCx<'_>, run: Run) -> Step {
+        if matches!(run.status(), BazelStatus::Cancelled | BazelStatus::Killed) {
+            // As in the daemon: the sync is committed, only the jar build stopped.
+            self.note("library-jar build cancelled; the sync is kept");
+        }
+        self.note(format!("library jars build: {}", run.exit_text()));
+        if let Some(e) = run.first_error() {
+            self.note(format!("library jars build: {e}"));
+        }
+        if let (Some(model), Some(w)) = (self.libjars_model.take(), self.model_writer) {
+            let out = w(cx, &model);
+            self.log.extend(out.log);
         }
         self.phase = Phase::Finish;
         Step::Continue
@@ -2484,6 +2596,7 @@ impl SyncJob {
             Phase::ShowRepo | Phase::LocalRepos => self.show_done(cx, run).unwrap_or(Step::Continue),
             Phase::WorkspaceExternal => self.workspace_external_done(cx, run),
             Phase::Build => self.build_done(cx, run),
+            Phase::LibJars => self.libjars_done(cx, run),
             _ => {
                 self.note("internal: unexpected process exit");
                 Step::Continue
@@ -2522,6 +2635,7 @@ impl SyncJob {
             Phase::Commit => self.s9_commit(cx),
             Phase::CommitMeta => self.s9_commit_meta(cx),
             Phase::ModelFiles => self.s10_model_files(cx),
+            Phase::LibJars => self.s10b_libjars(cx),
             Phase::Finish => self.s11_finish(cx),
         }
     }

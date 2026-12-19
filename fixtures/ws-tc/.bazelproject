@@ -1,0 +1,6 @@
+# Project view of the ws-tc fixture: libs/ is deliberately outside (its targets are libraries of the modules).
+directories:
+  common
+  plugins
+derive_targets_from_directories: true
+import_depth: 0

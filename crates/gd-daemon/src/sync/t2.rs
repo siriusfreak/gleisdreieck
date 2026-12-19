@@ -896,9 +896,45 @@ impl Sync {
             new_roots,
         );
         match result {
-            Ok(fin) => {
+            Ok(mut fin) => {
                 for l in &fin.log {
                     self.note(l.clone());
+                }
+                // 0.2.2: the jars the language servers need, then the files again (one kick, no Build and Sync).
+                let s = &self.req.consent.settings.wire;
+                let may = self.req.consent.may_write_project();
+                if fin.model.java.is_none() {
+                    let _ = self.ctx.update_meta(self.root(), |mm| mm.jars_missing = None);
+                } else if s.write_eclipse && may && !self.cancel.load(Ordering::Relaxed) {
+                    let want = model::Want {
+                        eclipse: s.write_eclipse && may,
+                        pyright: s.write_pyright && may,
+                        explicit: false,
+                    };
+                    let lj = super::libjars::run(
+                        &super::libjars::Cx {
+                            ctx: &self.ctx,
+                            root: &self.req.root,
+                            p: &p,
+                            job: self.job,
+                            kind: self.kind,
+                            prio: self.prio(),
+                            session: self.req.session,
+                            to: self.to(),
+                            cancel: &self.cancel,
+                            want,
+                        },
+                        &mut fin.model,
+                    );
+                    for l in lj.log {
+                        self.note(l);
+                    }
+                    let (missing, total) = lj.missing;
+                    let _ = self.ctx.update_meta(self.root(), |mm| mm.jars_missing = Some((missing, total)));
+                    if lj.cancelled {
+                        // The sync itself is committed: only the jar build stopped (the files list what exists).
+                        self.note("library-jar build cancelled; the sync is kept");
+                    }
                 }
                 if full {
                     resume_files.clear();
@@ -1439,8 +1475,10 @@ pub fn finish_sync(
         owned.push((rel.to_string(), model::hash(&text)));
     }
     if (s.write_eclipse || s.write_pyright) && f.consent.may_write_project() {
+        // 0.2.2: with libraryJars = auto the sync's library-jar step builds them next (`super::libjars`).
         if s.write_eclipse
             && !built
+            && f.prepared.libjars.is_none()
             && let Some((missing, checked)) = model::missing_library_jars(&m)
         {
             log.push(format!(
