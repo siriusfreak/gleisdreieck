@@ -2089,6 +2089,8 @@ mod tests {
         checks.push(project_view("", Some("SentinelDirName/SentinelFileName.bazelproject")));
         checks.push(project_view("SentinelDirName/x.bazelproject", None));
         checks.push(model_files(&root, &[]));
+        // 0.2.2: missing jars are counted, never named, in the shareable report.
+        checks.push(jars(&root, Some((3, 9)), &|p| !p.contains("Sentinel")));
         checks.push(model_files(
             &root,
             &[
